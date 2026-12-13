@@ -3,10 +3,10 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
-import { log, logConnect } from './log'
-import type { ConnectEnding } from './log'
+import { commandLine, connectLine, log, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
+import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
@@ -16,7 +16,7 @@ import { createWaSocket } from './wa/socket-options'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
-const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'cancelled' } as const satisfies Record<string, ConnectEnding>
+const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
 export class Account extends DurableObject<Env> implements CommandContext {
 	readonly session: Session
@@ -28,19 +28,13 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		super(ctx, env)
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
-		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal), this.#account)
+		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
 	}
 
 	async handshake(): Promise<HandshakeResult> {
 		const result = await probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
-		logConnect({
-			account: this.#account,
-			name: 'handshake',
-			ending: result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage], // the probe ends its own socket
-			opened: result.ok,
-			durationMs: result.ms,
-			message: result.ok ? undefined : result.error,
-		})
+		const ending = result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage] // the probe ends its own socket
+		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
 		return result
 	}
 
@@ -58,8 +52,8 @@ export class Account extends DurableObject<Env> implements CommandContext {
 				cause = describeError(err)
 			}
 		}
-		const line = { kind: 'command', name, account: this.#account, durationMs: Date.now() - startedAt } as const
-		log(result.ok ? { ...line, outcome: 'ok' } : { ...line, outcome: 'error', error: { code: result.code, message: cause ?? result.error } })
+		const label = typeof name === 'string' ? name : `<${typeof name}>` // RPC does not check the type of what a caller sends
+		log(commandLine(this.#account, label, Date.now() - startedAt, result.ok ? undefined : { code: result.code, message: cause ?? result.error }))
 		return result
 	}
 }

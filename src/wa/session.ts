@@ -1,8 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
-import type { ConnectName } from '../log'
 import { Connection, deferred } from './connection'
-import type { CloseReason, ConnectionEvent, Deferred } from './connection'
+import type { CloseReason, ConnectionEnded, ConnectionEvent, ConnectName, Deferred } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
@@ -35,12 +34,23 @@ export interface LogoutResult {
 	unlink: Unlink
 }
 
+export interface PairingEnded {
+	type: 'pairing'
+	method: StartInput['method']
+	durationMs: number // from the start of the pairing
+	failure?: SessionError // absent when the device linked
+}
+
+/** What a session tells its owner, who writes the log lines. */
+export type SessionReport = ConnectionEnded | PairingEnded
+
 type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer }
 
 interface Pairing {
 	readonly input: StartInput
 	readonly ready: Deferred<StartResult>
 	readonly timers: ReturnType<typeof setTimeout>[]
+	readonly startedAt: number
 	progress: Progress
 	restarted: boolean
 }
@@ -51,12 +61,14 @@ const sameInput = (a: StartInput, b: StartInput): boolean =>
 export class Session {
 	readonly #auth: AuthStore
 	readonly #connection: Connection
+	readonly #report: (report: SessionReport) => void
 	#state: SessionState
 	#pairing: Pairing | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket, account: string) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void) {
 		this.#auth = auth
-		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event), account)
+		this.#report = report
+		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
 		this.#state = auth.loadState()
 		if (this.#state.kind === 'pairing') this.#abandonPairing()
 	}
@@ -78,7 +90,7 @@ export class Session {
 			return live.progress.stage === 'offered' ? live.progress.offer : live.ready.promise
 		}
 
-		const pairing: Pairing = { input, ready: deferred(), timers: [], progress: { stage: 'waiting' }, restarted: false }
+		const pairing: Pairing = { input, ready: deferred(), timers: [], startedAt: Date.now(), progress: { stage: 'waiting' }, restarted: false }
 		pairing.ready.promise.catch(() => {})
 		pairing.timers.push(
 			setTimeout(() => this.#failPairing(pairing, new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
@@ -89,7 +101,7 @@ export class Session {
 			}, FIRST_PAIRING_DATA_WAIT_MS),
 		)
 		this.#pairing = pairing
-		this.#apply({ type: 'pairing_started', method: input.method, at: Date.now() })
+		this.#apply({ type: 'pairing_started', method: input.method, at: pairing.startedAt })
 		this.#openForPairing(pairing)
 		return pairing.ready.promise
 	}
@@ -140,13 +152,13 @@ export class Session {
 		this.#state = next
 	}
 
-	#connect(name: ConnectName): Promise<boolean> {
+	#connect(openedBy: ConnectName): Promise<boolean> {
 		const creds = this.#auth.loadCreds()
-		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, name) : Promise.resolve(false)
+		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, openedBy) : Promise.resolve(false)
 	}
 
 	#openForPairing(pairing: Pairing): void {
-		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds(), 'pairing').catch((err: unknown) => {
+		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds(), pairing.restarted ? 'pairingRestart' : 'pairing').catch((err: unknown) => {
 			this.#failPairing(pairing, err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 		})
 	}
@@ -161,6 +173,8 @@ export class Session {
 				return this.#onOpen()
 			case 'close':
 				return this.#onClose(event.reason, event.message)
+			case 'ended':
+				return this.#report(event)
 		}
 	}
 
@@ -198,7 +212,7 @@ export class Session {
 
 	#onClose(reason: CloseReason, message: string): void {
 		const pairing = this.#pairing
-		if (reason === 'loggedOut') {
+		if (reason === 'revoked') {
 			const error = new SessionError('upstream', message)
 			if (pairing && !this.#acceptedJid()) return this.#failPairing(pairing, error)
 			if (pairing) this.#endPairing(pairing, error)
@@ -213,16 +227,17 @@ export class Session {
 		this.#failPairing(pairing, new SessionError('upstream', message))
 	}
 
-	#endPairing(pairing: Pairing, error?: SessionError): void {
+	#endPairing(pairing: Pairing, failure?: SessionError): void {
 		this.#pairing = undefined
 		pairing.timers.forEach(clearTimeout)
-		if (error) pairing.ready.reject(error)
+		if (failure) pairing.ready.reject(failure)
+		this.#report({ type: 'pairing', method: pairing.input.method, durationMs: Date.now() - pairing.startedAt, ...(failure ? { failure } : {}) })
 	}
 
 	#failPairing(pairing: Pairing, error: SessionError): void {
 		if (this.#pairing !== pairing) return // a newer pairing or a logout replaced it
 		this.#endPairing(pairing, error)
-		this.#connection.end()
+		this.#connection.end(error)
 		this.#abandonPairing()
 	}
 

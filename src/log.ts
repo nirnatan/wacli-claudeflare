@@ -1,21 +1,92 @@
-/** What opened a connection. Add a name when a new path opens one. */
-export type ConnectName = 'pairing' | 'status' | 'logout' | 'handshake'
+import type { CommandFailureCode } from './commands/define'
+import type { ConnectEnding, ConnectionEnded, ConnectName } from './wa/connection'
+import type { SessionErrorCode } from './wa/errors'
+import type { PairingEnded, SessionReport } from './wa/session'
 
-/** How a connection attempt ended. `restartRequired` is WhatsApp asking for the reconnect that follows a pairing. */
-export type ConnectEnding = 'closed' | 'loggedOut' | 'restartRequired' | 'failed' | 'cancelled'
+/** The failure codes each kind can carry. A new kind or code fails to compile until `LEVEL` classifies it. */
+interface FailureCodes {
+	command: CommandFailureCode
+	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled'>
+	pairing: SessionErrorCode
+	page: 'internal'
+}
 
-export interface LogError {
-	code: string
+type Level = 'warn' | 'error'
+
+/** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
+const LEVEL = {
+	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
+	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
+	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
+	page: { internal: 'error' },
+} as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
+
+interface Fields {
+	command: { name: string; account: string; durationMs: number }
+	connect: { openedBy: ConnectName; ending: ConnectEnding; account: string; openMs?: number; durationMs: number }
+	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
+	page: object
+}
+
+interface Failure<Code> {
+	code: Code
 	message: string
 }
 
-type Outcome = { outcome: 'ok' } | { outcome: 'error'; error: LogError }
+type Outcome<Code> = { outcome: 'ok' } | { outcome: 'error'; error: Failure<Code> }
 
-/** One line per run of a kind. A new kind (`sync`, `alarm`) is a new member here, so a line carries only fields its kind declares. */
-export type LogLine = (
-	| { kind: 'command'; name: unknown } // unknown: an RPC caller can send any command name, of any type
-	| { kind: 'connect'; name: ConnectName; ending: ConnectEnding }
-) & { account: string; durationMs: number } & Outcome
+/** One line per run of a kind. A new kind (`sync`, `alarm`) is a new member of `Fields`, so a line carries only fields its kind declares. */
+export type LogLine = { [K in keyof Fields]: { kind: K } & Fields[K] & Outcome<FailureCodes[K]> }[keyof Fields]
+
+const outcome = <Code>(failure: Failure<Code> | undefined): Outcome<Code> =>
+	failure ? { outcome: 'error', error: { code: failure.code, message: failure.message } } : { outcome: 'ok' }
+
+export const commandLine = (account: string, name: string, durationMs: number, failure?: Failure<CommandFailureCode>): LogLine => ({
+	kind: 'command',
+	name,
+	account,
+	durationMs,
+	...outcome(failure),
+})
+
+function connectFailure({ ending, openedBy, openMs }: ConnectionEnded): FailureCodes['connect'] | undefined {
+	switch (ending) {
+		case 'loggedOut':
+		case 'cancelled':
+			return undefined
+		case 'closed':
+			return openMs === undefined ? ending : undefined
+		case 'restartRequired':
+			return openedBy === 'pairing' ? undefined : ending // the handover WhatsApp asks for once the phone accepts
+		case 'revoked':
+		case 'unlinkFailed':
+		case 'failed':
+		case 'timeout':
+			return ending
+	}
+}
+
+export function connectLine(account: string, ended: ConnectionEnded): LogLine {
+	const { openedBy, ending, openMs, durationMs, message } = ended
+	const code = connectFailure(ended)
+	return { kind: 'connect', openedBy, ending, account, ...(openMs === undefined ? {} : { openMs }), durationMs, ...outcome(code && { code, message }) }
+}
+
+export const pairingLine = (account: string, { method, durationMs, failure }: PairingEnded): LogLine => ({
+	kind: 'pairing',
+	method,
+	account,
+	durationMs,
+	...outcome(failure && { code: failure.code, message: failure.message }),
+})
+
+export const pageLine = (message: string): LogLine => ({ kind: 'page', outcome: 'error', error: { code: 'internal', message } })
+
+/** Writes what a session reports for one account. */
+export const sessionLog =
+	(account: string) =>
+	(report: SessionReport): void =>
+		log(report.type === 'ended' ? connectLine(account, report) : pairingLine(account, report))
 
 export const MAX_MESSAGE_LENGTH = 200
 const SCAN_LENGTH = 1_000
@@ -34,25 +105,29 @@ export function redact(text: string): string {
 	return masked.length > MAX_MESSAGE_LENGTH || text.length > SCAN_LENGTH ? `${masked.slice(0, MAX_MESSAGE_LENGTH)}…` : masked
 }
 
-/** The one place a line is written. A failure goes to `console.error` so Workers Logs shows it at error level. */
+function levelOf(line: LogLine): 'log' | Level {
+	if (line.outcome === 'ok') return 'log'
+	switch (line.kind) {
+		case 'command':
+			return LEVEL.command[line.error.code]
+		case 'connect':
+			return LEVEL.connect[line.error.code]
+		case 'pairing':
+			return LEVEL.pairing[line.error.code]
+		case 'page':
+			return LEVEL.page[line.error.code]
+	}
+}
+
+const scrub = (value: unknown): unknown => {
+	if (typeof value === 'string') return redact(value)
+	if (typeof value !== 'object' || value === null) return value
+	return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, scrub(field)]))
+}
+
+/** The one place a line is written. Every string in it is redacted here, and a failure to write never reaches the code it reports on. */
 export function log(line: LogLine): void {
-	const name = redact(String(line.name))
-	if (line.outcome === 'ok') return console.log({ ...line, name })
-	console.error({ ...line, name, error: { code: line.error.code, message: redact(line.error.message) } })
-}
-
-export interface ConnectReport {
-	account: string
-	name: ConnectName
-	ending: ConnectEnding
-	opened: boolean
-	durationMs: number // time until it opened, or until it ended when it never did
-	message?: string
-}
-
-/** An attempt that never opened is a failure, except the handover WhatsApp asks for after a pairing. */
-export function logConnect({ account, name, ending, opened, durationMs, message }: ConnectReport): void {
-	const line = { kind: 'connect', name, ending, account, durationMs } as const
-	if (opened || ending === 'restartRequired') return log({ ...line, outcome: 'ok' })
-	log({ ...line, outcome: 'error', error: { code: ending, message: message ?? 'ended before it opened' } })
+	try {
+		console[levelOf(line)](scrub(line))
+	} catch {} // a line that cannot be written is dropped, so it never breaks a command
 }
