@@ -21,7 +21,7 @@ const withSession = <T>(body: (harness: Harness) => Promise<T>, prepare?: (auth:
 	withStore((auth) => {
 		prepare?.(auth)
 		const wa = new FakeWhatsApp()
-		return body({ session: new Session(auth, wa.createSocket), auth, wa })
+		return body({ session: new Session(auth, wa.createSocket, 'acct'), auth, wa })
 	})
 
 const linkedCreds = (): AuthenticationCreds => ({
@@ -523,7 +523,7 @@ describe('a pairing that cannot get a socket', () => {
 		['the factory throws', () => Promise.reject(new Error('exploded')), 'exploded'],
 	])('reports an upstream failure when %s', (_case, createSocket, message) =>
 		withStore(async (auth) => {
-			const session = new Session(auth, createSocket)
+			const session = new Session(auth, createSocket, 'acct')
 			await expect(session.start({ method: 'qr' })).rejects.toMatchObject({ code: 'upstream', message })
 			expect(session.state).toEqual({ kind: 'unpaired' })
 			expect(auth.loadCreds()).toBeNull()
@@ -547,7 +547,7 @@ describe('a pairing that cannot get a socket', () => {
 				const created = await wa.createSocket(given, signal)
 				void session.logout({ force: false })
 				return created
-			})
+			}, 'acct')
 			const started = outcome(session.start({ method: 'qr' }))
 			await flush()
 			expect(started.error).toMatchObject({ code: 'conflict' })

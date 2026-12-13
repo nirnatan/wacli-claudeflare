@@ -1,7 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, later, seedAccount, useFake } from './helpers'
+import { api, captureLogs, later, seedAccount, useFake } from './helpers'
 
 const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
@@ -129,11 +129,11 @@ describe('auth commands on a paired account', () => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const logged = captureLogs()
 		const res = await command('auth.status', { connect: true }, 'broken-creds')
 		expect(res.status).toBe(500)
 		expect(await res.json()).toEqual({ error: 'internal error' })
-		expect(logged).toHaveBeenCalledWith('command failed', 'auth.status', expect.any(String))
-		logged.mockRestore()
+		expect(logged).toEqual([expect.objectContaining({ kind: 'command', outcome: 'error', error: { code: 'internal', message: expect.stringContaining('JSON') } })])
+		vi.restoreAllMocks()
 	})
 })

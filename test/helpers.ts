@@ -1,5 +1,6 @@
 import { env, exports } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
+import { vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
 import { AuthStore } from '../src/wa/auth-store'
@@ -44,3 +45,19 @@ export function useFake(account: string, wa: FakeWhatsApp, onSocket: (socket: Fa
 }
 
 export const later = (action: () => void) => setTimeout(action, 0) // the object's own timer: its I/O cannot be driven from the test's context
+
+export type LoggedLine = Record<string, unknown> & { kind: string; outcome: string; durationMs: number }
+
+/** Collects the lines src/log.ts writes, from both console methods, and the method each came through. The caller restores with vi.restoreAllMocks(). */
+export function captureLogs(): LoggedLine[] & { methods: string[] } {
+	const lines: LoggedLine[] = []
+	const methods: string[] = []
+	const grabber = (method: string) => (line: unknown) => {
+		if (typeof line !== 'object' || line === null || !('kind' in line)) return
+		lines.push(line as LoggedLine)
+		methods.push(method)
+	}
+	vi.spyOn(console, 'log').mockImplementation(grabber('log'))
+	vi.spyOn(console, 'error').mockImplementation(grabber('error'))
+	return Object.defineProperty(lines, 'methods', { value: methods }) as LoggedLine[] & { methods: string[] } // not enumerable, so toEqual compares the lines alone
+}

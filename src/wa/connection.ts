@@ -1,6 +1,8 @@
 import { DisconnectReason } from 'baileys'
 import type { AuthenticationCreds, ConnectionState } from 'baileys'
 import * as v from 'valibot'
+import { logConnect } from '../log'
+import type { ConnectEnding, ConnectName } from '../log'
 import type { AuthStore } from './auth-store'
 import { describeError, SessionError } from './errors'
 import { endSocket } from './socket-options'
@@ -25,6 +27,10 @@ interface Attempt {
 	readonly controller: AbortController // aborted once the attempt ends, by any path
 	readonly socket: WaSocket
 	readonly opened: Deferred<boolean>
+	readonly name: ConnectName
+	readonly startedAt: number
+	openedAfterMs?: number
+	reported: boolean
 	settleTimer?: ReturnType<typeof setTimeout>
 }
 
@@ -67,21 +73,23 @@ export class Connection {
 	readonly #auth: AuthStore
 	readonly #createSocket: CreateSocket
 	readonly #emit: (event: ConnectionEvent) => void
+	readonly #account: string
 	#current: Attempt | undefined
 	#opening: Opening | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket, emit: (event: ConnectionEvent) => void) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, emit: (event: ConnectionEvent) => void, account: string) {
+		this.#account = account
 		this.#auth = auth
 		this.#createSocket = createSocket
 		this.#emit = emit
 	}
 
-	async open(creds: AuthenticationCreds): Promise<void> {
-		await this.#ensure(creds)
+	async open(creds: AuthenticationCreds, name: ConnectName): Promise<void> {
+		await this.#ensure(creds, name)
 	}
 
-	async connect(creds: AuthenticationCreds, waitMs: number): Promise<boolean> {
-		const opened = this.#ensure(creds).then(
+	async connect(creds: AuthenticationCreds, waitMs: number, name: ConnectName): Promise<boolean> {
+		const opened = this.#ensure(creds, name).then(
 			(attempt) => attempt.opened.promise,
 			() => false,
 		)
@@ -102,23 +110,23 @@ export class Connection {
 			waitMs,
 			false,
 		)
-		this.#finish(attempt)
+		this.#finish(attempt, 'loggedOut')
 		return sent
 	}
 
 	end(): void {
 		this.#opening?.controller.abort(new SessionError('conflict', 'the session changed while connecting'))
 		this.#opening = undefined
-		if (this.#current) this.#finish(this.#current)
+		if (this.#current) this.#finish(this.#current, 'cancelled')
 	}
 
-	#ensure(creds: AuthenticationCreds): Promise<Attempt> {
+	#ensure(creds: AuthenticationCreds, name: ConnectName): Promise<Attempt> {
 		if (this.#current) return Promise.resolve(this.#current)
 		if (!this.#opening) {
 			const controller = new AbortController()
 			const opening: Opening = {
 				controller,
-				attempt: this.#open(creds, controller).finally(() => {
+				attempt: this.#open(creds, controller, name).finally(() => {
 					if (this.#opening === opening) this.#opening = undefined
 				}),
 			}
@@ -127,8 +135,23 @@ export class Connection {
 		return this.#opening.attempt
 	}
 
-	async #open(creds: AuthenticationCreds, controller: AbortController): Promise<Attempt> {
+	async #open(creds: AuthenticationCreds, controller: AbortController, name: ConnectName): Promise<Attempt> {
 		const { signal } = controller
+		const startedAt = Date.now()
+		const { socket } = await this.#create(creds, signal).catch((err: unknown) => {
+			logConnect({ account: this.#account, name, ending: signal.aborted ? 'cancelled' : 'failed', opened: false, durationMs: Date.now() - startedAt, message: describeError(err) })
+			throw err
+		})
+		const attempt: Attempt = { controller, socket, opened: deferred(), name, startedAt, reported: false }
+		this.#current = attempt
+		socket.ev.on('creds.update', () => {
+			if (!signal.aborted) this.#auth.saveCreds(creds) // Baileys has already merged the update into this shared `creds` object
+		})
+		socket.ev.on('connection.update', (update) => this.#onUpdate(attempt, creds, update))
+		return attempt
+	}
+
+	async #create(creds: AuthenticationCreds, signal: AbortSignal): Promise<{ socket: WaSocket }> {
 		const created = await this.#createSocket({ creds, keys: this.#auth.keys }, signal)
 		if (signal.aborted) {
 			if (created.ok) endSocket(created.socket)
@@ -138,14 +161,7 @@ export class Connection {
 			const what = created.stage === 'version' ? 'fetch the WhatsApp Web version' : 'create the socket'
 			throw new SessionError('upstream', `could not ${what}: ${created.error}`)
 		}
-		const { socket } = created
-		const attempt: Attempt = { controller, socket, opened: deferred() }
-		this.#current = attempt
-		socket.ev.on('creds.update', () => {
-			if (!signal.aborted) this.#auth.saveCreds(creds) // Baileys has already merged the update into this shared `creds` object
-		})
-		socket.ev.on('connection.update', (update) => this.#onUpdate(attempt, creds, update))
-		return attempt
+		return created
 	}
 
 	#onUpdate(attempt: Attempt, creds: AuthenticationCreds, update: Partial<ConnectionState>): void {
@@ -154,17 +170,25 @@ export class Connection {
 		const jid = creds.me?.id
 		if (update.isNewLogin && jid) this.#emit({ type: 'accepted', jid }) // Baileys saves the linked creds just before this update
 		if (update.connection === 'open') {
+			attempt.openedAfterMs = Date.now() - attempt.startedAt
 			attempt.opened.resolve(true)
-			attempt.settleTimer = setTimeout(() => this.#finish(attempt), SETTLE_MS)
+			attempt.settleTimer = setTimeout(() => this.#finish(attempt, 'cancelled'), SETTLE_MS)
 			this.#emit({ type: 'open' })
 		} else if (update.connection === 'close') {
 			const error = update.lastDisconnect?.error
-			this.#finish(attempt)
-			this.#emit({ type: 'close', reason: closeReason(error), message: describeError(error ?? 'connection closed') })
+			const reason = closeReason(error)
+			const message = describeError(error ?? 'connection closed')
+			this.#finish(attempt, reason === 'other' ? 'closed' : reason, message)
+			this.#emit({ type: 'close', reason, message })
 		}
 	}
 
-	#finish(attempt: Attempt): void {
+	#finish(attempt: Attempt, ending: ConnectEnding, message?: string): void {
+		if (!attempt.reported) {
+			attempt.reported = true
+			const { openedAfterMs } = attempt
+			logConnect({ account: this.#account, name: attempt.name, ending, opened: openedAfterMs !== undefined, durationMs: openedAfterMs ?? Date.now() - attempt.startedAt, message })
+		}
 		attempt.controller.abort()
 		clearTimeout(attempt.settleTimer)
 		attempt.opened.resolve(false)

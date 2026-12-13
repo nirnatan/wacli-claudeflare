@@ -1,5 +1,6 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
+import type { ConnectName } from '../log'
 import { Connection, deferred } from './connection'
 import type { CloseReason, ConnectionEvent, Deferred } from './connection'
 import { describeError, SessionError } from './errors'
@@ -53,9 +54,9 @@ export class Session {
 	#state: SessionState
 	#pairing: Pairing | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, account: string) {
 		this.#auth = auth
-		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
+		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event), account)
 		this.#state = auth.loadState()
 		if (this.#state.kind === 'pairing') this.#abandonPairing()
 	}
@@ -95,7 +96,7 @@ export class Session {
 
 	async status({ connect }: { connect: boolean }): Promise<StatusResult> {
 		if (connect && this.#state.kind === 'paired') {
-			const connected = await this.#connect()
+			const connected = await this.#connect('status')
 			return { state: this.#state, connected } // read after the connect, which can revoke the session
 		}
 		return this.#snapshot()
@@ -114,7 +115,7 @@ export class Session {
 	}
 
 	async #unlink(force: boolean): Promise<Unlink> {
-		const requested = this.#state.kind === 'paired' && (await this.#connect()) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
+		const requested = this.#state.kind === 'paired' && (await this.#connect('logout')) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
 		if (this.#state.kind === 'revoked') return 'confirmed' // WhatsApp closed the session with loggedOut
 		if (requested) return 'requested'
 		if (force) return 'forced'
@@ -139,13 +140,13 @@ export class Session {
 		this.#state = next
 	}
 
-	#connect(): Promise<boolean> {
+	#connect(name: ConnectName): Promise<boolean> {
 		const creds = this.#auth.loadCreds()
-		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS) : Promise.resolve(false)
+		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, name) : Promise.resolve(false)
 	}
 
 	#openForPairing(pairing: Pairing): void {
-		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds()).catch((err: unknown) => {
+		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds(), 'pairing').catch((err: unknown) => {
 			this.#failPairing(pairing, err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 		})
 	}
