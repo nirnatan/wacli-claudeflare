@@ -7,3 +7,4 @@ src/gen
 worker-configuration.d.ts
 .prod.vars
 .preview.vars
+.claude/worktrees/
