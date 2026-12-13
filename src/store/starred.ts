@@ -10,14 +10,11 @@ import {
 	ZERO_LIST_STARRED_MESSAGES_PARAMS,
 	ZERO_SET_STARRED_PARAMS,
 } from './types'
-import { boolToInt, nullString, trimSpace, unixOf, withZero } from './util'
+import { boolToInt, nullString, requireIds, unixOf, withZero } from './util'
 
 export function setStarred(db: StoreDb, params: Params<SetStarredParams, 'chatJID' | 'msgID'>): void {
 	const p = withZero(ZERO_SET_STARRED_PARAMS, params)
-	const chatJID = trimSpace(p.chatJID)
-	const msgID = trimSpace(p.msgID)
-	if (chatJID === '') throw new Error('chat JID is required')
-	if (msgID === '') throw new Error('message ID is required')
+	const { chatJID, msgID } = requireIds(p.chatJID, p.msgID)
 	if (!p.starred) {
 		db.run(sqlc.SetStarredDelete, chatJID, msgID)
 		return
@@ -49,5 +46,5 @@ export function listStarredMessages(db: StoreDb, params: Params<ListStarredMessa
 	}
 	q.sql += p.asc ? ' ORDER BY s.starred_at ASC, m.rowid ASC LIMIT ?' : ' ORDER BY s.starred_at DESC, m.rowid DESC LIMIT ?'
 	q.args.push(limit)
-	return scanMessages(db, q).map((s) => s.message)
+	return scanMessages(db, q)
 }

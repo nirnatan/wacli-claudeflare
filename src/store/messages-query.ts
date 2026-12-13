@@ -133,12 +133,9 @@ export function attachMessageExtras(db: StoreDb, messages: Message[]): void {
 }
 
 /** Go's scanMessagesFrom: scan, then attach diagnostics and mentions. */
-export function scanMessages(db: StoreDb, q: Query): ScannedMessage[] {
-	const out = db.query(q.sql, q.args, scanMessageRow)
-	attachMessageExtras(
-		db,
-		out.map((s) => s.message),
-	)
+export function scanMessages(db: StoreDb, q: Query): Message[] {
+	const out = db.query(q.sql, q.args, scanMessageRow).map((s) => s.message)
+	attachMessageExtras(db, out)
 	return out
 }
 

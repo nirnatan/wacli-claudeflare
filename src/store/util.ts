@@ -63,6 +63,23 @@ export const goQuote = (s: string): string =>
 		})
 		.join('')}"`
 
+export const requireChat = (chatJIDArg: string): string => {
+	const chatJID = trimSpace(chatJIDArg)
+	if (chatJID === '') throw new Error('chat JID is required')
+	return chatJID
+}
+
+export const requireIds = (chatJIDArg: string, msgIDArg: string): { chatJID: string; msgID: string } => {
+	const chatJID = requireChat(chatJIDArg)
+	const msgID = trimSpace(msgIDArg)
+	if (msgID === '') throw new Error('message ID is required')
+	return { chatJID, msgID }
+}
+
+export const requirePositiveDays = (days: number): void => {
+	if (days <= 0) throw new Error('days must be positive')
+}
+
 /** A params struct with every omitted field set to Go's zero value. An explicit undefined counts as omitted. */
 export const withZero = <T extends object>(zero: T, p: Partial<T>): T => {
 	const out = { ...zero }

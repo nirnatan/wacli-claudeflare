@@ -2,7 +2,7 @@
 import { setChatUnread } from './chats'
 import { inList, type SqlBinding, type StoreDb } from './db'
 import { uniqueNonEmptyStrings } from './messages-query'
-import { boolToInt, trimSpace, unixOf } from './util'
+import { boolToInt, requireChat, unixOf } from './util'
 
 export function clearChatUnreadThrough(db: StoreDb, jid: string, through: Date | null, ids: string[] | null): void {
 	clearChatUnread(db, jid, through, ids ?? [], false)
@@ -13,8 +13,7 @@ export function clearChatUnreadThroughPreservingMarker(db: StoreDb, jid: string,
 }
 
 function clearChatUnread(db: StoreDb, jidArg: string, through: Date | null, ids: readonly string[], preserveMarker: boolean): void {
-	const jid = trimSpace(jidArg)
-	if (jid === '') throw new Error('chat JID is required')
+	const jid = requireChat(jidArg)
 	if (through === null) {
 		setChatUnread(db, jid, false)
 		return

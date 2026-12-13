@@ -8,9 +8,10 @@ import type { SearchFtsVariant } from '../../src/store/search'
 import { type Params, type SearchMessagesParams, ZERO_SEARCH_MESSAGES_PARAMS } from '../../src/store/types'
 import { withZero } from '../../src/store/util'
 import { withStore } from './harness'
+import { ORACLE_NOW_SECONDS } from './normalize'
 
 const WORDS = ['invoice', 'meeting', 'café', 'lunch', 'photo', 'report', 'מסמך', 'project']
-const BASE_TS = 1_767_225_600
+const BASE_TS = ORACLE_NOW_SECONDS
 
 describe('FTS-first search', () => {
 	it('returns the same rows in the same order as wacli\'s original query text', async () => {
@@ -40,7 +41,7 @@ describe('FTS-first search', () => {
 				{ query: 'note', chatJID: 'a@s.whatsapp.net', forwarded: true, type: 'image' },
 			]
 			const run = (p: Params<SearchMessagesParams, 'query'>, variant: SearchFtsVariant): string[] => {
-				const q = buildSearchFtsQuery(withZero(ZERO_SEARCH_MESSAGES_PARAMS, { ...p, limit: 1000 }), null, variant)
+				const q = buildSearchFtsQuery(withZero(ZERO_SEARCH_MESSAGES_PARAMS, { ...p, limit: 1000 }), variant)
 				return db.query(q.sql, q.args, scanMessageRow).map((m) => `${m.message.chatJID}/${m.message.msgID}`)
 			}
 			return { rows: cases.map((p) => ({ original: run(p, 'original'), ftsFirst: run(p, 'ftsFirst') })) }

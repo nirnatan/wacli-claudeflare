@@ -27,10 +27,6 @@ export class Row {
 		return new TextDecoder().decode(v)
 	}
 
-	nullableString(column: string): string | null {
-		return this.value(column) === null ? null : this.string(column)
-	}
-
 	int(column: string): number {
 		const v = this.value(column)
 		if (v === null) return 0
@@ -45,14 +41,6 @@ export class Row {
 
 	bool(column: string): boolean {
 		return this.int(column) !== 0
-	}
-
-	bytes(column: string): Uint8Array | null {
-		const v = this.value(column)
-		if (v === null) return null
-		if (typeof v === 'string') return new TextEncoder().encode(v)
-		if (typeof v === 'number') throw new Error(`column ${column} is a number, not bytes`)
-		return new Uint8Array(v)
 	}
 }
 
@@ -84,10 +72,19 @@ export class StoreDb {
 		return this.query(sql, bindings, map)[0]
 	}
 
-	/** Runs a statement and returns how many rows it changed, as Go's RowsAffected does. */
-	run(sql: string, ...bindings: readonly SqlBinding[]): number {
+	run(sql: string, ...bindings: readonly SqlBinding[]): void {
 		this.exec(sql, bindings)
-		return this.queryOne('SELECT changes() AS n', [], (r) => r.int('n')) ?? 0
+	}
+
+	/** Runs a statement and returns how many rows it changed, as Go's RowsAffected does. */
+	runCount(sql: string, ...bindings: readonly SqlBinding[]): number {
+		this.exec(sql, bindings)
+		return this.count('SELECT changes() AS n')
+	}
+
+	/** The `n` column of a one-row COUNT query. */
+	count(sql: string, ...bindings: readonly SqlBinding[]): number {
+		return this.queryOne(sql, bindings, (r) => r.int('n')) ?? 0
 	}
 
 	transaction<T>(fn: () => T): T {

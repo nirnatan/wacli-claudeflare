@@ -2,7 +2,7 @@ import type { Row, SqlBinding, StoreDb } from './db'
 import { NoRowsError } from './errors'
 import * as sqlc from './sqlc.generated'
 import { type Chat, type ChatListFilter, type Params, ZERO_CHAT_LIST_FILTER } from './types'
-import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, unixOf, withZero } from './util'
+import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, requireChat, requirePositiveDays, trimSpace, unixOf, withZero } from './util'
 
 const CHAT_COLUMNS = `jid, kind, COALESCE(name,'') AS name, COALESCE(last_message_ts,0) AS last_message_ts, COALESCE(archived,0) AS archived, COALESCE(pinned,0) AS pinned, COALESCE(muted_until,0) AS muted_until, COALESCE(unread,0) AS unread, COALESCE(unread_count,0) AS unread_count`
 
@@ -44,7 +44,7 @@ export function listChats(db: StoreDb, query: string, limit: number): Chat[] {
 }
 
 export function countChats(db: StoreDb): number {
-	return db.queryOne('SELECT COUNT(1) AS n FROM chats', [], (r) => r.int('n')) ?? 0
+	return db.count('SELECT COUNT(1) AS n FROM chats')
 }
 
 export function listChatsFiltered(db: StoreDb, filter: Params<ChatListFilter>): Chat[] {
@@ -123,16 +123,17 @@ ON CONFLICT(jid) DO UPDATE SET
 	)
 }
 
-/** What Go deletes before a chat's row; its messages go by foreign-key cascade. */
-export const CHAT_CHILD_TABLES = ['poll_votes', 'polls', 'message_locations', 'starred'] as const // Go's DeleteChat, DeleteChatsOlderThan, DeleteGroupLocalData
+const CHAT_CHILD_TABLES = ['poll_votes', 'polls', 'message_locations', 'starred'] as const // deleted before the chat row; its messages go by foreign-key cascade
+
+/** Not transactional: the caller wraps it. */
+export function deleteChatRows(db: StoreDb, jid: string): void {
+	for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid = ?`, jid)
+	db.run(sqlc.DeleteChat, jid)
+}
 
 export function deleteChat(db: StoreDb, jidArg: string): void {
-	const jid = trimSpace(jidArg)
-	if (jid === '') throw new Error('chat JID is required')
-	db.transaction(() => {
-		for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid = ?`, jid)
-		db.run(sqlc.DeleteChat, jid)
-	})
+	const jid = requireChat(jidArg)
+	db.transaction(() => deleteChatRows(db, jid))
 }
 
 const STALE_CHAT_JIDS_SQL = `
@@ -150,16 +151,12 @@ const STALE_CHAT_JIDS_SQL = `
 	WHERE activity_ts > 0 AND activity_ts < ?
 `
 
-const requirePositiveDays = (days: number): void => {
-	if (days <= 0) throw new Error('days must be positive')
-}
-
 export function deleteChatsOlderThan(db: StoreDb, days: number): number {
 	requirePositiveDays(days)
 	const cutoff = daysAgoUnix(db.now(), days)
 	return db.transaction(() => {
 		for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
-		return db.run(`DELETE FROM chats WHERE jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
+		return db.runCount(`DELETE FROM chats WHERE jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
 	})
 }
 
@@ -196,7 +193,5 @@ export function listChatsOlderThan(db: StoreDb, days: number): Chat[] {
 }
 
 export function countChatMessages(db: StoreDb, jidArg: string): number {
-	const jid = trimSpace(jidArg)
-	if (jid === '') throw new Error('chat JID is required')
-	return db.queryOne('SELECT COUNT(1) AS n FROM messages WHERE chat_jid = ?', [jid], (r) => r.int('n')) ?? 0
+	return db.count('SELECT COUNT(1) AS n FROM messages WHERE chat_jid = ?', requireChat(jidArg))
 }

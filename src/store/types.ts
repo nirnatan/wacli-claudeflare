@@ -118,11 +118,7 @@ export type ContactActionName = {
 	firstName: string
 }
 
-// --- params structs ---
-// Each is the whole Go struct with its zero value beside it. Functions take Params<T, identity fields> and call
-// withZero once, so an omitted field is Go's zero value: null for a nil pointer, a nil slice and the zero time.
-
-/** A Go params struct as callers pass it: the named identity fields, and any of the rest. */
+// Each params struct is the whole Go struct with its zero value beside it; functions call withZero once, so an omitted field is Go's zero value.
 export type Params<T, Required extends keyof T = never> = Pick<T, Required> & Partial<T>
 
 export type ChatListFilter = {

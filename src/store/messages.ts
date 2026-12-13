@@ -11,6 +11,7 @@ import {
 	messageSelectColumns,
 	type Query,
 	SQLC_MESSAGE_COLUMNS,
+	type ScannedMessage,
 	scanMessageRow,
 	scanMessages,
 	uniqueNonEmptyStrings,
@@ -25,14 +26,11 @@ import {
 	ZERO_UPSERT_MESSAGE_PARAMS,
 } from './types'
 import { clearUnreadThrough } from './unread'
-import { boolToInt, fromUnix, nullString, nullStringIfEmpty, trimSpace, unixOf, withZero } from './util'
+import { boolToInt, fromUnix, nullString, nullStringIfEmpty, requireChat, requireIds, trimSpace, unixOf, withZero } from './util'
 
-export const DELETED_MESSAGE_DISPLAY_TEXT = 'This message was deleted'
-export const DELETED_FOR_ME_MESSAGE_DISPLAY_TEXT = 'This message was deleted for me'
 export const MESSAGE_DELETION_REASON_WHATSAPP_REVOKE = 'whatsapp-revoke'
 export const MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME = 'whatsapp-delete-for-me'
 export const MESSAGE_DELETION_REASON_EXPLICIT = 'explicit-message-delete'
-
 
 export function upsertMessage(db: StoreDb, params: Params<UpsertMessageParams, 'chatJID' | 'msgID'>): void {
 	const p = withZero(ZERO_UPSERT_MESSAGE_PARAMS, params)
@@ -126,16 +124,8 @@ function ownReplyStored(db: StoreDb, chatJID: string, msgID: string): boolean {
 }
 
 export function markMessageRevoked(db: StoreDb, chatJID: string, msgID: string): void {
-	const n = db.run(sqlc.MarkMessageRevoked, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_REVOKE), trimSpace(chatJID), trimSpace(msgID))
+	const n = db.runCount(sqlc.MarkMessageRevoked, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_REVOKE), trimSpace(chatJID), trimSpace(msgID))
 	if (n === 0) throw new NoRowsError()
-}
-
-const requireIds = (chatJIDArg: string, msgIDArg: string): { chatJID: string; msgID: string } => {
-	const chatJID = trimSpace(chatJIDArg)
-	const msgID = trimSpace(msgIDArg)
-	if (chatJID === '') throw new Error('chat JID is required')
-	if (msgID === '') throw new Error('message ID is required')
-	return { chatJID, msgID }
 }
 
 export function markMessageDeletedForMe(
@@ -148,14 +138,14 @@ export function markMessageDeletedForMe(
 ): void {
 	const { chatJID, msgID } = requireIds(chatJIDArg, msgIDArg)
 	const deletedAt = deletedAtArg ?? db.now()
-	const n = db.run(sqlc.MarkMessageDeletedForMe, unixOf(deletedAt), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
+	const n = db.runCount(sqlc.MarkMessageDeletedForMe, unixOf(deletedAt), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
 	if (n > 0) return
 	upsertMessage(db, { chatJID, msgID, senderJID, timestamp: deletedAt, fromMe, deletedForMe: true, deletedAt })
 }
 
 export function markMessageDeletedForMePreserveMedia(db: StoreDb, chatJIDArg: string, msgIDArg: string): void {
 	const { chatJID, msgID } = requireIds(chatJIDArg, msgIDArg)
-	const n = db.run(sqlc.MarkMessageDeletedForMePreserveMedia, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
+	const n = db.runCount(sqlc.MarkMessageDeletedForMePreserveMedia, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
 	if (n === 0) throw new NoRowsError()
 }
 
@@ -163,7 +153,7 @@ export function clearMessageLocalMedia(db: StoreDb, chatJIDArg: string, msgIDArg
 	const chatJID = trimSpace(chatJIDArg)
 	const msgID = trimSpace(msgIDArg)
 	db.transaction(() => {
-		const n = db.run(`UPDATE messages SET local_path = NULL, downloaded_at = NULL WHERE chat_jid = ? AND msg_id = ?`, chatJID, msgID)
+		const n = db.runCount(`UPDATE messages SET local_path = NULL, downloaded_at = NULL WHERE chat_jid = ? AND msg_id = ?`, chatJID, msgID)
 		if (n === 0) throw new NoRowsError()
 		db.run(`DELETE FROM message_local_media_aliases WHERE chat_jid = ? AND msg_id = ?`, chatJID, msgID)
 	})
@@ -188,7 +178,7 @@ export function messageLocalMediaPaths(db: StoreDb, chatJIDArg: string, msgIDArg
 
 export function updateMessageText(db: StoreDb, chatJID: string, msgID: string, text: string): void {
 	db.transaction(() => {
-		const n = db.run(sqlc.UpdateMessageText, nullStringIfEmpty(text), nullString(text), trimSpace(chatJID), trimSpace(msgID))
+		const n = db.runCount(sqlc.UpdateMessageText, nullStringIfEmpty(text), nullString(text), trimSpace(chatJID), trimSpace(msgID))
 		if (n === 0) throw new NoRowsError()
 		db.run(`DELETE FROM message_mentions WHERE chat_jid=? AND msg_id=?`, trimSpace(chatJID), trimSpace(msgID))
 	})
@@ -270,19 +260,16 @@ export function purgeMessage(db: StoreDb, chatJIDArg: string, msgIDArg: string):
 	})
 }
 
-/** Go's unexported messagePageKey: where the next page of a listing starts. */
-export type MessagePageKey = { ts: number; row: number; score: number }
-
 const LIST_FROM = `
 		FROM messages m
 		LEFT JOIN chats c ON c.jid = m.chat_jid
 		LEFT JOIN starred s ON s.chat_jid = m.chat_jid AND s.msg_id = m.msg_id
 		WHERE m.deleted_at IS NULL`
 
-export function listMessages(db: StoreDb, params: Params<ListMessagesParams>, key: MessagePageKey | null = null): Message[] {
+export function listMessages(db: StoreDb, params: Params<ListMessagesParams>): Message[] {
 	const p = withZero(ZERO_LIST_MESSAGES_PARAMS, params)
 	const limit = p.limit <= 0 ? 50 : p.limit
-	const filter = messageFilter(p, key)
+	const filter = messageFilter(p)
 	const order = p.asc ? ' ORDER BY m.ts ASC, m.rowid ASC' : ' ORDER BY m.ts DESC, m.rowid DESC'
 	const q: Query = { sql: `SELECT ${messageSelectColumns('')}${LIST_FROM}`, args: [] }
 	const chats = uniqueNonEmptyStrings([p.chatJID, ...(p.chatJIDs ?? [])])
@@ -301,16 +288,11 @@ export function listMessages(db: StoreDb, params: Params<ListMessagesParams>, ke
 	}
 	q.sql += `${order} LIMIT ?`
 	q.args.push(limit)
-	return scanMessages(db, q).map((s) => s.message)
+	return scanMessages(db, q)
 }
 
-function messageFilter(p: ListMessagesParams, key: MessagePageKey | null): Query {
+function messageFilter(p: ListMessagesParams): Query {
 	const q: Query = { sql: '', args: [] }
-	if (key !== null) {
-		const op = p.asc ? '>' : '<'
-		q.sql += ` AND (m.ts${op}? OR (m.ts=? AND m.rowid${op}?))`
-		q.args.push(key.ts, key.ts, key.row)
-	}
 	if (p.after !== null) {
 		q.sql += ' AND m.ts > ?'
 		q.args.push(unixOf(p.after))
@@ -338,7 +320,7 @@ FROM messages m
 LEFT JOIN chats c ON c.jid = m.chat_jid
 LEFT JOIN starred s ON s.chat_jid = m.chat_jid AND s.msg_id = m.msg_id`
 
-function getScannedMessage(db: StoreDb, chatJID: string, msgID: string): { message: Message; rowID: number } {
+function getScannedMessage(db: StoreDb, chatJID: string, msgID: string): ScannedMessage {
 	const scanned = db.queryOne(`SELECT ${SQLC_MESSAGE_COLUMNS}${SQLC_FROM}
 WHERE m.chat_jid = ? AND m.msg_id = ?`, [chatJID, msgID], scanMessageRow)
 	if (scanned === undefined) throw new NoRowsError()
@@ -365,12 +347,6 @@ function messageInfo(db: StoreDb, query: string, args: SqlBinding[]): MessageInf
 	}))
 	if (info === undefined) throw new NoRowsError()
 	return info
-}
-
-const requireChat = (chatJIDArg: string): string => {
-	const chatJID = trimSpace(chatJIDArg)
-	if (chatJID === '') throw new Error('chat JID is required')
-	return chatJID
 }
 
 export function getOldestMessageInfo(db: StoreDb, chatJID: string): MessageInfo {

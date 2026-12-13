@@ -1,6 +1,5 @@
 // Port of wacli's internal/store/search.go. The Durable Object store always has FTS5, so only searchFTS is ported.
 import type { StoreDb } from './db'
-import type { MessagePageKey } from './messages'
 import { appendStringFilter, messageSelectColumns, type Query, scanMessages } from './messages-query'
 import { type Message, type Params, type SearchMessagesParams, ZERO_SEARCH_MESSAGES_PARAMS } from './types'
 import { fields, goQuote, goToLower, trimSpace, unixOf, withZero } from './util'
@@ -12,13 +11,10 @@ export function searchMessages(db: StoreDb, params: Params<SearchMessagesParams,
 	if (msgType !== '' && !VALID_SEARCH_TYPES.has(msgType)) throw new Error(`unsupported message type ${goQuote(p.type)}`)
 	if (p.hasMedia && msgType === 'text') throw new Error('cannot combine has-media with type=text')
 	if (p.limit <= 0) p.limit = 50
-	return scanMessages(db, buildSearchFtsQuery(p, null, 'ftsFirst')).map((s) => s.message)
+	return scanMessages(db, buildSearchFtsQuery(p, 'ftsFirst'))
 }
 
-/**
- * Go's sanitizeFTSQuery: quote every whitespace-separated token, so FTS5 syntax in user input stays literal
- * and several words still match as an implicit AND.
- */
+/** Go's sanitizeFTSQuery. */
 export function sanitizeFTSQuery(q: string): string {
 	const tokens = fields(q)
 	if (tokens.length === 0) return '""'
@@ -33,7 +29,7 @@ export function sanitizeFTSQuery(q: string): string {
 export type SearchFtsVariant = 'original' | 'ftsFirst'
 
 /** The SQL and arguments of Go's searchFTS for validated params with a positive limit. */
-export function buildSearchFtsQuery(p: SearchMessagesParams, key: MessagePageKey | null, variant: SearchFtsVariant): Query {
+export function buildSearchFtsQuery(p: SearchMessagesParams, variant: SearchFtsVariant): Query {
 	const col = (name: string): string => (variant === 'ftsFirst' ? `+${name}` : name)
 	const q: Query = {
 		sql: `
@@ -67,10 +63,6 @@ export function buildSearchFtsQuery(p: SearchMessagesParams, key: MessagePageKey
 	} else if (msgType !== '') {
 		q.sql += " AND LOWER(COALESCE(m.media_type,'')) = ?"
 		q.args.push(msgType)
-	}
-	if (key !== null) {
-		q.sql += ' AND (bm25(messages_fts)>? OR (bm25(messages_fts)=? AND m.rowid<?))'
-		q.args.push(key.score, key.score, key.row)
 	}
 	q.sql += ' ORDER BY bm25(messages_fts), m.rowid DESC LIMIT ?'
 	q.args.push(p.limit)

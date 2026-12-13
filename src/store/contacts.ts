@@ -61,16 +61,16 @@ export function setSystemName(db: StoreDb, jidArg: string, systemNameArg: string
 	const systemName = trimSpace(systemNameArg)
 	if (jid === '') throw new Error('jid is required')
 	if (systemName === '') throw new Error('system name is required')
-	const changed = db.run(sqlc.SetSystemName, nullString(systemName), db.nowUnix(), jid)
+	const changed = db.runCount(sqlc.SetSystemName, nullString(systemName), db.nowUnix(), jid)
 	if (changed === 0) throw new Error(`contact not found: ${jid}`)
 }
 
 export function clearAllSystemNames(db: StoreDb): number {
-	return db.run("UPDATE contacts SET system_name = NULL, updated_at = ? WHERE system_name IS NOT NULL AND system_name != ''", db.nowUnix())
+	return db.runCount("UPDATE contacts SET system_name = NULL, updated_at = ? WHERE system_name IS NOT NULL AND system_name != ''", db.nowUnix())
 }
 
 export function countSystemNames(db: StoreDb): number {
-	return db.queryOne("SELECT COUNT(1) AS n FROM contacts WHERE system_name IS NOT NULL AND system_name != ''", [], (r) => r.int('n')) ?? 0
+	return db.count("SELECT COUNT(1) AS n FROM contacts WHERE system_name IS NOT NULL AND system_name != ''")
 }
 
 export function listTags(db: StoreDb, jid: string): string[] {
@@ -78,9 +78,7 @@ export function listTags(db: StoreDb, jid: string): string[] {
 }
 
 export function listContactAliases(db: StoreDb): Map<string, string> {
-	const aliases = new Map<string, string>()
-	for (const [jid, alias] of db.query('SELECT jid, alias FROM contact_aliases', [], (r): [string, string] => [r.string('jid'), r.string('alias')])) aliases.set(jid, alias)
-	return aliases
+	return new Map(db.query('SELECT jid, alias FROM contact_aliases', [], (r) => [r.string('jid'), r.string('alias')] as const))
 }
 
 export function upsertContact(db: StoreDb, jid: string, phone: string, pushName: string, fullName: string, firstName: string, businessName: string): void {
