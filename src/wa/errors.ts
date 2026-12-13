@@ -9,4 +9,6 @@ export class SessionError extends Error {
 	}
 }
 
-export const describeError = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const hasMessage = (err: unknown): err is { message: string } => typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string'
+
+export const describeError = (err: unknown): string => (hasMessage(err) ? err.message : String(err)) // Baileys reports some failures as plain objects with a message
