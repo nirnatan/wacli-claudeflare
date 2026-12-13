@@ -1,4 +1,5 @@
 {
+ "generatedAt": 1797168744,
  "results": [
   {
    "method": "UpsertChat",
@@ -13,18 +14,6 @@
    "returns": []
   },
   {
-   "method": "UpsertPoll",
-   "returns": []
-  },
-  {
-   "method": "UpsertPollVote",
-   "returns": []
-  },
-  {
-   "method": "UpsertMessageLocation",
-   "returns": []
-  },
-  {
    "method": "SetStarred",
    "returns": []
   },
@@ -37,18 +26,6 @@
    "returns": []
   },
   {
-   "method": "UpsertPoll",
-   "returns": []
-  },
-  {
-   "method": "UpsertPollVote",
-   "returns": []
-  },
-  {
-   "method": "UpsertMessageLocation",
-   "returns": []
-  },
-  {
    "method": "SetStarred",
    "returns": []
   },
@@ -58,18 +35,6 @@
   },
   {
    "method": "UpsertMessage",
-   "returns": []
-  },
-  {
-   "method": "UpsertPoll",
-   "returns": []
-  },
-  {
-   "method": "UpsertPollVote",
-   "returns": []
-  },
-  {
-   "method": "UpsertMessageLocation",
    "returns": []
   },
   {
@@ -330,35 +295,35 @@
     "chat_jid": "old@s.whatsapp.net",
     "local_send": 0,
     "msg_id": "m1",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 1
    },
    {
     "chat_jid": "old@s.whatsapp.net",
     "local_send": 0,
     "msg_id": "m2",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 2
    },
    {
     "chat_jid": "msgnew@s.whatsapp.net",
     "local_send": 0,
     "msg_id": "m1",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 3
    },
    {
     "chat_jid": "keep@s.whatsapp.net",
     "local_send": 0,
     "msg_id": "m1",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 4
    },
    {
     "chat_jid": "onlymsg@s.whatsapp.net",
     "local_send": 0,
     "msg_id": "m1",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 5
    }
   ],
@@ -371,7 +336,7 @@
     "new_msg_id": null,
     "operation": "upsert",
     "reason": "",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 1
    },
    {
@@ -382,7 +347,7 @@
     "new_msg_id": null,
     "operation": "upsert",
     "reason": "",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 2
    },
    {
@@ -393,7 +358,7 @@
     "new_msg_id": null,
     "operation": "upsert",
     "reason": "",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 3
    },
    {
@@ -404,7 +369,7 @@
     "new_msg_id": null,
     "operation": "upsert",
     "reason": "",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 4
    },
    {
@@ -415,7 +380,7 @@
     "new_msg_id": null,
     "operation": "upsert",
     "reason": "",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 5
    },
    {
@@ -426,7 +391,7 @@
     "new_msg_id": null,
     "operation": "delete",
     "reason": "local_removal",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 6
    },
    {
@@ -437,7 +402,7 @@
     "new_msg_id": null,
     "operation": "delete",
     "reason": "local_removal",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 7
    },
    {
@@ -448,7 +413,7 @@
     "new_msg_id": null,
     "operation": "delete",
     "reason": "local_removal",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 8
    },
    {
@@ -459,7 +424,7 @@
     "new_msg_id": null,
     "operation": "delete",
     "reason": "local_removal",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 9
    },
    {
@@ -470,7 +435,7 @@
     "new_msg_id": null,
     "operation": "delete",
     "reason": "local_removal",
-    "recorded_at": 1797168076,
+    "recorded_at": 1797168744,
     "sequence": 10
    }
   ],
@@ -516,7 +481,7 @@
    {
     "id": 1,
     "last_sync_at": null,
-    "revision": 30,
+    "revision": 24,
     "store_id": "<store_id>"
    }
   ],

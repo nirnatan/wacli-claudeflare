@@ -7,7 +7,8 @@
 //  3. Slices: a Go nil slice (null) equals an empty array, so empty arrays collapse to null on both sides.
 //  4. Bytes: Go []byte arrives as base64 text; Uint8Array is encoded the same way.
 //  5. Maps: a TypeScript Map equals a Go map, compared as an object.
-//  6. Arguments, the other way: RFC3339 strings in scenario args become Date (zero time becomes null), and the
+//  6. Arguments, the other way: object keys get a lowercase first letter (Go's decoder matches field names
+//     case-insensitively, so scenarios may use either); RFC3339 strings in scenario args become Date (zero time becomes null), and the
 //     keys mediaKey, fileSHA256 and fileEncSHA256 hold base64 that becomes a Uint8Array. Scenario text must never
 //     be a bare RFC3339 timestamp.
 //  8. Wall-clock columns: see WALL_CLOCK_COLUMNS. In those columns a golden value within a day of the oracle's
@@ -65,7 +66,7 @@ export function reviveArg(value: unknown, key = ''): unknown {
 	}
 	if (Array.isArray(value)) return value.map((v) => reviveArg(v, key))
 	if (value !== null && typeof value === 'object') {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, reviveArg(v, k)]))
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [lowerFirst(k), reviveArg(v, lowerFirst(k))]))
 	}
 	return value
 }
