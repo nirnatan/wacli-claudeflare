@@ -5,7 +5,7 @@
   "scripts": {
     "gen": "node scripts/extract-wasm.mjs",
     "types": "wrangler types",
-    "dev": "npm run gen && wrangler dev --local --port 8788",
+    "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
     "test": "npm run gen && vitest run --project 'unit-*'",
     "test:canary": "npm run gen && vitest run --project canary"
