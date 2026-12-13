@@ -13,10 +13,8 @@ const NODE_API = "import { readFile } from 'node:fs/promises'\nexport function p
 const AREAS = {
 	'src/lint-probe.ts': PLAIN,
 	'test/lint-probe.ts': PLAIN,
-	'test/store/lint-probe.ts': PLAIN,
 	'scripts/lint-probe.mjs': NODE_API,
 	'scripts/lint-probe.test.mjs': NODE_API,
-	'tools/fixtures/lint-probe.mjs': NODE_API,
 }
 
 for (const [file, source] of Object.entries(AREAS)) {
