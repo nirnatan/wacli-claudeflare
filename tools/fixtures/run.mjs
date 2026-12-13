@@ -5,7 +5,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { maskGoldenWallClock, ORACLE_NOW_SECONDS } from '../../test/store/normalize.ts' // the same masking the tests use
+import { ORACLE_NOW_SECONDS } from '../../test/store/normalize.ts'
+import { writeScenarioGolden } from './golden.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const PIN = '78c5713a5283f366122e1a1aa810e72eb99b05b2'
@@ -78,18 +79,6 @@ function withTempDb(fn) {
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}
-}
-
-// generatedAt is the wall time of the oracle run; SQLite stamps strftime('%s','now') columns with it (see test/store/normalize.ts).
-// An unchanged golden keeps its old stamp, so a second run leaves no diff.
-function writeScenarioGolden(path, golden) {
-	const stamp = Math.floor(Date.now() / 1000)
-	if (existsSync(path)) {
-		const old = JSON.parse(readFileSync(path, 'utf8'))
-		const same = (a, at) => JSON.stringify({ results: a.results, tables: maskGoldenWallClock(a.tables, at) })
-		if (typeof old.generatedAt === 'number' && same(old, old.generatedAt) === same(golden, stamp)) return
-	}
-	writeFileSync(path, `${JSON.stringify({ generatedAt: stamp, ...golden }, null, ' ')}\n`)
 }
 
 function generate(prefix = '') {
