@@ -1,6 +1,9 @@
 import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
 import type { AuthenticationState, BaileysEventMap, WAVersion } from 'baileys'
 import { describeError } from './errors'
+import { installPbkdf2Shim } from './pbkdf2-shim'
+
+installPbkdf2Shim() // Baileys' pairing code needs PBKDF2 above Cloudflare's iteration cap
 
 type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
 
