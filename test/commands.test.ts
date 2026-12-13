@@ -1,6 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import { describe, expect, it, vi } from 'vitest'
-import { api, seedAccount } from './helpers'
+import { FakeWhatsApp } from './fake-whatsapp'
+import { api, later, seedAccount, useFake } from './helpers'
 
 const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
@@ -48,7 +49,8 @@ describe('command route', () => {
 		{ method: 'sms' },
 		{ method: 'code' },
 		{ method: 'code', phone: '12345' },
-		{ method: 'code', phone: '+972501234567' },
+		{ method: 'code', phone: '972+501234567' },
+		{ method: 'code', phone: '12a34567' },
 		{ method: 'code', phone: '1234567890123456' },
 		{ method: 'code', phone: 972501234567 },
 		{ method: 'code', phone: '97250abc4567' },
@@ -69,8 +71,17 @@ describe('command route', () => {
 	})
 
 	it('names the phone rule when the phone is malformed', async () => {
-		const res = await command('auth.start', { method: 'code', phone: '+972501234567' })
-		expect(await res.json()).toEqual({ error: 'phone must be 7 to 15 digits, with no + or spaces' })
+		const res = await command('auth.start', { method: 'code', phone: '97250abc4567' })
+		expect(await res.json()).toEqual({ error: 'phone must be 7 to 15 digits with the country code' })
+	})
+
+	it('accepts a phone number the way people write it and sends only the digits', async () => {
+		const wa = new FakeWhatsApp()
+		await useFake('acct-phone', wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const res = await command('auth.start', { method: 'code', phone: '+972 (50) 123-45.67' }, 'acct-phone')
+		expect(res.status).toBe(200)
+		expect(await res.json()).toEqual({ method: 'code', code: 'ABCD1234' })
+		expect(wa.last.calls).toContain('code:972501234567')
 	})
 })
 

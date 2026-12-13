@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { ParamsError } from './commands/define'
-import type { CommandContext, CommandResult } from './commands/define'
+import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
-import type { CommandName } from './commands/registry'
+import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
@@ -19,16 +19,17 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
-		this.session = new Session(new AuthStore(ctx.storage))
+		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal))
 	}
 
 	handshake(): Promise<HandshakeResult> {
 		return probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
 	}
 
-	async execute(name: CommandName, params: unknown): Promise<CommandResult> {
+	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
 		try {
-			return { ok: true, value: await commandNamed(name).execute(this, params) }
+			const value: CommandOutput<N> = await commandNamed(name).execute(this, params)
+			return { ok: true, value }
 		} catch (err) {
 			if (err instanceof ParamsError) return { ok: false, code: 'params', error: err.message }
 			if (err instanceof SessionError) return { ok: false, code: err.code, error: err.message }

@@ -5,7 +5,6 @@ import type { CloseReason, ConnectionEvent, Deferred } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
-import { createWaSocket } from './socket-options'
 import type { CreateSocket } from './socket-options'
 
 export const PAIRING_DEADLINE_MS = 3 * 60_000
@@ -14,23 +13,23 @@ export const CONNECT_WAIT_MS = 20_000
 export const REMOTE_LOGOUT_WAIT_MS = 10_000
 
 export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
-type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
-type StartResult = Offer | { method: StartInput['method']; linking: true }
-interface StatusResult {
-	state: SessionState
-	qr?: string
-	linking?: true // the phone accepted and WhatsApp is finishing the link
-	connected?: boolean
-}
+export type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
+export type StartResult = Offer | { method: StartInput['method']; linking: true }
+type PairingState = Extract<SessionState, { kind: 'pairing' }>
+export type PairingStage =
+	| { stage: 'requesting'; method: StartInput['method'] } // waiting for WhatsApp to offer a QR or a code
+	| { stage: 'offered'; offer: Offer }
+	| { stage: 'linking' } // the phone accepted and WhatsApp is finishing the link
+export type StatusResult = { state: PairingState; pairing: PairingStage } | { state: Exclude<SessionState, PairingState>; connected?: boolean }
 
-type Unlink = 'requested' | 'confirmed' | 'not_linked' | 'forced' // requested: WhatsApp got the request but has not answered it
+export type Unlink = 'requested' | 'confirmed' | 'not_linked' | 'forced' // requested: WhatsApp got the request but has not answered it
 const WIPE_REASON: Record<Unlink, WipeReason> = {
 	requested: 'unlink_requested',
 	confirmed: 'unlink_confirmed',
 	not_linked: 'not_linked',
 	forced: 'forced',
 }
-interface LogoutResult {
+export interface LogoutResult {
 	state: SessionState
 	unlink: Unlink
 }
@@ -54,7 +53,7 @@ export class Session {
 	#state: SessionState
 	#pairing: Pairing | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket = createWaSocket) {
+	constructor(auth: AuthStore, createSocket: CreateSocket) {
 		this.#auth = auth
 		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
 		this.#state = auth.loadState()
@@ -97,7 +96,7 @@ export class Session {
 	async status({ connect }: { connect: boolean }): Promise<StatusResult> {
 		if (connect && this.#state.kind === 'paired') {
 			const connected = await this.#connect()
-			return { ...this.#snapshot(), connected }
+			return { state: this.#state, connected } // read after the connect, which can revoke the session
 		}
 		return this.#snapshot()
 	}
@@ -123,10 +122,14 @@ export class Session {
 	}
 
 	#snapshot(): StatusResult {
-		if (this.#acceptedJid()) return { state: this.#state, linking: true }
+		const state = this.#state
+		return state.kind === 'pairing' ? { state, pairing: this.#stage(state) } : { state }
+	}
+
+	#stage({ method, jid }: PairingState): PairingStage {
+		if (jid) return { stage: 'linking' }
 		const progress = this.#pairing?.progress
-		if (progress?.stage === 'offered' && progress.offer.method === 'qr') return { state: this.#state, qr: progress.offer.qr }
-		return { state: this.#state }
+		return progress?.stage === 'offered' ? progress : { stage: 'requesting', method }
 	}
 
 	#apply(event: SessionEvent, wipe?: WipeReason): void {

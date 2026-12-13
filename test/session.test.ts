@@ -76,7 +76,7 @@ describe('pairing', () => {
 		withSession(async (harness) => {
 			const { session, auth, wa } = harness
 			expect(await startQr(harness)).toEqual({ method: 'qr', qr: 'QR-1' })
-			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'pairing', method: 'qr', startedAt: expect.any(Number) }, qr: 'QR-1' })
+			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'pairing', method: 'qr', startedAt: expect.any(Number) }, pairing: { stage: 'offered', offer: { method: 'qr', qr: 'QR-1' } } })
 
 			wa.last.offerQr('QR-2')
 			expect(await session.start({ method: 'qr' })).toEqual({ method: 'qr', qr: 'QR-2' })
@@ -102,8 +102,10 @@ describe('pairing', () => {
 		withSession(async ({ session, auth, wa }) => {
 			const started = session.start({ method: 'code', phone: PHONE })
 			await flush()
+			expect(await session.status({ connect: false })).toMatchObject({ pairing: { stage: 'requesting', method: 'code' } })
 			wa.last.offerQr('ref-1')
 			expect(await started).toEqual({ method: 'code', code: 'ABCD1234' })
+			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'pairing', method: 'code', startedAt: expect.any(Number) }, pairing: { stage: 'offered', offer: { method: 'code', code: 'ABCD1234' } } })
 			wa.last.offerQr('ref-2')
 			expect(wa.last.calls.filter((call) => call.startsWith('code:'))).toEqual([`code:${PHONE}`])
 
@@ -324,7 +326,7 @@ describe('a stale pairing', () => {
 			await flush()
 
 			expect(session.state).toMatchObject({ kind: 'pairing', method: 'qr' })
-			expect(await session.status({ connect: false })).toMatchObject({ qr: 'QR-B' })
+			expect(await session.status({ connect: false })).toMatchObject({ pairing: { stage: 'offered', offer: { qr: 'QR-B' } } })
 			expect(auth.loadState()).toMatchObject({ kind: 'pairing' })
 			expect(wa.last.closed).toBe(false)
 		}))
@@ -353,7 +355,7 @@ describe('a stale pairing', () => {
 
 			expect(wa.sockets).toEqual([current])
 			expect(current.closed).toBe(false)
-			expect(await session.status({ connect: false })).toMatchObject({ qr: 'QR-B' })
+			expect(await session.status({ connect: false })).toMatchObject({ pairing: { stage: 'offered', offer: { qr: 'QR-B' } } })
 		}))
 })
 
@@ -365,8 +367,7 @@ describe('after the phone accepts', () => {
 			wa.last.accept(JID)
 
 			const status = await session.status({ connect: false })
-			expect(status).not.toHaveProperty('qr')
-			expect(status).toMatchObject({ state: { kind: 'pairing' }, linking: true })
+			expect(status).toEqual({ state: expect.objectContaining({ kind: 'pairing', jid: JID }), pairing: { stage: 'linking' } })
 			expect(await session.start({ method: 'qr' })).toEqual({ method: 'qr', linking: true })
 		}))
 })
@@ -485,7 +486,7 @@ describe('a QR that arrives when nobody wants it', () => {
 			await flush()
 			expect(wa.last.calls.filter((call) => call.startsWith('code:'))).toEqual([])
 			expect(started.settled).toBe(false)
-			expect(await session.status({ connect: false })).toMatchObject({ linking: true })
+			expect(await session.status({ connect: false })).toMatchObject({ pairing: { stage: 'linking' } })
 		}))
 
 	it('is ignored once pairing has finished', () =>
