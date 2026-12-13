@@ -1,21 +1,11 @@
-import makeWASocket, { fetchLatestWaWebVersion, initAuthCreds } from 'baileys'
+import makeWASocket, { initAuthCreds } from 'baileys'
 import type { SignalDataTypeMap, SignalKeyStore } from 'baileys'
+import { describeError, fetchWaVersion, silentLogger } from './socket-options'
+import type { WaVersion } from './socket-options'
 
 export type HandshakeResult =
-	| { ok: true; waVersion: [number, number, number]; ms: number }
+	| { ok: true; waVersion: WaVersion; ms: number }
 	| { ok: false; stage: 'version' | 'socket' | 'closed' | 'timeout'; error: string; ms: number }
-
-type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
-
-const silentLogger: BaileysLogger = {
-	level: 'silent',
-	child: () => silentLogger,
-	trace() {},
-	debug() {},
-	info() {},
-	warn() {},
-	error() {},
-}
 
 function memoryKeyStore(): SignalKeyStore {
 	const store = new Map<string, unknown>()
@@ -40,8 +30,6 @@ function memoryKeyStore(): SignalKeyStore {
 	}
 }
 
-const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
 export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult> {
 	const startedAt = Date.now()
 	const fail = (stage: 'version' | 'socket' | 'closed' | 'timeout', error: string): HandshakeResult => ({
@@ -51,14 +39,9 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 		ms: Date.now() - startedAt,
 	})
 
-	let version: [number, number, number]
-	try {
-		const latest = await fetchLatestWaWebVersion({})
-		if (latest.error !== undefined) return fail('version', describe(latest.error))
-		version = latest.version
-	} catch (err) {
-		return fail('version', describe(err))
-	}
+	const latest = await fetchWaVersion()
+	if (!latest.ok) return fail('version', latest.error)
+	const { version } = latest
 
 	let socket: ReturnType<typeof makeWASocket>
 	try {
@@ -70,7 +53,7 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 			markOnlineOnConnect: false,
 		})
 	} catch (err) {
-		return fail('socket', describe(err))
+		return fail('socket', describeError(err))
 	}
 
 	let timer: ReturnType<typeof setTimeout> | undefined
@@ -80,7 +63,7 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 			socket.ev.on('connection.update', (update) => {
 				if (update.qr) resolve({ ok: true, waVersion: version, ms: Date.now() - startedAt })
 				else if (update.connection === 'close') {
-					resolve(fail('closed', describe(update.lastDisconnect?.error ?? 'connection closed')))
+					resolve(fail('closed', describeError(update.lastDisconnect?.error ?? 'connection closed')))
 				}
 			})
 		})
