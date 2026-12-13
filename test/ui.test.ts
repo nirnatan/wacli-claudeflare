@@ -540,11 +540,12 @@ describe('paired account', () => {
 	})
 
 	it.each([
-		['a device JID', '15550001111:7@s.whatsapp.net', '+15550001111'],
-		['a LID', '123456789012345@lid', '+123456789012345'],
-		['a string that is not a JID', 'nonsense', '+nonsense'],
-	])('shows the linked number for %s', async (_case, jid, shown) => {
-		const name = `ui-number-${shown.length}`
+		['device', '15550001111:7@s.whatsapp.net', '+15550001111'],
+		['agent', '15550001111_1:7@s.whatsapp.net', '+15550001111'],
+		['lid', '123456789012345@lid', '+123456789012345'],
+		['unparseable', 'nonsense', '+nonsense'],
+	])('shows the linked number for the %s form of a JID', async (kind, jid, shown) => {
+		const name = `ui-number-${kind}`
 		await seedPaired(name, jid, PAIRED_AT)
 		const page = await readPage(await ui(`/ui/accounts/${name}`, { cookie: await signIn() }))
 		expect(page.text).toContain(`<strong>${shown}</strong>`)

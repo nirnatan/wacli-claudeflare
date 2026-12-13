@@ -594,7 +594,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 	- `deferred()` in `src/wa/connection.ts` is gone. `Promise.withResolvers` runs in the Workers test pool and `compatibility_date` is 2026-11-01; `tsconfig.json` adds `ES2024.Promise` to `lib`.
 	- Not adopted: `useMultiFileAuthState` for the handshake's key store, because its module-level `fileLocks` map grows with every call.
 - [x] Kept, with the reason: the table is now in `AGENTS.md`, "Baileys first".
-- [x] Unit: the existing tests pass unchanged. New tests cover a device JID, a LID and a string that is not a JID. Each failed against a broken `linkedNumber`. Coverage is 100%.
+- [x] Unit: the existing tests pass unchanged. New tests render the page for a device JID, an agent JID (`user_agent:device`), a LID and a string that is not a JID. Only the agent form differs from the old split, so that case is the one that guards the change. Coverage is 100%.
 - [ ] Live: none. Record `skip: two local helpers`. The Preview build passes.
 - [x] Perf: none. Record `skip: same calls, same paths`.
 

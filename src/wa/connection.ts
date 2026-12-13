@@ -37,15 +37,13 @@ interface Attempt {
 	readonly controller: AbortController // aborted once the attempt ends, by any path, which also cancels the socket build
 	readonly openedBy: ConnectName
 	readonly startedAt: number
-	readonly built: Deferred<void> // rejects when the socket cannot be built
-	readonly opened: Deferred<boolean>
+	readonly built: PromiseWithResolvers<void> // rejects when the socket cannot be built
+	readonly opened: PromiseWithResolvers<boolean>
 	socket?: WaSocket
 	openMs?: number
 	settleTimer?: ReturnType<typeof setTimeout>
 	ended: boolean
 }
-
-export type Deferred<T> = ReturnType<typeof Promise.withResolvers<T>>
 
 export async function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined

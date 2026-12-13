@@ -139,7 +139,7 @@ The owner's rule (2026-12-13): "replace any custom code we wrote with the bailey
 | Custom code | Why Baileys' version does not serve |
 |---|---|
 | `src/wa/auth-store.ts` | `useMultiFileAuthState` writes `/tmp`, which is memory private to one object instance (the file vanished on restart while the SQLite row survived), writes elsewhere fail, and its module-level `fileLocks` map grows with every call. `makeCacheableSignalKeyStore` works, but its NodeCache starts a `setInterval` that keeps the object billed. `makeWASocket` already wraps the key store in `addTransactionCapability`. |
-| Connection and session state | `creds.registered` is never set true in rc14, only `paired.jid` duplicates `creds.me.id`, and `waitForConnectionUpdate` rejects on close and has no settle timer. |
+| Connection and session state | `creds.registered` is set true only by a code pairing (`Socket/messages-recv.js`, the `link_code_companion_reg` handler) and never by a QR pairing, so it cannot mean linked. Only `paired.jid` duplicates `creds.me.id`, and `waitForConnectionUpdate` rejects on close and has no settle timer. |
 | The version cache in `src/wa/socket-options.ts` | Baileys has none, and `fetchLatestBaileysVersion` reads its own constant from GitHub, not WhatsApp's live version. |
 | The silent logger | `ILogger` is not exported at the top level, and the default is pino to the console, which breaks the no-console rule. |
 | `src/wa/ws-shim.ts` | Baileys imports `ws` directly and its only hook is an http `agent`. |
