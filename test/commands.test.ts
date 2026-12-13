@@ -21,7 +21,7 @@ describe('command route', () => {
 		}
 	})
 
-	it.each(['Upper', '-lead', 'under_score', 'a'.repeat(33), 'dot.dot'])('returns 404 for the account name %s', async (account) => {
+	it.each(['Upper', '-lead', 'under_score', 'a'.repeat(33), 'dot.dot', '972501234567', 'work-1234567'])('returns 404 for the account name %s', async (account) => {
 		expect((await command('auth.status', {}, account)).status).toBe(404)
 	})
 

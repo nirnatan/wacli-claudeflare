@@ -185,7 +185,7 @@ describe('routing', () => {
 		expect(res.headers.get('Location')).toBe('/ui/accounts/work-2')
 	})
 
-	it.each(['/ui/accounts', '/ui/accounts?account=Upper', '/ui/accounts?account=a.b', '/ui/accounts/Upper', `/ui/accounts?account=${'a'.repeat(33)}`])('rejects the account name in %s with 400', async (path) => {
+	it.each(['/ui/accounts', '/ui/accounts?account=Upper', '/ui/accounts?account=a.b', '/ui/accounts/Upper', '/ui/accounts/972501234567', `/ui/accounts?account=${'a'.repeat(33)}`])('rejects the account name in %s with 400', async (path) => {
 		const res = await ui(path, { cookie: await signIn() })
 		expect(res.status).toBe(400)
 		expect((await readPage(res)).title).toBe('Invalid account name')
@@ -199,8 +199,9 @@ describe('routing', () => {
 		const page = await text(await ui('/ui/accounts/ui-rule', { cookie: await signIn() }))
 		const [, maxLength, pattern] = /maxlength="(\d+)" pattern="([^"]+)"/.exec(page) ?? []
 		const field = new RegExp(`^(?:${pattern})$`, 'v') // how a browser compiles a pattern attribute
+		expect(page).toContain('no run of 7 or more digits, so a phone number cannot be a name')
 		const cookie = await signIn()
-		for (const name of ['a', 'work-2', '0-x', 'a'.repeat(32), 'a'.repeat(33), 'Upper', '-lead', 'a.b', 'under_score']) {
+		for (const name of ['a', 'work-2', '0-x', 'a'.repeat(32), 'a'.repeat(33), 'Upper', '-lead', 'a.b', 'under_score', '972501234567', 'x-1234567', '123456-7', 'a-123456']) {
 			const server = (await ui(`/ui/accounts?account=${name}`, { cookie })).status === 303
 			expect(field.test(name) && name.length <= Number(maxLength), name).toBe(server)
 		}
@@ -443,12 +444,11 @@ describe('pairing by code', () => {
 	})
 
 	it.each([
-		['+972 50-123 4567', '972501234567'],
-		['(972) 50.123.4567', '972501234567'],
-		['  1 555 000 1111 ', '15550001111'],
-	])('passes %s to the command, which strips the separators', async (typed, digits) => {
+		['+972 50-123 4567', '972501234567', 'ui-norm-1'],
+		['(972) 50.123.4567', '972501234567', 'ui-norm-2'],
+		['  1 555 000 1111 ', '15550001111', 'ui-norm-3'],
+	])('passes %s to the command, which strips the separators', async (typed, digits, name) => {
 		const wa = new FakeWhatsApp()
-		const name = `ui-norm-${digits}-${typed.length}`
 		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
 		expect((await post(`/ui/accounts/${name}/start`, await signIn(), { method: 'code', phone: typed })).status).toBe(303)
 		expect(wa.last.calls).toContain(`code:${digits}`)
