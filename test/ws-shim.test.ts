@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { inject, describe, expect, it } from 'vitest'
+import { inject, afterEach, describe, expect, it, vi } from 'vitest'
 import WsShim from '../src/wa/ws-shim'
 
 const url = (path: string) => `ws://127.0.0.1:${inject('wsPort')}${path}`
@@ -31,6 +31,10 @@ async function shutDown(socket: WsShim): Promise<void> {
 	socket.close()
 	await closed
 }
+
+afterEach(() => {
+	vi.restoreAllMocks()
+})
 
 describe('ws shim', () => {
 	it('emits open and reports readyState OPEN', async () => {
@@ -77,5 +81,89 @@ describe('ws shim', () => {
 		const seen = await observe(socket)
 		expect(seen.events).toEqual(['error', 'close'])
 		expect(socket.readyState).toBe(WsShim.CLOSED)
+	})
+
+	it('closes with 1006 and raises no unhandled error when the server refuses the upgrade and nothing listens for errors', async () => {
+		const socket = new WsShim(url('/refuse'))
+		const closed = once<number>(socket, 'close')
+		expect(await closed).toBe(1006)
+		expect(socket.readyState).toBe(WsShim.CLOSED)
+	})
+
+	it('reports the refusal status in the close reason', async () => {
+		const socket = new WsShim(url('/refuse'))
+		const seen = await observe(socket)
+		expect(seen.closeArgs).toEqual([1006, 'websocket upgrade refused, status 401'])
+		expect(seen.events).toEqual(['error', 'close'])
+	})
+
+	it('wraps a failure that is not an Error', async () => {
+		vi.spyOn(globalThis, 'fetch').mockRejectedValue('plain failure')
+		const socket = new WsShim(url('/echo'))
+		const seen = await observe(socket)
+		expect(seen.closeArgs).toEqual([1006, 'plain failure'])
+	})
+
+	it('closes the connection as soon as it opens when close() was called while connecting', async () => {
+		const socket = new WsShim(url('/echo'))
+		const seen = observe(socket)
+		socket.close()
+		expect(socket.readyState).toBe(WsShim.CLOSING)
+		const { events, closeArgs } = await seen
+		expect(events).toEqual(['close'])
+		expect(closeArgs?.[0]).toBe(1000)
+		expect(socket.readyState).toBe(WsShim.CLOSED)
+	})
+
+	it('passes the close code and reason to the server', async () => {
+		const socket = new WsShim(url('/echo'))
+		await once(socket, 'open')
+		const closed = once<number>(socket, 'close')
+		socket.close(4000, 'done')
+		expect(await closed).toBe(4000)
+	})
+
+	it('ignores a second close() and a close() after the socket closed', async () => {
+		const socket = new WsShim(url('/echo'))
+		await once(socket, 'open')
+		const seen = observe(socket)
+		socket.close()
+		socket.close(4000)
+		const { events, closeArgs } = await seen
+		socket.close()
+		expect(events).toEqual(['close'])
+		expect(closeArgs?.[0]).toBe(1000)
+	})
+
+	it('terminates by closing the connection', async () => {
+		const socket = new WsShim(url('/echo'))
+		await once(socket, 'open')
+		const closed = once(socket, 'close')
+		socket.terminate()
+		await closed
+		expect(socket.readyState).toBe(WsShim.CLOSED)
+	})
+
+	it('calls the send callback without an error once the frame is sent', async () => {
+		const socket = new WsShim(url('/echo'))
+		await once(socket, 'open')
+		const callback = vi.fn()
+		socket.send(new Uint8Array([1]), callback)
+		expect(callback).toHaveBeenCalledExactlyOnceWith()
+		await shutDown(socket)
+	})
+
+	it('throws from send() before the socket is open when there is no callback', () => {
+		const socket = new WsShim(url('/echo'))
+		expect(() => socket.send('early')).toThrow('websocket is not open')
+		socket.close()
+	})
+
+	it('hands the send error to the callback instead of throwing', () => {
+		const socket = new WsShim(url('/echo'))
+		const callback = vi.fn()
+		expect(() => socket.send('early', callback)).not.toThrow()
+		expect(callback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'websocket is not open' }))
+		socket.close()
 	})
 })

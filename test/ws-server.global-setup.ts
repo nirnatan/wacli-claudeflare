@@ -9,7 +9,7 @@ declare module 'vitest' {
 
 // Behaviour is selected by request path, so each test drives the server from the shim's side.
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-	const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+	const server = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient: ({ req }) => req.url !== '/refuse' })
 	await new Promise<void>((resolve) => server.once('listening', resolve))
 
 	server.on('connection', (socket, request) => {
