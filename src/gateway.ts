@@ -1,5 +1,6 @@
 import { Account } from './account'
-import { findCommand } from './commands/registry'
+import type { CommandFailureCode } from './commands/define'
+import { isCommandName } from './commands/registry'
 
 export { Account }
 
@@ -7,6 +8,7 @@ const BAILEYS_VERSION = '7.0.0-rc14'
 const ACCOUNT_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 const COMMAND_ROUTE = /^\/v1\/accounts\/([^/]+)\/commands\/([^/]+)$/
 const encoder = new TextEncoder()
+const HTTP_STATUS: Record<CommandFailureCode, number> = { params: 400, conflict: 409, upstream: 502, timeout: 504, internal: 500 }
 
 async function digest(value: string): Promise<Uint8Array> {
 	return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
@@ -23,16 +25,13 @@ function bearerToken(request: Request): string {
 	return match?.[1] ?? ''
 }
 
-function parseBody(text: string): { ok: true; value: object } | { ok: false; error: string } {
+function parseBody(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
 	if (text.trim() === '') return { ok: true, value: {} }
-	let value: unknown
 	try {
-		value = JSON.parse(text)
+		return { ok: true, value: JSON.parse(text) }
 	} catch {
 		return { ok: false, error: 'body must be valid JSON' }
 	}
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'body must be a JSON object' }
-	return { ok: true, value }
 }
 
 export default {
@@ -52,11 +51,11 @@ export default {
 		}
 		const route = request.method === 'POST' ? COMMAND_ROUTE.exec(pathname) : null
 		const [, account, name] = route ?? []
-		if (account !== undefined && name !== undefined && ACCOUNT_NAME.test(account) && findCommand(name)) {
+		if (account !== undefined && name !== undefined && ACCOUNT_NAME.test(account) && isCommandName(name)) {
 			const params = parseBody(await request.text())
 			if (!params.ok) return Response.json({ error: params.error }, { status: 400 })
-			const outcome = await env.ACCOUNT.getByName(account).execute(name, params.value)
-			return new Response(outcome.json, { status: outcome.status, headers: { 'Content-Type': 'application/json' } })
+			const result = await env.ACCOUNT.getByName(account).execute(name, params.value)
+			return result.ok ? Response.json(result.value) : Response.json({ error: result.error }, { status: HTTP_STATUS[result.code] })
 		}
 		return Response.json({ error: 'not found' }, { status: 404 })
 	},
