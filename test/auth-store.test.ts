@@ -100,7 +100,7 @@ describe('state and clear', () => {
 			store.saveCreds(initAuthCreds())
 			await store.keys.set({ session: { a: bytes(1) } })
 			store.saveState({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
-			store.reset({ kind: 'unpaired' })
+			store.reset({ kind: 'unpaired' }, 'unlink_confirmed')
 			expect(store.loadCreds()).toBeNull()
 			expect(await store.keys.get('session', ['a'])).toEqual({})
 			expect(store.loadState()).toEqual({ kind: 'unpaired' })
@@ -115,9 +115,26 @@ describe('state and clear', () => {
 			store.saveCreds(creds)
 			await store.keys.set({ session: { a: bytes(1) } })
 			const unencodable = { kind: 'revoked', reason: 'x', revokedAt: 1n } as unknown as SessionState // BigInt cannot be serialised
-			expect(() => store.reset(unencodable)).toThrow()
+			expect(() => store.reset(unencodable, 'forced')).toThrow()
 			expect(store.loadCreds()).toEqual(creds)
 			expect(await store.keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+		}))
+
+	it('reset() refuses to delete linked creds for a device it calls not linked', () =>
+		withStore('reset-linked', async (store) => {
+			const creds = { ...initAuthCreds(), me: { id: 'j@s.whatsapp.net' }, account: { details: bytes(1) } }
+			store.saveCreds(creds)
+			await store.keys.set({ session: { a: bytes(1) } })
+			expect(() => store.reset({ kind: 'unpaired' }, 'not_linked')).toThrow()
+			expect(store.loadCreds()?.account).toBeDefined()
+			expect(await store.keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+		}))
+
+	it('reset() deletes creds the phone never accepted', () =>
+		withStore('reset-unlinked', (store) => {
+			store.saveCreds(initAuthCreds())
+			store.reset({ kind: 'unpaired' }, 'not_linked')
+			expect(store.loadCreds()).toBeNull()
 		}))
 
 	it('survives constructing a second store over the same storage', () =>

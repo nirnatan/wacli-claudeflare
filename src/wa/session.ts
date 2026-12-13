@@ -1,5 +1,5 @@
 import { initAuthCreds } from 'baileys'
-import type { AuthStore } from './auth-store'
+import type { AuthStore, WipeReason } from './auth-store'
 import { Connection, deferred } from './connection'
 import type { CloseReason, ConnectionEvent, Deferred } from './connection'
 import { describeError, SessionError } from './errors'
@@ -24,6 +24,7 @@ interface StatusResult {
 }
 
 type Unlink = 'confirmed' | 'not_linked' | 'forced'
+const WIPE_REASON: Record<Unlink, WipeReason> = { confirmed: 'unlink_confirmed', not_linked: 'not_linked', forced: 'forced' }
 interface LogoutResult {
 	state: SessionState
 	unlink: Unlink
@@ -107,7 +108,7 @@ export class Session {
 		const linked = this.#state.kind === 'paired' || this.#state.kind === 'revoked'
 		const unlink = linked ? await this.#unlink(force) : 'not_linked'
 		this.#connection.end()
-		this.#apply({ type: 'logout_completed' }, { wipe: true })
+		this.#apply({ type: 'logout_completed' }, WIPE_REASON[unlink])
 		return { state: this.#state, unlink }
 	}
 
@@ -127,9 +128,9 @@ export class Session {
 		return { state: this.#state }
 	}
 
-	#apply(event: SessionEvent, { wipe = false } = {}): void {
+	#apply(event: SessionEvent, wipe?: WipeReason): void {
 		const next = transition(this.#state, event)
-		if (wipe) this.#auth.reset(next)
+		if (wipe) this.#auth.reset(next, wipe)
 		else this.#auth.saveState(next)
 		this.#state = next
 	}
@@ -228,7 +229,7 @@ export class Session {
 		if (this.#state.kind !== 'pairing') return
 		const jid = this.#acceptedJid()
 		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
-		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, { wipe: true })
+		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, 'not_linked')
 	}
 
 	#acceptedJid(): string | undefined {

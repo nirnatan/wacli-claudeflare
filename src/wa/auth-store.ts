@@ -11,6 +11,8 @@ const text = (row: Record<string, SqlStorageValue> | undefined, column: string):
 	return typeof value === 'string' ? value : null
 }
 
+export type WipeReason = 'not_linked' | 'unlink_confirmed' | 'forced'
+
 export class AuthStore {
 	readonly keys: SignalKeyStore
 	readonly #storage: DurableObjectStorage
@@ -41,9 +43,6 @@ export class AuthStore {
 						}
 					}
 				})
-			},
-			clear: () => {
-				sql.exec('DELETE FROM signal_keys')
 			},
 		}
 	}
@@ -78,8 +77,9 @@ export class AuthStore {
 		)
 	}
 
-	reset(next: SessionState): void {
+	reset(next: SessionState, reason: WipeReason): void {
 		this.#storage.transactionSync(() => {
+			if (reason === 'not_linked' && this.loadCreds()?.account) throw new Error('refusing to delete the creds of a linked device')
 			this.#storage.sql.exec('DELETE FROM auth_creds')
 			this.#storage.sql.exec('DELETE FROM signal_keys')
 			this.saveState(next)
