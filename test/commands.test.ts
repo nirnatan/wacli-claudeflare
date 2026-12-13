@@ -1,14 +1,7 @@
-import { exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
+import { api } from './helpers'
 
-const post = (path: string, body: string, token?: string | null) =>
-	exports.default.fetch(
-		new Request(`https://example.test${path}`, {
-			method: 'POST',
-			body,
-			headers: token === null ? {} : { Authorization: `Bearer ${token ?? 'test-token'}` },
-		}),
-	)
+const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
 const command = (name: string, body: unknown, account = 'acct') =>
 	post(`/v1/accounts/${account}/commands/${name}`, JSON.stringify(body))
@@ -32,9 +25,7 @@ describe('command route', () => {
 	})
 
 	it('returns 404 for a non-POST request', async () => {
-		const res = await exports.default.fetch(
-			new Request('https://example.test/v1/accounts/acct/commands/auth.status', { headers: { Authorization: 'Bearer test-token' } }),
-		)
+		const res = await api('/v1/accounts/acct/commands/auth.status')
 		expect(res.status).toBe(404)
 	})
 
@@ -45,12 +36,7 @@ describe('command route', () => {
 	})
 
 	it('treats a missing or empty body as no parameters', async () => {
-		const noBody = await exports.default.fetch(
-			new Request('https://example.test/v1/accounts/acct/commands/auth.status', {
-				method: 'POST',
-				headers: { Authorization: 'Bearer test-token' },
-			}),
-		)
+		const noBody = await post('/v1/accounts/acct/commands/auth.status')
 		expect(noBody.status).toBe(200)
 		expect(await noBody.json()).toEqual({ state: { kind: 'unpaired' } })
 		expect((await post('/v1/accounts/acct/commands/auth.logout', '')).status).toBe(200)

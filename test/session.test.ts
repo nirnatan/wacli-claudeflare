@@ -1,17 +1,14 @@
-import { env } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
 import { DisconnectReason, initAuthCreds } from 'baileys'
 import type { AuthenticationCreds } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AuthStore } from '../src/wa/auth-store'
+import type { AuthStore } from '../src/wa/auth-store'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS, FIRST_PAIRING_DATA_WAIT_MS, PAIRING_DEADLINE_MS, REMOTE_LOGOUT_WAIT_MS, Session } from '../src/wa/session'
-import { FakeWhatsApp, hang } from './fake-whatsapp'
+import { fail, FakeWhatsApp, hang } from './fake-whatsapp'
+import { withStore } from './helpers'
 
 const JID = '15550001111:7@s.whatsapp.net'
 const PHONE = '15550001111'
-
-let objects = 0
 
 interface Harness {
 	session: Session
@@ -20,8 +17,7 @@ interface Harness {
 }
 
 const withSession = <T>(body: (harness: Harness) => Promise<T>, prepare?: (auth: AuthStore) => void) =>
-	runInDurableObject(env.ACCOUNT.getByName(`session-${++objects}`), (_instance, state) => {
-		const auth = new AuthStore(state.storage)
+	withStore((auth) => {
 		prepare?.(auth)
 		const wa = new FakeWhatsApp()
 		return body({ session: new Session(auth, wa.createSocket), auth, wa })
@@ -51,11 +47,16 @@ const outcome = <T>(promise: Promise<T>) => {
 	return seen
 }
 
-async function pairByQr({ session, wa }: Harness): Promise<void> {
+async function startQr({ session, wa }: Harness) {
 	const started = session.start({ method: 'qr' })
 	await flush()
 	wa.last.offerQr('QR-1')
-	await started
+	return started
+}
+
+async function pairByQr(harness: Harness): Promise<void> {
+	await startQr(harness)
+	const { wa } = harness
 	wa.last.accept(JID)
 	wa.last.close(DisconnectReason.restartRequired)
 	await flush()
@@ -73,10 +74,7 @@ describe('pairing', () => {
 	it('pairs by QR, reconnecting once after the phone accepts', () =>
 		withSession(async (harness) => {
 			const { session, auth, wa } = harness
-			const started = session.start({ method: 'qr' })
-			await flush()
-			wa.last.offerQr('QR-1')
-			expect(await started).toEqual({ method: 'qr', qr: 'QR-1' })
+			expect(await startQr(harness)).toEqual({ method: 'qr', qr: 'QR-1' })
 			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'pairing', method: 'qr', startedAt: expect.any(Number) }, qr: 'QR-1' })
 
 			wa.last.offerQr('QR-2')
@@ -117,11 +115,9 @@ describe('pairing', () => {
 		}))
 
 	it('refuses a second start with different parameters', () =>
-		withSession(async ({ session, wa }) => {
-			void session.start({ method: 'qr' }).catch(() => {})
-			await flush()
-			wa.last.offerQr('QR-1')
-			await expect(session.start({ method: 'code', phone: PHONE })).rejects.toMatchObject({ code: 'conflict' })
+		withSession(async (harness) => {
+			await startQr(harness)
+			await expect(harness.session.start({ method: 'code', phone: PHONE })).rejects.toMatchObject({ code: 'conflict' })
 		}))
 
 	it('fails when WhatsApp offers nothing in time', () =>
@@ -136,11 +132,9 @@ describe('pairing', () => {
 		}))
 
 	it('gives up at the pairing deadline when nobody scans', () =>
-		withSession(async ({ session, auth, wa }) => {
-			const started = session.start({ method: 'qr' })
-			await flush()
-			wa.last.offerQr('QR-1')
-			await started
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			await startQr(harness)
 			await vi.advanceTimersByTimeAsync(PAIRING_DEADLINE_MS)
 			expect(session.state).toEqual({ kind: 'unpaired' })
 			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'unpaired' } })
@@ -238,9 +232,7 @@ describe('logout of a linked device', () => {
 
 	it('keeps the creds when WhatsApp cannot be reached', () =>
 		withSession(async ({ session, auth, wa }) => {
-			wa.fetchVersion = async () => {
-				throw new Error('fetch failed')
-			}
+			wa.fetchVersion = fail('fetch failed')
 			await expect(session.logout({ force: false })).rejects.toMatchObject({ code: 'upstream' })
 			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
 			expect(auth.loadCreds()?.account).toBeDefined()
@@ -250,9 +242,7 @@ describe('logout of a linked device', () => {
 		withSession(async ({ session, auth, wa }) => {
 			const result = outcome(session.logout({ force: false }))
 			await flush()
-			wa.last.sendLogout = async () => {
-				throw new Error('Connection Closed')
-			}
+			wa.last.sendLogout = fail('Connection Closed')
 			wa.last.open()
 			await flush()
 			expect(result.error).toMatchObject({ code: 'upstream' })
@@ -274,9 +264,7 @@ describe('logout of a linked device', () => {
 
 	it('deletes the creds anyway when forced', () =>
 		withSession(async ({ session, auth, wa }) => {
-			wa.fetchVersion = async () => {
-				throw new Error('fetch failed')
-			}
+			wa.fetchVersion = fail('fetch failed')
 			expect(await session.logout({ force: true })).toEqual({ state: { kind: 'unpaired' }, unlink: 'forced' })
 			expect(auth.loadCreds()).toBeNull()
 		}, asPaired))
@@ -297,10 +285,7 @@ describe('logout of a linked device', () => {
 	it('keeps a device the phone accepted while the connection restarts', () =>
 		withSession(async (harness) => {
 			const { session, auth, wa } = harness
-			const started = session.start({ method: 'qr' })
-			await flush()
-			wa.last.offerQr('QR-1')
-			await started
+			await startQr(harness)
 			wa.last.accept(JID)
 			wa.fetchVersion = hang
 			wa.last.close(DisconnectReason.restartRequired)
@@ -373,11 +358,9 @@ describe('a stale pairing', () => {
 
 describe('after the phone accepts', () => {
 	it('stops handing out the used QR and says linking is finishing', () =>
-		withSession(async ({ session, wa }) => {
-			const started = session.start({ method: 'qr' })
-			await flush()
-			wa.last.offerQr('QR-1')
-			await started
+		withSession(async (harness) => {
+			const { session, wa } = harness
+			await startQr(harness)
 			wa.last.accept(JID)
 
 			const status = await session.status({ connect: false })

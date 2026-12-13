@@ -1,11 +1,14 @@
 import { EventEmitter } from 'node:events'
 import { DisconnectReason } from 'baileys'
 import type { AuthenticationCreds } from 'baileys'
+import { describeError } from '../src/wa/errors'
 import type { CreateSocket, WaSocket } from '../src/wa/socket-options'
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
 export const hang = <T>(): Promise<T> => new Promise<T>(() => {})
+
+export const fail = (message: string) => (): Promise<never> => Promise.reject(new Error(message))
 
 /** Copies what Baileys' socket does that the session relies on; the test plays WhatsApp's side. */
 export class FakeSocket implements WaSocket {
@@ -72,7 +75,7 @@ export class FakeWhatsApp {
 		try {
 			await this.fetchVersion(signal)
 		} catch (err) {
-			return { ok: false, stage: 'version', error: (err as Error).message }
+			return { ok: false, stage: 'version', error: describeError(err) }
 		}
 		signal.throwIfAborted()
 		const socket = new FakeSocket(creds)

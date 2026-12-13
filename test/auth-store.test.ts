@@ -1,20 +1,16 @@
-import { env } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
 import { initAuthCreds, proto } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import { AuthStore } from '../src/wa/auth-store'
 import type { SessionState } from '../src/wa/session-state'
-
-const withStore = <T>(name: string, body: (store: AuthStore, storage: DurableObjectStorage) => T | Promise<T>) =>
-	runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => body(new AuthStore(state.storage), state.storage))
+import { withStore } from './helpers'
 
 const bytes = (...values: number[]) => Buffer.from(values) // revived values are Buffers, as in Baileys' own file store
 
 describe('creds', () => {
-	it('is empty until saved', () => withStore('creds-empty', (store) => expect(store.loadCreds()).toBeNull()))
+	it('is empty until saved', () => withStore((store) => expect(store.loadCreds()).toBeNull()))
 
 	it('round-trips including binary fields', () =>
-		withStore('creds-roundtrip', (store) => {
+		withStore((store) => {
 			const creds = initAuthCreds()
 			store.saveCreds(creds)
 			const loaded = store.loadCreds()
@@ -24,7 +20,7 @@ describe('creds', () => {
 		}))
 
 	it('keeps one row across saves', () =>
-		withStore('creds-overwrite', (store, storage) => {
+		withStore((store, storage) => {
 			store.saveCreds(initAuthCreds())
 			const second = initAuthCreds()
 			store.saveCreds(second)
@@ -35,7 +31,7 @@ describe('creds', () => {
 
 describe('signal keys', () => {
 	it('sets, gets and deletes by null', () =>
-		withStore('keys-basic', async (store) => {
+		withStore(async (store) => {
 			await store.keys.set({ session: { a: bytes(1, 2, 3), b: bytes(4) }, 'sender-key-memory': { g: { 'x@s.whatsapp.net': true } } })
 			expect(await store.keys.get('session', ['a', 'b', 'missing'])).toEqual({ a: bytes(1, 2, 3), b: bytes(4) })
 			expect(await store.keys.get('sender-key-memory', ['g'])).toEqual({ g: { 'x@s.whatsapp.net': true } })
@@ -45,14 +41,14 @@ describe('signal keys', () => {
 		}))
 
 	it('keeps the same id under different types apart', () =>
-		withStore('keys-types', async (store) => {
+		withStore(async (store) => {
 			await store.keys.set({ session: { x: bytes(1) }, 'identity-key': { x: bytes(2) } })
 			expect(await store.keys.get('session', ['x'])).toEqual({ x: bytes(1) })
 			expect(await store.keys.get('identity-key', ['x'])).toEqual({ x: bytes(2) })
 		}))
 
 	it('returns app-state-sync-key values as usable protobuf messages', () =>
-		withStore('keys-appstate', async (store) => {
+		withStore(async (store) => {
 			const keyData = bytes(9, 8, 7)
 			await store.keys.set({
 				'app-state-sync-key': { k1: proto.Message.AppStateSyncKeyData.fromObject({ keyData, timestamp: 42 }) },
@@ -65,7 +61,7 @@ describe('signal keys', () => {
 		}))
 
 	it('applies nothing when a later write in the same call fails', () =>
-		withStore('keys-atomic', async (store) => {
+		withStore(async (store) => {
 			await store.keys.set({ session: { existing: bytes(1) } })
 			const poison = { toJSON: () => { throw new Error('unserialisable') } }
 			await expect(
@@ -77,7 +73,7 @@ describe('signal keys', () => {
 		}))
 
 	it('gets more than 100 ids in one call', () =>
-		withStore('keys-many', async (store) => {
+		withStore(async (store) => {
 			const written = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`id${i}`, bytes(i)]))
 			await store.keys.set({ session: written })
 			const ids = [...Object.keys(written), 'absent1', 'absent2']
@@ -89,14 +85,14 @@ describe('signal keys', () => {
 
 describe('state and clear', () => {
 	it('defaults to unpaired and saves state', () =>
-		withStore('state-basic', (store) => {
+		withStore((store) => {
 			expect(store.loadState()).toEqual({ kind: 'unpaired' })
 			store.saveState({ kind: 'revoked', reason: 'removed', revokedAt: 5 })
 			expect(store.loadState()).toEqual({ kind: 'revoked', reason: 'removed', revokedAt: 5 })
 		}))
 
 	it('reset() deletes creds and keys and records the next state', () =>
-		withStore('reset-all', async (store, storage) => {
+		withStore(async (store, storage) => {
 			store.saveCreds(initAuthCreds())
 			await store.keys.set({ session: { a: bytes(1) } })
 			store.saveState({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
@@ -110,7 +106,7 @@ describe('state and clear', () => {
 		}))
 
 	it('reset() changes nothing when writing the next state fails', () =>
-		withStore('reset-atomic', async (store) => {
+		withStore(async (store) => {
 			const creds = initAuthCreds()
 			store.saveCreds(creds)
 			await store.keys.set({ session: { a: bytes(1) } })
@@ -121,7 +117,7 @@ describe('state and clear', () => {
 		}))
 
 	it('reset() refuses to delete linked creds for a device it calls not linked', () =>
-		withStore('reset-linked', async (store) => {
+		withStore(async (store) => {
 			const creds = { ...initAuthCreds(), me: { id: 'j@s.whatsapp.net' }, account: { details: bytes(1) } }
 			store.saveCreds(creds)
 			await store.keys.set({ session: { a: bytes(1) } })
@@ -131,14 +127,14 @@ describe('state and clear', () => {
 		}))
 
 	it('reset() deletes creds the phone never accepted', () =>
-		withStore('reset-unlinked', (store) => {
+		withStore((store) => {
 			store.saveCreds(initAuthCreds())
 			store.reset({ kind: 'unpaired' }, 'not_linked')
 			expect(store.loadCreds()).toBeNull()
 		}))
 
 	it('survives constructing a second store over the same storage', () =>
-		withStore('state-second', async (first, storage) => {
+		withStore(async (first, storage) => {
 			const creds = initAuthCreds()
 			first.saveCreds(creds)
 			await first.keys.set({ session: { a: bytes(7) } })
