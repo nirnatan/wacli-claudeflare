@@ -88,7 +88,7 @@ export function upsertMessage(db: StoreDb, params: Params<UpsertMessageParams, '
 		if (p.archiveIncoming) {
 			recordChatArchiveIncoming(db, p.chatJID, p.msgID, p.timestamp, p.archiveObservedMS, p.archiveSettingObservedMS, false)
 		} else {
-			db.run(`UPDATE chats SET unread = unread WHERE jid = ?`, p.chatJID) // Go takes the writer lock first
+			db.run(`UPDATE chats SET unread = unread WHERE jid = ?`, p.chatJID) // fires retrieval_chats_update, which bumps retrieval_state.revision as in Go
 		}
 		if (markRead) markRead = !ownReplyStored(db, p.chatJID, p.msgID)
 		db.run(sqlc.UpsertMessage, ...bindings)
@@ -273,8 +273,7 @@ export function listMessages(db: StoreDb, params: Params<ListMessagesParams>): M
 	const order = p.asc ? ' ORDER BY m.ts ASC, m.rowid ASC' : ' ORDER BY m.ts DESC, m.rowid DESC'
 	const q: Query = { sql: `SELECT ${messageSelectColumns('')}${LIST_FROM}`, args: [] }
 	const chats = uniqueNonEmptyStrings([p.chatJID, ...(p.chatJIDs ?? [])])
-	if (chats.length > 1) {
-		// Go's UNION ALL of one subquery per JID, run one by one: Durable Object SQLite caps a compound SELECT at 5 terms.
+	if (chats.length > 1) { // for the plan: each per-chat query walks idx_messages_chat_ts and stops at its limit
 		const rowids = chats.flatMap((chat) =>
 			db.query(`SELECT m.rowid AS rid${LIST_FROM} AND m.chat_jid = ?${filter.sql}${order} LIMIT ?`, [chat, ...filter.args, limit], (r) => r.int('rid')),
 		)
