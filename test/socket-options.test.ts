@@ -41,6 +41,13 @@ describe('the WhatsApp Web version', () => {
 		expect(fetch).toHaveBeenCalledTimes(2)
 	})
 
+	it('reports a network failure with its message and does not cache it', async () => {
+		vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'))
+		expect(await latestWaVersion(live())).toEqual({ ok: false, error: 'network down' })
+		serve(SW_JS)
+		expect(await latestWaVersion(live())).toMatchObject({ ok: true })
+	})
+
 	it('passes the abort signal to the fetch', async () => {
 		const fetch = serve(SW_JS)
 		const signal = live()

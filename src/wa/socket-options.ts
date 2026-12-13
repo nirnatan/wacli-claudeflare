@@ -45,14 +45,10 @@ export function forgetWaVersion(): void {
 
 export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; version: WAVersion } | { ok: false; error: string }> {
 	if (cachedVersion && Date.now() - cachedVersion.fetchedAt < VERSION_CACHE_MS) return { ok: true, version: cachedVersion.version }
-	try {
-		const latest = await fetchLatestWaWebVersion({ signal })
-		if (latest.error !== undefined) return { ok: false, error: describeError(latest.error) } // Baileys' bundled fallback is never cached
-		cachedVersion = { version: latest.version, fetchedAt: Date.now() }
-		return { ok: true, version: latest.version }
-	} catch (err) {
-		return { ok: false, error: describeError(err) }
-	}
+	const latest = await fetchLatestWaWebVersion({ signal }) // reports every failure in `error`, never throws
+	if (latest.error !== undefined) return { ok: false, error: describeError(latest.error) } // Baileys' bundled fallback is never cached
+	cachedVersion = { version: latest.version, fetchedAt: Date.now() }
+	return { ok: true, version: latest.version }
 }
 
 export const createWaSocket: CreateSocket = async (auth, signal) => {
