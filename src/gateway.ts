@@ -1,24 +1,12 @@
 import { Account } from './account'
-import type { CommandFailureCode } from './commands/define'
 import { isCommandName } from './commands/registry'
+import { ACCOUNT_NAME, HTTP_STATUS, tokenMatches } from './http'
+import { handleUi } from './ui/handler'
 
 export { Account }
 
 const BAILEYS_VERSION = '7.0.0-rc14'
-const ACCOUNT_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 const COMMAND_ROUTE = /^\/v1\/accounts\/([^/]+)\/commands\/([^/]+)$/
-const encoder = new TextEncoder()
-const HTTP_STATUS: Record<CommandFailureCode, number> = { params: 400, conflict: 409, upstream: 502, timeout: 504, internal: 500 }
-
-async function digest(value: string): Promise<Uint8Array> {
-	return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
-}
-
-// Hashing first makes both inputs the same length, so the comparison leaks nothing about the token.
-async function tokenMatches(presented: string, expected: string): Promise<boolean> {
-	const [a, b] = await Promise.all([digest(presented), digest(expected)])
-	return crypto.subtle.timingSafeEqual(a, b)
-}
 
 function bearerToken(request: Request): string {
 	const match = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '')
@@ -36,12 +24,14 @@ function parseBody(text: string): { ok: true; value: unknown } | { ok: false; er
 
 export default {
 	async fetch(request, env): Promise<Response> {
+		const { pathname } = new URL(request.url)
+		if (pathname === '/ui' || pathname.startsWith('/ui/')) return handleUi(request, env)
+
 		if (!env.API_TOKEN) return Response.json({ error: 'server misconfigured' }, { status: 500 })
 		if (!(await tokenMatches(bearerToken(request), env.API_TOKEN))) {
 			return Response.json({ error: 'unauthorized' }, { status: 401 })
 		}
 
-		const { pathname } = new URL(request.url)
 		if (request.method === 'GET' && pathname === '/v1/version') {
 			return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION })
 		}
