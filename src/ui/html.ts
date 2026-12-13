@@ -1,12 +1,16 @@
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
-/** Markup that is already safe to emit as is. */
-export class Markup {
-	readonly text: string
+/** Markup that is already safe to emit as is. Only this module can make one. */
+class Markup {
+	readonly #text: string
 	constructor(text: string) {
-		this.text = text
+		this.#text = text
+	}
+	get text(): string {
+		return this.#text
 	}
 }
+export type { Markup }
 
 /** The only way to put unescaped text on a page; use it for markup this code generated, never for input. */
 export const trusted = (text: string): Markup => new Markup(text)
