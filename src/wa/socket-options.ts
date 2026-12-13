@@ -1,5 +1,6 @@
 import { fetchLatestWaWebVersion } from 'baileys'
 import type makeWASocket from 'baileys'
+import { describeError } from './errors'
 
 export type WaVersion = [number, number, number]
 
@@ -14,8 +15,6 @@ export const silentLogger: BaileysLogger = {
 	warn() {},
 	error() {},
 }
-
-export const describeError = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 export async function fetchWaVersion(): Promise<{ ok: true; version: WaVersion } | { ok: false; error: string }> {
 	try {

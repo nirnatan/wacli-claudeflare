@@ -1,6 +1,7 @@
 import makeWASocket, { initAuthCreds } from 'baileys'
 import type { SignalDataTypeMap, SignalKeyStore } from 'baileys'
-import { describeError, fetchWaVersion, silentLogger } from './socket-options'
+import { describeError } from './errors'
+import { fetchWaVersion, silentLogger } from './socket-options'
 import type { WaVersion } from './socket-options'
 
 export type HandshakeResult =

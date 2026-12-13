@@ -3,7 +3,8 @@ import type { AuthenticationCreds, ConnectionState, WASocket } from 'baileys'
 import type { AuthStore } from './auth-store'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
-import { describeError, fetchWaVersion, silentLogger } from './socket-options'
+import { describeError, SessionError } from './errors'
+import { fetchWaVersion, silentLogger } from './socket-options'
 
 export const PAIRING_DEADLINE_MS = 3 * 60_000
 export const SETTLE_MS = 30_000
@@ -17,15 +18,6 @@ export interface StatusResult {
 	state: SessionState
 	qr?: string
 	connected?: boolean
-}
-
-export class SessionError extends Error {
-	constructor(
-		readonly status: 409 | 502 | 504,
-		message: string,
-	) {
-		super(message)
-	}
 }
 
 interface Deferred<T> {
@@ -98,14 +90,14 @@ export class Session {
 	}
 
 	async start(input: StartInput): Promise<StartResult> {
-		if (this.#state.kind === 'paired') throw new SessionError(409, 'already paired; run auth.logout first')
-		if (this.#state.kind === 'revoked') throw new SessionError(409, 'session was revoked; run auth.logout first')
+		if (this.#state.kind === 'paired') throw new SessionError('conflict', 'already paired; run auth.logout first')
+		if (this.#state.kind === 'revoked') throw new SessionError('conflict', 'session was revoked; run auth.logout first')
 
 		const live = this.#pairing
 		if (live) {
 			const phone = input.method === 'code' ? input.phone : undefined
 			if (live.method !== input.method || live.phone !== phone) {
-				throw new SessionError(409, 'a pairing attempt with different parameters is already in progress')
+				throw new SessionError('conflict', 'a pairing attempt with different parameters is already in progress')
 			}
 			if (live.method === 'qr' && this.#qr) return { method: 'qr', qr: this.#qr }
 			return live.result ?? live.ready.promise
@@ -121,10 +113,10 @@ export class Session {
 		}
 		pairing.ready.promise.catch(() => {})
 		pairing.timers.push(
-			setTimeout(() => this.#failPairing(new SessionError(504, 'pairing timed out')), PAIRING_DEADLINE_MS),
+			setTimeout(() => this.#failPairing(new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
 			setTimeout(
 				() => {
-					if (!pairing.result) this.#failPairing(new SessionError(504, 'WhatsApp did not offer a way to pair in time'))
+					if (!pairing.result) this.#failPairing(new SessionError('timeout', 'WhatsApp did not offer a way to pair in time'))
 				},
 				FIRST_PAIRING_DATA_WAIT_MS,
 			),
@@ -132,7 +124,7 @@ export class Session {
 		this.#pairing = pairing
 		this.#apply({ type: 'pairing_started', method: input.method, at: Date.now() })
 		void this.#ensureAttempt('pairing').catch((err: unknown) => {
-			this.#failPairing(err instanceof SessionError ? err : new SessionError(502, describeError(err)))
+			this.#failPairing(err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 		})
 		return pairing.ready.promise
 	}
@@ -157,7 +149,7 @@ export class Session {
 		if (pairing) {
 			this.#pairing = undefined
 			pairing.timers.forEach(clearTimeout)
-			pairing.ready.reject(new SessionError(409, 'pairing cancelled by logout'))
+			pairing.ready.reject(new SessionError('conflict', 'pairing cancelled by logout'))
 		}
 		if (this.#current) this.#end(this.#current)
 		this.#qr = undefined
@@ -197,12 +189,12 @@ export class Session {
 
 	async #open(purpose: 'pairing' | 'connect'): Promise<Attempt> {
 		const latest = await fetchWaVersion()
-		if (!latest.ok) throw new SessionError(502, `could not fetch the WhatsApp Web version: ${latest.error}`)
+		if (!latest.ok) throw new SessionError('upstream', `could not fetch the WhatsApp Web version: ${latest.error}`)
 		if (purpose === 'pairing' ? !this.#pairing : this.#state.kind !== 'paired') {
-			throw new SessionError(409, 'the session changed while connecting')
+			throw new SessionError('conflict', 'the session changed while connecting')
 		}
 		const stored = this.#auth.loadCreds()
-		if (!stored && purpose === 'connect') throw new SessionError(409, 'no stored credentials')
+		if (!stored && purpose === 'connect') throw new SessionError('conflict', 'no stored credentials')
 		const creds = stored ?? initAuthCreds()
 		const socket = makeWASocket({
 			version: latest.version,
@@ -245,7 +237,7 @@ export class Session {
 				pairing.result = { method: 'code', code }
 				pairing.ready.resolve(pairing.result)
 			},
-			(err: unknown) => this.#failPairing(new SessionError(502, describeError(err))),
+			(err: unknown) => this.#failPairing(new SessionError('upstream', describeError(err))),
 		)
 	}
 
@@ -254,7 +246,7 @@ export class Session {
 		attempt.settleTimer = setTimeout(() => this.#end(attempt), SETTLE_MS)
 		if (this.#state.kind !== 'pairing') return
 		const jid = attempt.creds.me?.id
-		if (!jid) return this.#failPairing(new SessionError(502, 'connected without an account'))
+		if (!jid) return this.#failPairing(new SessionError('upstream', 'connected without an account'))
 		this.#clearPairing()
 		this.#apply({ type: 'paired', jid, at: Date.now() })
 	}
@@ -265,7 +257,7 @@ export class Session {
 		this.#end(attempt)
 		if (code === DisconnectReason.loggedOut) {
 			const pairing = this.#clearPairing()
-			pairing?.ready.reject(new SessionError(502, reason))
+			pairing?.ready.reject(new SessionError('upstream', reason))
 			this.#apply({ type: 'logged_out', reason, at: Date.now() })
 			return
 		}
@@ -274,11 +266,11 @@ export class Session {
 		if (code === DisconnectReason.restartRequired && !pairing.restarted) {
 			pairing.restarted = true
 			void this.#ensureAttempt('pairing').catch((err: unknown) => {
-				this.#failPairing(err instanceof SessionError ? err : new SessionError(502, describeError(err)))
+				this.#failPairing(err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 			})
 			return
 		}
-		this.#failPairing(new SessionError(502, reason))
+		this.#failPairing(new SessionError('upstream', reason))
 	}
 
 	#clearPairing(): Pairing | undefined {
