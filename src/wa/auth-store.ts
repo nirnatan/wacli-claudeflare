@@ -49,8 +49,7 @@ export class AuthStore {
 
 	loadCreds(): AuthenticationCreds | null {
 		const creds = text(this.#storage.sql.exec('SELECT creds FROM auth_creds WHERE id = 1').toArray()[0], 'creds')
-		// The row only ever holds a value saveCreds serialised from AuthenticationCreds.
-		return creds === null ? null : (deserialize(creds) as AuthenticationCreds)
+		return creds === null ? null : (deserialize(creds) as AuthenticationCreds) // only saveCreds writes this row
 	}
 
 	saveCreds(creds: AuthenticationCreds): void {
@@ -86,16 +85,19 @@ export class AuthStore {
 		})
 	}
 
-	// One bound id per statement keeps every query far under the 100-parameter limit.
 	#getKeys<T extends keyof SignalDataTypeMap>(type: T, ids: string[]): { [id: string]: SignalDataTypeMap[T] } {
 		const found: { [id: string]: SignalDataTypeMap[T] } = {}
-		for (const id of ids) {
-			const row = this.#storage.sql.exec('SELECT value FROM signal_keys WHERE type = ? AND id = ?', type, id).toArray()[0]
+		const rows = this.#storage.sql.exec(
+			'SELECT id, value FROM signal_keys WHERE type = ? AND id IN (SELECT value FROM json_each(?))',
+			type,
+			JSON.stringify(ids),
+		)
+		for (const row of rows) {
+			const id = text(row, 'id')
 			const stored = text(row, 'value')
-			if (stored === null) continue
+			if (id === null || stored === null) continue
 			const value = deserialize(stored)
-			// The row only ever holds a value keys.set serialised under this same type.
-			found[id] = (type === 'app-state-sync-key' ? proto.Message.AppStateSyncKeyData.fromObject(value as object) : value) as SignalDataTypeMap[T]
+			found[id] = (type === 'app-state-sync-key' ? proto.Message.AppStateSyncKeyData.fromObject(value as object) : value) as SignalDataTypeMap[T] // only keys.set writes these rows, under this type
 		}
 		return found
 	}
