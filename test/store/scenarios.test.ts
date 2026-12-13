@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { METHODS } from './methods'
 import type { GoMethod, StoreFn } from './methods'
+import type { SqlBinding } from '../../src/store/db'
 import { ensureSchema } from '../../src/store/schema'
 import { dumpTables, withStore } from './harness'
 import { canonGo, canonTs, maskGoldenWallClock, maskTsWallClock, reviveArg, type TableDump } from './normalize'
 
-type Call = { method: GoMethod; args: unknown[] }
+/** The reserved scenario step that runs raw SQL on both sides, to plant rows no ported method writes. Never a method name. */
+const EXEC = '$exec'
+
+type Call = { method: GoMethod | typeof EXEC; args: unknown[] }
 type Golden = {
 	generatedAt: number
 	results: { method: string; returns: unknown[]; error?: string }[]
@@ -29,6 +33,18 @@ function invoke(fn: StoreFn, db: Parameters<StoreFn>[0], args: unknown[]): Outco
 	}
 }
 
+/** `$exec` args are `[sql, [bindings...]]`, passed through untouched: a binding that looks like a timestamp stays text. */
+function exec(db: Parameters<StoreFn>[0], args: unknown[]): Outcome {
+	const [sql, bindings, ...extra] = args
+	if (typeof sql !== 'string' || !Array.isArray(bindings) || extra.length > 0) throw new Error(`${EXEC} wants [sql, [bindings...]]`)
+	try {
+		db.run(sql, ...(bindings as SqlBinding[]))
+		return { returns: [] }
+	} catch (e) {
+		return { returns: [], error: e instanceof Error ? e.message : String(e) }
+	}
+}
+
 const called = new Set<string>()
 
 describe('store scenarios against the Go oracle', () => {
@@ -39,6 +55,7 @@ describe('store scenarios against the Go oracle', () => {
 			const { outcomes, tables } = await withStore((db, storage) => {
 				ensureSchema(db)
 				const outcomes = calls.map((call) => {
+					if (call.method === EXEC) return exec(db, call.args)
 					called.add(call.method)
 					const fn = METHODS[call.method]
 					if (fn === 'todo') throw new Error(`${call.method} is not ported`)

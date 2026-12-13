@@ -95,6 +95,10 @@ func replay(scenarioPath, dbPath string) {
 	var results []result
 	errType := reflect.TypeOf((*error)(nil)).Elem()
 	for _, c := range calls {
+		if c.Method == execMethod {
+			results = append(results, execSQL(db, c.Args))
+			continue
+		}
 		m := reflect.ValueOf(db).MethodByName(c.Method)
 		if !m.IsValid() {
 			check(fmt.Errorf("no such method %s", c.Method))
@@ -123,6 +127,44 @@ func replay(scenarioPath, dbPath string) {
 	}
 	check(db.Close())
 	emit(map[string]any{"results": results, "tables": dump(dbPath)})
+}
+
+// execMethod is the reserved scenario step that runs raw SQL, to plant rows no store method writes.
+const execMethod = "$exec"
+
+// execSQL runs the step's args [sql, [bindings...]] on the store's own connection through the patched-in store.FixtureExec.
+func execSQL(db *store.DB, args []json.RawMessage) result {
+	r := result{Method: execMethod, Returns: []any{}}
+	var query string
+	var raw []any
+	if len(args) != 2 {
+		check(fmt.Errorf("%s wants [sql, [bindings...]]", execMethod))
+	}
+	check(json.Unmarshal(args[0], &query))
+	dec := json.NewDecoder(bytes.NewReader(args[1]))
+	dec.UseNumber()
+	check(dec.Decode(&raw))
+	bindings := make([]any, len(raw))
+	for i, v := range raw {
+		switch x := v.(type) {
+		case nil, string:
+			bindings[i] = x
+		case json.Number:
+			if n, err := x.Int64(); err == nil {
+				bindings[i] = n
+			} else {
+				f, err := x.Float64()
+				check(err)
+				bindings[i] = f
+			}
+		default:
+			check(fmt.Errorf("%s binding %d must be a string, number or null", execMethod, i))
+		}
+	}
+	if err := store.FixtureExec(db, query, bindings...); err != nil {
+		r.Error = err.Error()
+	}
+	return r
 }
 
 func emit(v any) {

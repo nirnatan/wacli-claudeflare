@@ -57,8 +57,19 @@ var nowUTC = func() time.Time {
 }
 `
 
+// A package-level function rather than a method, so it stays out of the *store.DB method list the parity check reads.
+const EXEC_GO = `package store
+
+// FixtureExec runs raw SQL on the store's connection; the fixture generator's $exec step uses it to plant rows no method writes.
+func FixtureExec(d *DB, query string, args ...any) error {
+	_, err := d.sql.Exec(query, args...)
+	return err
+}
+`
+
 function patch() {
 	writeFileSync(join(CLONE, 'internal/store/clock.go'), CLOCK_GO)
+	writeFileSync(join(CLONE, 'internal/store/fixture_exec.go'), EXEC_GO)
 	for (const file of ['arrivals.go', 'changes.go']) { // retention floors read the wall clock directly
 		const path = join(CLONE, 'internal/store', file)
 		const before = readFileSync(path, 'utf8')
