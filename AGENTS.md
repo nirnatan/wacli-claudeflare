@@ -15,7 +15,8 @@ A port of [wacli](https://github.com/openclaw/wacli) (Go, pinned at commit `78c5
 | Path | What lives there |
 |---|---|
 | `src/gateway.ts` | The Worker entry point: bearer auth and routes. It hands `/ui` and `/ui/*` to the pairing pages. |
-| `src/account.ts` | The `Account` Durable Object. `execute(name, params)` runs a command. |
+| `src/account.ts` | The `Account` Durable Object. `execute(name, params)` runs a command and logs it, and the object binds its name to the session's log lines. |
+| `src/log.ts` | The one writer of log lines: a builder per kind, the level table, and the redaction. See "Logging" below. |
 | `src/commands/` | The public API. `defineCommand` pairs a valibot schema with a `run` function. `registry.ts` lists every command. |
 | `src/ui/` | The server-rendered pairing pages. See "The pairing pages" below. |
 | `src/http.ts`, `src/account-name.ts` | Rules shared by the API and the pages: token comparison, failure-to-status mapping, the account-name rule. |
@@ -74,7 +75,7 @@ node --test "scripts/*.test.mjs" "tools/fixtures/*.test.mjs"
 - `wrangler dev` watches `src/`. A build step that rewrites a file under `src/` on every run makes it rebuild forever. `scripts/extract-wasm.mjs` writes a file only when its content changed.
 - `npm run lint` needs `worker-configuration.d.ts`, which `wrangler types` generates. The script runs it first, so lint works on a fresh checkout.
 - The first request in a test file cold-starts the Worker. On CI, with several test projects in parallel, that took more than the default 5 seconds. The gateway project has a 30-second timeout for this reason. Set a timeout on the project, not on the command line, or it overrides every project.
-- `console.log` inside `runInDurableObject` does not reach the test output. To inspect a value, return it and assert on it.
+- `console.log` inside `runInDurableObject` does not reach the test output. To inspect a value, return it and assert on it. A `vi.spyOn(console, ...)` does see calls made inside the object, which is how `captureLogs` in `test/helpers.ts` reads the log lines. The lines never print in the test run, so nothing is silenced.
 - `npm test` can print "Network connection lost" from the shim test that dials a closed port. That is expected.
 
 **Deploys.** Cloudflare Workers Builds deploys `main` to production on every merge and builds a preview for every pull request. The Worker requires the `API_TOKEN` secret and fails closed without it. Before the first deploy of any Worker name, run `wrangler deployments list` to check that the name is not already in use.
@@ -172,6 +173,65 @@ The store is checked against wacli's real Go code, not against a description of 
 - For every incoming message except a newsletter's, a receipt of type `inactive`: `lib/Socket/messages-recv.js` lines 1413 to 1417. `sendActiveReceipts` starts `false` (line 39) and follows the service's own presence (`isOnline`, emitted at `chats.js` line 611 and read at line 1664), so with presence `unavailable` it stays `false`. A message from the owner's other devices gets type `sender`, and a history message also gets `hist_sync` (line 1422).
 
 So while it is connected, WhatsApp is told that incoming messages were delivered to this device, and senders may see them as delivered. The page says so. Whether those receipts can be withheld in read-only mode without breaking delivery is an open question for the ingest pull request in `PLAN.md`. A misclassified command can still reach a socket that sends, because commands get the same session in both modes. `PLAN.md` carries that to the send pull request.
+
+## Logging
+
+The service runs unattended, so a failure or a slow run has to show in Workers Logs without being reproduced. `wrangler.jsonc` sets `observability.enabled`.
+
+**The rule.** Every command, every connection attempt, every pairing, and later every sync and alarm run writes one line through `log` in `src/log.ts`. Nothing else in `src/` writes to the console: oxlint's `no-console` is on for `src/` with `src/log.ts` exempt, and `scripts/lint-config.test.mjs` plants a `console.log` to prove the gate fails. A new kind is a new member of `Fields` in `src/log.ts` with its own builder, and a new failure code does not compile until `LEVEL` classifies it.
+
+**Where each line comes from.**
+
+- Every call through `Account.execute` writes one `command` line, and an unexpected throw is folded into it. A path that runs a command another way, such as the scheduled sync or the alarm in PR 3, must write its own line (`sync`, `alarm`). The wrapper stays in `Account.execute`, not in `defineCommand`, so those paths do not log twice.
+- `Connection` ends every attempt in one method, `#finish`, which emits an `ended` event. `Session` forwards it, and reports a `pairing` event when a pairing ends (`#endPairing`). `Account` binds its name to both with `sessionLog`, so neither class knows the account. `Account.handshake` writes its `connect` line through the same builder.
+- `handleUi` writes a `page` line for an unexpected page error.
+
+**Fields per kind.** Every line has `kind`, `outcome` (`ok` or `error`), and on failure `error: { code, message }`.
+
+| Kind | Fields | Failure codes |
+|---|---|---|
+| `command` | `name`, `account`, `durationMs` | `params`, `forbidden`, `conflict`, `upstream`, `timeout`, `internal` |
+| `connect` | `openedBy`, `ending`, `account`, `openMs` (absent when it never opened), `durationMs` (the attempt's whole life) | the ending |
+| `pairing` | `method` (`qr` or `code`), `account`, `durationMs` (from the start of the pairing) | `conflict`, `upstream`, `timeout` |
+| `page` | none | `internal` |
+
+`openedBy` is `pairing`, `pairingRestart` (the reconnect WhatsApp asks for after the phone accepts), `status`, `logout` or `handshake`. It names what opened the connection. A command that reuses an open connection does not change it: `auth.logout` inside the settle time after `auth.status { connect: true }` logs a connect line with `openedBy: 'status'`, and the `auth.logout` command line is the record of the logout.
+
+Endings, and when each is a failure:
+
+| Ending | Meaning | Outcome |
+|---|---|---|
+| `cancelled` | This service ended it: the settle time passed, a logout finished, or a pairing was cancelled. | ok |
+| `loggedOut` | Our own unlink request was sent. | ok |
+| `closed` | WhatsApp closed it. | ok after it opened, error before |
+| `restartRequired` | WhatsApp asked for a reconnect. | ok on `pairing` (the handover), error otherwise |
+| `revoked` | WhatsApp logged the device out (401). | error |
+| `unlinkFailed` | Our unlink request could not be sent. | error |
+| `failed` | The socket could not be built, or the session gave up on it after an upstream failure. | error |
+| `timeout` | It did not open in time, or the pairing deadline passed. | error |
+
+**Levels.** Cloudflare's issue detection counts console logs at error level, so a caller's mistake must not look like an outage. `levelOf` in `src/log.ts` reads the kind and the code from the `LEVEL` table: a success goes to `console.log`; `params`, `forbidden` and `conflict` go to `console.warn` with `outcome: 'error'`; `internal`, `upstream`, `timeout`, every failed or revoked connection, and every failed pairing go to `console.error`. One object per line, because Workers Logs indexes an object's fields and stores a string as one message.
+
+**Timings.** `durationMs` and `openMs` are wall time. `Date.now()` in a Durable Object advances only on I/O, so a duration is the time between I/O events and measures no CPU work.
+
+**Never logged:** tokens, credentials, auth state, message bodies, JIDs, phone numbers, command parameters and results, pairing codes, QR text. The builders' field lists are closed, so a line has no field for them. Error messages can quote input or come from Baileys, so `log` passes every string field of every line through `redact`. It reads the first 1,000 characters, masks, and cuts to 200:
+
+- a JID becomes `<jid>`;
+- a run of 16 or more hex or base64 characters (tokens, keys, QR text) becomes `<secret>`;
+- digit groups joined by spaces, dots, hyphens or parentheses that total 7 or more digits become `<digits>`;
+- a standalone 8-character token of capitals and digits, with or without a hyphen in the middle (a pairing code), becomes `<code>`.
+
+It sometimes masks a harmless word, such as a long camel-case name or an 8-letter word in capitals. V8 quotes only the first 10 characters of a long input in a JSON parse error, and a fragment that short passes unmasked. `log` never throws: a line that cannot be written is dropped, and the command's result is unchanged.
+
+**The account name** is logged as it is, and Cloudflare's invocation log records the URL path, which contains it. So `src/account-name.ts` rejects a name with a run of 7 or more digits. The name comes from `ctx.id.name`, which `getByName` sets. `test/log.test.ts` proves it. An object reached any other way logs as `unnamed`.
+
+**What Cloudflare already logs.** Each invocation gets an invocation log (`$cloudflare.$metadata.type = "cf-worker-event"`) with the URL path, method, status and wall time (`$workers.wallTimeMs`). Do not add a per-request line in `src/gateway.ts`. Source: https://developers.cloudflare.com/workers/observability/logs/workers-logs/
+
+**Limits.** From https://developers.cloudflare.com/observability/pricing/, read on 2026-12-13, for pricing that "takes effect on December 1, 2026": the Free plan includes "0.5 GB per day" of ingestion and "Seven days of retention", and "On Free, Cloudflare stops ingesting new data when you reach the daily limit", resuming at 00:00 UTC. Workers Paid includes "50 GB per billing cycle" and charges "$0.25 per GB" beyond it. A single log is at most 256 KB.
+
+**Reading the lines.** In the dashboard, open the Worker, then Observability, and filter on `kind`, `outcome`, `ending` or `error.code`. Filter on level `error` for what needs attention. From a terminal: `npx wrangler tail wacli-claudeflare --format json`.
+
+**Tests.** `captureLogs` in `test/helpers.ts` collects the lines and the console method of each. Restore with `vi.restoreAllMocks()`. Use fake timers for durations, and assert whole lines with `toEqual`.
 
 ## Testing lessons
 

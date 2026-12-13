@@ -3,8 +3,10 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
+import { commandLine, connectLine, log, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
+import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
@@ -14,31 +16,44 @@ import { createWaSocket } from './wa/socket-options'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
+const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
 export class Account extends DurableObject<Env> implements CommandContext {
 	readonly session: Session
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 	readonly mode: ServiceMode
+	readonly #account: string // set by getByName, which every caller uses; test/log.test.ts proves it
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		this.mode = readServiceMode(env).mode
-		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal))
+		this.#account = ctx.id.name ?? 'unnamed'
+		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
 	}
 
-	handshake(): Promise<HandshakeResult> {
-		return probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
+	async handshake(): Promise<HandshakeResult> {
+		const result = await probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
+		const ending = result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage] // the probe ends its own socket
+		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
+		return result
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
+		const startedAt = Date.now()
+		let result: CommandResult<N>
+		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
 			const value: CommandOutput<N> = await commandNamed(name).execute(this, params)
-			return { ok: true, value }
+			result = { ok: true, value }
 		} catch (err) {
-			if (err instanceof CommandError) return { ok: false, code: err.code, error: err.message }
-			if (err instanceof SessionError) return { ok: false, code: err.code, error: err.message }
-			console.error('command failed', name, describeError(err))
-			return { ok: false, code: 'internal', error: 'internal error' }
+			if (err instanceof CommandError || err instanceof SessionError) result = { ok: false, code: err.code, error: err.message }
+			else {
+				result = { ok: false, code: 'internal', error: 'internal error' }
+				cause = describeError(err)
+			}
 		}
+		const label = typeof name === 'string' ? name : `<${typeof name}>` // RPC does not check the type of what a caller sends
+		log(commandLine(this.#account, label, Date.now() - startedAt, result.ok ? undefined : { code: result.code, message: cause ?? result.error }))
+		return result
 	}
 }

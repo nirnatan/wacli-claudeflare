@@ -325,14 +325,15 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 
 Added on 2026-12-13 at the owner's request: production must be easy to monitor for errors and for timings. The owner's words: "make sure you add logs so it will be easy to monitor production for errors and for timings". This applies to every pull request from PR 2d on.
 
-The shape below and its review rule are a **proposal** the owner has not confirmed (decision 10). The rule: a reviewer sends back a new command, alarm path, or connection path that does not log through the shared helper.
+The shape below and its review rule are a **proposal** the owner has not confirmed (decision 10). PR 2d built it, and this section describes what was built. The rule: a reviewer sends back a new command, alarm path, or connection path that does not log through the shared helper.
 
-- One structured JSON line per command, per sync, per connection attempt, and per alarm run, written with `console.log`. `wrangler.jsonc` already sets `"observability": { "enabled": true }`, so the lines reach Workers Logs.
-- Fields on every line: `kind` (`command`, `sync`, `connect`, or `alarm`), `name` (the command name or the sync trigger), `account`, `outcome` (`ok` or `error`), `durationMs`, and on failure `error: { code, message }`.
-- A connection attempt also logs how it ended: `closed` or `loggedOut` in PR 2d. PR 3 adds the endings `drained` and `deadline`, and the sync line's own fields.
-- Never log tokens, credentials, auth state, message bodies, JIDs, or phone numbers. Account names are logged, so do not name an account after a phone number.
-- One small shared helper writes every line. `Account.execute` wraps each command in it, so a command cannot skip its log line. The sync, the connection, and the alarm handler call the same helper.
-- Unit tests assert each line's fields and assert that a planted secret, body, or phone number never appears in any line.
+- One structured JSON line per command, per pairing, per connection attempt, and later per sync and per alarm run. `wrangler.jsonc` already sets `"observability": { "enabled": true }`, so the lines reach Workers Logs.
+- Fields on every line: `kind` (`command`, `connect`, `pairing`, `page`, and in PR 3 `sync` and `alarm`), `outcome` (`ok` or `error`), and on failure `error: { code, message }`. Each kind adds its own: a command line has `name`, `account` and `durationMs`; a pairing line has `method`, `account` and `durationMs`.
+- A connection line has `openedBy` (what opened it), `ending`, `openMs` (time to open, absent when it never opened) and `durationMs` (the attempt's whole life, which is what keeps the object billed). PR 2d's endings: `cancelled`, `loggedOut`, `closed`, `restartRequired`, `revoked`, `unlinkFailed`, `failed`, `timeout`. PR 3 adds `drained` and `deadline`.
+- Levels: success with `console.log`; a caller's mistake (`params`, `forbidden`, `conflict`) with `console.warn`; a real failure (`internal`, `upstream`, `timeout`, a failed or revoked connection, a failed pairing) with `console.error`, which Cloudflare's issue detection counts. One typed table in `src/log.ts` decides.
+- Never log tokens, credentials, auth state, message bodies, JIDs, phone numbers, pairing codes, or QR text. Every string field passes through a redaction. The account-name rule rejects a run of 7 or more digits, because the name is logged and is in every URL.
+- One pure builder per kind returns a finished line, and one `log` function writes it. `Account.execute` wraps each command, so a command cannot skip its log line. `Connection` emits one `ended` event per attempt, and the `Account` binds its name to it. The sync and the alarm handler use the same builders. Only `src/log.ts` may write to the console, which lint enforces.
+- Unit tests assert each line's exact fields and level, and assert that planted secrets, phone numbers and parameters never appear in any line, on success and failure paths.
 
 ### PR 1: scaffold and handshake canary
 
@@ -378,13 +379,13 @@ The shape below and its review rule are a **proposal** the owner has not confirm
 
 ### PR 2d: structured logs
 
-- [ ] Depends on: PR 2c.
-- [ ] Files: `src/log.ts`, `src/account.ts`, `src/wa/connection.ts`, `test/log.test.ts`.
-- [ ] Change: the shared log helper from [Logging](#logging). `Account.execute` logs every command. `Connection` logs every connection attempt.
-- [ ] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration.
-- [ ] Unit: the fields of a success line and a failure line. A command that throws still logs once. A planted token, message body, and phone number never appear in a line.
+- [x] Depends on: PR 2c.
+- [x] Files: `src/log.ts`, `src/account.ts`, `src/account-name.ts`, `src/wa/connection.ts`, `src/wa/session.ts`, `src/ui/handler.ts`, `.oxlintrc.json`, `scripts/lint-config.test.mjs`, `test/log.test.ts`, `test/helpers.ts`.
+- [x] Change: the shared log helper from [Logging](#logging). `Account.execute` logs every command. `Connection` reports every connection attempt and `Session` every pairing, and the `Account` logs both. Only `src/log.ts` writes to the console.
+- [ ] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration. Not shown until the live check below.
+- [x] Unit: the exact fields and level of every kind and ending, durations on the fake clock, a command that throws still logs once, a line that cannot be written leaves the command's result unchanged, the redaction table, 100,000 characters redacted under 20 ms, and planted secrets kept out of every line on success and failure paths. Three leaks were planted one at a time, and tests failed for each: parameters appended to an error message, `redact` skipped, the result attached to ok lines.
 - [ ] Live: deploy, call `auth.status` with and without `connect: true`, and call it with a bad parameter. Pass: three lines in Workers Logs with the right outcomes and durations.
-- [ ] Perf: none. Record `skip: one console.log per call`.
+- [x] Perf: none. `skip: one console call per run`. `redact` reads at most 1,000 characters: 100,000 characters took about 0.02 ms in Node 22 on 2026-12-13, where the first version took 1.6 s for 64,000.
 
 ### PR 3: scheduled and on-demand sync
 
@@ -394,6 +395,8 @@ Changed on 2026-12-13. This pull request used to be a connection supervisor that
 - [ ] Files: `src/wa/sync.ts`, `src/wa/sync-state.ts`, `src/wa/sync-interval.ts`, `src/wa/connection.ts`, `src/wa/socket-options.ts`, `src/wa/session.ts`, `src/commands/sync.ts`, `src/commands/registry.ts`, `src/account.ts`, `src/log.ts`, `wrangler.jsonc`, `test/fake-whatsapp.ts`, `test/sync*.test.ts`.
 - [ ] Change: the `sync_state` table, the `sync` command, the alarm handler, `ensureScheduled()`, the done rule, the overlap rules, the backoff, and on-demand connections for commands that connect, as listed below. Delete `SETTLE_MS` and the settle timer in `Connection`: the done rule replaces it.
 - [ ] Result: with no client attached, the account syncs on schedule, and `sync` returns fresh state on demand.
+
+**Logging.** The `sync` and `alarm` lines are new kinds in `src/log.ts`, each with its own builder and its failure codes in the level table. The `drained` and `deadline` endings extend `ConnectEnding` in `src/wa/connection.ts`, and `connectLine` decides their outcome. A sync or alarm that runs a command without `Account.execute` writes its own line.
 
 **Where the waiting lives.** A `Sync` class in `src/wa/sync.ts`, on top of `Connection`. `Connection.connect` stays as it is: it resolves on `open`, after at most `CONNECT_WAIT_MS`. `Connection` gains two `ConnectionEvent` variants, `{ type: 'drained' }` from `connection.update` and `{ type: 'activity'; messages: number }` from `ev.process`, and the endings in its log line. `Session` keeps owning the connection. It exposes `connect()` (today's private `#connect`), `end()`, and a listener for `drained` and `activity`. `Sync` owns the run: the join promise, the quiet timer, the deadline, the counters, the `sync_state` writes, and the alarm. `Account` builds it from the session, a `SyncStateStore`, the alarm calls on `ctx.storage`, and the interval. Why a class and not a method on `Connection`: pairing, `auth.logout`, and other commands share `Connection` and none of them need the done rule. A method there would put sync timers and sync state into the class pairing depends on, and the pairing tests would have to fake them.
 

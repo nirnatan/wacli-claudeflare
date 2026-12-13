@@ -1,7 +1,6 @@
-import { initAuthCreds } from 'baileys'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, later, seedAccount, useFake } from './helpers'
+import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 
 const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
@@ -22,7 +21,7 @@ describe('command route', () => {
 		}
 	})
 
-	it.each(['Upper', '-lead', 'under_score', 'a'.repeat(33), 'dot.dot'])('returns 404 for the account name %s', async (account) => {
+	it.each(['Upper', '-lead', 'under_score', 'a'.repeat(33), 'dot.dot', '972501234567', 'work-1234567'])('returns 404 for the account name %s', async (account) => {
 		expect((await command('auth.status', {}, account)).status).toBe(404)
 	})
 
@@ -106,16 +105,7 @@ describe('auth commands on a fresh account', () => {
 	})
 })
 
-const JID = '15550001111:7@s.whatsapp.net'
-const linkedCreds = () => ({ ...initAuthCreds(), me: { id: JID }, account: { details: new Uint8Array([1]) } })
-
 describe('auth commands on a paired account', () => {
-	const seedPaired = (name: string) =>
-		seedAccount(name, (store) => {
-			store.saveCreds(linkedCreds())
-			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-		})
-
 	it('refuses auth.start with 409 and leaves the pairing alone', async () => {
 		await seedPaired('paired-start')
 		const res = await command('auth.start', { method: 'qr' }, 'paired-start')
@@ -129,11 +119,11 @@ describe('auth commands on a paired account', () => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const logged = captureLogs()
 		const res = await command('auth.status', { connect: true }, 'broken-creds')
 		expect(res.status).toBe(500)
 		expect(await res.json()).toEqual({ error: 'internal error' })
-		expect(logged).toHaveBeenCalledWith('command failed', 'auth.status', expect.any(String))
-		logged.mockRestore()
+		expect(logged).toEqual([expect.objectContaining({ kind: 'command', outcome: 'error', error: { code: 'internal', message: expect.stringContaining('JSON') } })])
+		vi.restoreAllMocks()
 	})
 })

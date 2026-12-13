@@ -33,6 +33,18 @@ for (const [file, source] of Object.entries(AREAS)) {
 	})
 }
 
+test('a console call in src/ outside src/log.ts fails the linter', () => {
+	const file = 'src/lint-probe.ts'
+	writeFileSync(join(ROOT, file), "export function probe() {\n\tconsole.log('x')\n}\n")
+	try {
+		const run = spawnSync(OXLINT, [file], { cwd: ROOT, encoding: 'utf8' })
+		assert.equal(run.status, 1, run.stdout + run.stderr)
+		assert.match(run.stdout, /no-console/)
+	} finally {
+		rmSync(join(ROOT, file))
+	}
+})
+
 test('the checked-in code passes the linter', () => {
 	const run = spawnSync(OXLINT, ['--report-unused-disable-directives', '--deny-warnings'], { cwd: ROOT, encoding: 'utf8' })
 	assert.equal(run.status, 0, run.stdout + run.stderr)

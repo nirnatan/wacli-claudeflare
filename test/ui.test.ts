@@ -1,23 +1,16 @@
 import { env, exports } from 'cloudflare:workers'
-import { initAuthCreds } from 'baileys'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandName, CommandResult } from '../src/commands/registry'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, later, seedAccount, useFake } from './helpers'
+import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
 
-const JID = '15550001111:7@s.whatsapp.net'
 const PHONE = '15550001111'
+const PAIRED_AT = Date.UTC(2026, 11, 13, 10, 30)
 const text = async (res: Response) => res.text()
 
 // the shape of a real WhatsApp QR: a ref, then three base64 keys, about 280 characters
 const REAL_QR = `2@${'r'.repeat(140)},${'n'.repeat(43)}=,${'i'.repeat(43)}=,${'a'.repeat(43)}=`
-
-const seedPaired = (name: string, jid = JID) =>
-	seedAccount(name, (store) => {
-		store.saveCreds({ ...initAuthCreds(), me: { id: jid }, account: { details: new Uint8Array([1]) } })
-		store.saveState({ kind: 'paired', jid, pairedAt: Date.UTC(2026, 11, 13, 10, 30) })
-	})
 
 /** An env whose account object answers every command with `answer`, as a Durable Object that was reset or is overloaded would. */
 const withAccount = (answer: (name: CommandName) => Promise<CommandResult<CommandName>>): Env => ({
@@ -192,7 +185,7 @@ describe('routing', () => {
 		expect(res.headers.get('Location')).toBe('/ui/accounts/work-2')
 	})
 
-	it.each(['/ui/accounts', '/ui/accounts?account=Upper', '/ui/accounts?account=a.b', '/ui/accounts/Upper', `/ui/accounts?account=${'a'.repeat(33)}`])('rejects the account name in %s with 400', async (path) => {
+	it.each(['/ui/accounts', '/ui/accounts?account=Upper', '/ui/accounts?account=a.b', '/ui/accounts/Upper', '/ui/accounts/972501234567', `/ui/accounts?account=${'a'.repeat(33)}`])('rejects the account name in %s with 400', async (path) => {
 		const res = await ui(path, { cookie: await signIn() })
 		expect(res.status).toBe(400)
 		expect((await readPage(res)).title).toBe('Invalid account name')
@@ -206,8 +199,9 @@ describe('routing', () => {
 		const page = await text(await ui('/ui/accounts/ui-rule', { cookie: await signIn() }))
 		const [, maxLength, pattern] = /maxlength="(\d+)" pattern="([^"]+)"/.exec(page) ?? []
 		const field = new RegExp(`^(?:${pattern})$`, 'v') // how a browser compiles a pattern attribute
+		expect(page).toContain('no run of 7 or more digits, so a phone number cannot be a name')
 		const cookie = await signIn()
-		for (const name of ['a', 'work-2', '0-x', 'a'.repeat(32), 'a'.repeat(33), 'Upper', '-lead', 'a.b', 'under_score']) {
+		for (const name of ['a', 'work-2', '0-x', 'a'.repeat(32), 'a'.repeat(33), 'Upper', '-lead', 'a.b', 'under_score', '972501234567', 'x-1234567', '123456-7', 'a-123456']) {
 			const server = (await ui(`/ui/accounts?account=${name}`, { cookie })).status === 303
 			expect(field.test(name) && name.length <= Number(maxLength), name).toBe(server)
 		}
@@ -226,10 +220,11 @@ describe('routing', () => {
 describe('when the account object fails', () => {
 	it('turns a rejected command into an error page that keeps the security headers and hides the cause', async () => {
 		const cookie = await signIn()
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const lines = captureLogs()
 		const res = await ui('/ui/accounts/ui-reset', { cookie }, withAccount(() => Promise.reject(new Error('Durable Object reset because its code was updated'))))
-		expect(logged).toHaveBeenCalledWith('ui request failed', 'Durable Object reset because its code was updated')
-		logged.mockRestore()
+		expect(lines).toEqual([{ kind: 'page', outcome: 'error', error: { code: 'internal', message: 'Durable Object reset because its code was updated' } }])
+		expect(lines.methods).toEqual(['error'])
+		vi.restoreAllMocks()
 		expect(res.status).toBe(500)
 		const page = await readPage(res)
 		expect(page.title).toBe('Something went wrong')
@@ -323,7 +318,7 @@ describe('QR pairing', () => {
 describe('cancel', () => {
 	it('leaves a device that already linked alone, as a stale page would ask', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-cancel-paired')
+		await seedPaired('ui-cancel-paired', JID, PAIRED_AT)
 		await useFake('ui-cancel-paired', wa)
 		const cookie = await signIn()
 		const res = await post('/ui/accounts/ui-cancel-paired/cancel', cookie)
@@ -450,12 +445,11 @@ describe('pairing by code', () => {
 	})
 
 	it.each([
-		['+972 50-123 4567', '972501234567'],
-		['(972) 50.123.4567', '972501234567'],
-		['  1 555 000 1111 ', '15550001111'],
-	])('passes %s to the command, which strips the separators', async (typed, digits) => {
+		['+972 50-123 4567', '972501234567', 'ui-norm-1'],
+		['(972) 50.123.4567', '972501234567', 'ui-norm-2'],
+		['  1 555 000 1111 ', '15550001111', 'ui-norm-3'],
+	])('passes %s to the command, which strips the separators', async (typed, digits, name) => {
 		const wa = new FakeWhatsApp()
-		const name = `ui-norm-${digits}-${typed.length}`
 		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
 		expect((await post(`/ui/accounts/${name}/start`, await signIn(), { method: 'code', phone: typed })).status).toBe(303)
 		expect(wa.last.calls).toContain(`code:${digits}`)
@@ -502,7 +496,7 @@ describe('pairing by code', () => {
 
 describe('command failures render as pages', () => {
 	it('answers 409 when the account is already paired', async () => {
-		await seedPaired('ui-conflict')
+		await seedPaired('ui-conflict', JID, PAIRED_AT)
 		const res = await post('/ui/accounts/ui-conflict/start', await signIn(), { method: 'qr' })
 		expect(res.status).toBe(409)
 		const page = await readPage(res)
@@ -538,7 +532,7 @@ describe('command failures render as pages', () => {
 describe('paired account', () => {
 	it('checks the connection', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-connect')
+		await seedPaired('ui-connect', JID, PAIRED_AT)
 		await useFake('ui-connect', wa, (socket) => later(() => socket.open()))
 		const res = await post('/ui/accounts/ui-connect/connect', await signIn())
 		expect(res.status).toBe(200)
@@ -548,7 +542,7 @@ describe('paired account', () => {
 	it('reports a session WhatsApp did not accept', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-refused')
+		await seedPaired('ui-refused', JID, PAIRED_AT)
 		await useFake('ui-refused', wa)
 		expect(await text(await post('/ui/accounts/ui-refused/connect', await signIn()))).toContain('did not accept the stored session')
 	})
@@ -559,7 +553,7 @@ describe('paired account', () => {
 
 	it('says an unlink was requested', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-requested')
+		await seedPaired('ui-requested', JID, PAIRED_AT)
 		await useFake('ui-requested', wa, (socket) => later(() => socket.open()))
 		const res = await post('/ui/accounts/ui-requested/logout', await signIn())
 		expect(res.status).toBe(200)
@@ -570,7 +564,7 @@ describe('paired account', () => {
 	it('keeps the device and says what to do when WhatsApp cannot be reached', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-keep')
+		await seedPaired('ui-keep', JID, PAIRED_AT)
 		await useFake('ui-keep', wa)
 		const cookie = await signIn()
 		const res = await post('/ui/accounts/ui-keep/logout', cookie)
@@ -582,7 +576,7 @@ describe('paired account', () => {
 	it('deletes locally only when forced', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-forced')
+		await seedPaired('ui-forced', JID, PAIRED_AT)
 		await useFake('ui-forced', wa)
 		const res = await post('/ui/accounts/ui-forced/logout', await signIn(), { force: 'on' })
 		expect(res.status).toBe(200)
@@ -619,7 +613,7 @@ describe('escaping', () => {
 
 	it('escapes a revoke reason and a linked number that WhatsApp or storage supplied', async () => {
 		await seedAccount('ui-xss-revoked', (store) => store.saveState({ kind: 'revoked', reason: XSS, revokedAt: 1 }))
-		await seedPaired('ui-xss-paired', `${XSS}@s.whatsapp.net`)
+		await seedPaired('ui-xss-paired', `${XSS}@s.whatsapp.net`, PAIRED_AT)
 		const cookie = await signIn()
 		for (const name of ['ui-xss-revoked', 'ui-xss-paired']) {
 			const page = await text(await ui(`/ui/accounts/${name}`, { cookie }))
