@@ -173,6 +173,7 @@ export class Session {
 	#onClose(reason: CloseReason, message: string): void {
 		if (reason === 'loggedOut') {
 			const pairing = this.#pairing
+			if (pairing && !this.#linkedJid()) return this.#failPairing(new SessionError('upstream', message))
 			if (pairing) {
 				this.#endPairing(pairing)
 				pairing.ready.reject(new SessionError('upstream', message))
@@ -208,11 +209,13 @@ export class Session {
 	// Never-paired credentials are useless, and a leftover `me` would make the next attempt log in instead of pairing.
 	#abandonPairing(reason: string): void {
 		if (this.#state.kind !== 'pairing') return
-		const stored = this.#auth.loadCreds()
-		if (stored?.account && stored.me?.id) {
-			this.#apply({ type: 'paired', jid: stored.me.id, at: Date.now() }) // WhatsApp already linked the device; wiping now would orphan it on the phone
-			return
-		}
+		const jid = this.#linkedJid()
+		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // WhatsApp already linked the device; wiping now would orphan it on the phone
 		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, { wipe: true })
+	}
+
+	#linkedJid(): string | undefined {
+		const creds = this.#auth.loadCreds()
+		return creds?.account ? creds.me?.id : undefined
 	}
 }

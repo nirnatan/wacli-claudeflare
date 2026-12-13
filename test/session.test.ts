@@ -214,3 +214,19 @@ describe('status with connect', () => {
 			expect(wa.last.closed).toBe(true)
 		}, asPaired))
 })
+
+describe('loggedOut while pairing', () => {
+	it('returns to unpaired and deletes creds that were never linked', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const started = session.start({ method: 'code', phone: PHONE })
+			await flush()
+			wa.last.offerQr('ref-1')
+			await started
+			expect(auth.loadCreds()?.me).toBeDefined()
+			wa.last.close(DisconnectReason.loggedOut)
+			await flush()
+			expect(session.state).toEqual({ kind: 'unpaired' })
+			expect(auth.loadState()).toEqual({ kind: 'unpaired' })
+			expect(auth.loadCreds()).toBeNull()
+		}))
+})

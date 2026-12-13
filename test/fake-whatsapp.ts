@@ -5,21 +5,15 @@ import type { CreateSocket, WaSocket } from '../src/wa/socket-options'
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
-type Outcome<T> = { kind: 'resolve'; value: T } | { kind: 'reject'; error: Error } | { kind: 'hang' }
-
-function settle<T>(outcome: Outcome<T>): Promise<T> {
-	if (outcome.kind === 'resolve') return Promise.resolve(outcome.value)
-	if (outcome.kind === 'reject') return Promise.reject(outcome.error)
-	return new Promise<T>(() => {})
-}
+export const hang = <T>(): Promise<T> => new Promise<T>(() => {})
 
 /** Copies what Baileys' socket does that the session relies on; the test plays WhatsApp's side. */
 export class FakeSocket implements WaSocket {
 	readonly ev = new EventEmitter()
 	readonly calls: string[] = []
 	readonly creds: AuthenticationCreds
-	logoutOutcome: Outcome<void> = { kind: 'resolve', value: undefined }
-	pairingCode: Outcome<string> = { kind: 'resolve', value: 'ABCD1234' }
+	sendLogout: () => Promise<void> = async () => {}
+	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	#closed = false
 
 	constructor(creds: AuthenticationCreds) {
@@ -40,7 +34,7 @@ export class FakeSocket implements WaSocket {
 
 	async logout(): Promise<void> {
 		this.calls.push('logout')
-		await settle(this.logoutOutcome)
+		await this.sendLogout()
 		this.end(boom(DisconnectReason.loggedOut, 'Intentional Logout'))
 	}
 
@@ -48,7 +42,7 @@ export class FakeSocket implements WaSocket {
 		this.calls.push(`code:${phone}`)
 		this.creds.me = { id: `${phone}@s.whatsapp.net`, name: '~' }
 		this.ev.emit('creds.update', this.creds)
-		return settle(this.pairingCode)
+		return this.sendPairingRequest()
 	}
 
 	offerQr(qr: string): void {
@@ -72,11 +66,11 @@ export class FakeSocket implements WaSocket {
 
 export class FakeWhatsApp {
 	readonly sockets: FakeSocket[] = []
-	version: Outcome<void> = { kind: 'resolve', value: undefined }
+	fetchVersion: () => Promise<void> = async () => {}
 
 	readonly createSocket: CreateSocket = async ({ creds }) => {
 		try {
-			await settle(this.version)
+			await this.fetchVersion()
 		} catch (err) {
 			return { ok: false, stage: 'version', error: (err as Error).message }
 		}
