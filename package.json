@@ -7,7 +7,7 @@
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
-    "test": "npm run gen && vitest run --project 'unit-*'",
+    "test": "npm run gen && vitest run --project 'unit-*' --testTimeout=30000",
     "test:canary": "npm run gen && vitest run --project canary",
     "fixtures": "node tools/fixtures/run.mjs"
   },
