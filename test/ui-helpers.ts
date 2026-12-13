@@ -12,12 +12,13 @@ interface UiInit {
 	form?: Record<string, string>
 	cookie?: string
 	origin?: string | null // null sends no Origin header
+	site?: string | null // the browser's Sec-Fetch-Site; null sends none
 }
 
 const HARDENING = {
 	'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 	'cache-control': 'no-store',
-	'referrer-policy': 'no-referrer',
+	'referrer-policy': 'same-origin',
 	'x-content-type-options': 'nosniff',
 }
 
@@ -26,8 +27,9 @@ export function expectHardened(res: Response): void {
 }
 
 /** Sends a request to the UI and checks the security headers every response must carry. */
-export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN }: UiInit = {}): Promise<Response> {
+export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN, site = 'same-origin' }: UiInit = {}): Promise<Response> {
 	const headers: Record<string, string> = {}
+	if (site !== null) headers['Sec-Fetch-Site'] = site
 	if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded'
 	if (cookie) headers.Cookie = cookie
 	if (origin !== null) headers.Origin = origin

@@ -13,7 +13,7 @@ const ACCOUNT_ACTION = /^\/ui\/accounts\/([^/]+)\/(start|logout|connect)$/
 const SECURITY_HEADERS = {
 	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 	'Cache-Control': 'no-store',
-	'Referrer-Policy': 'no-referrer',
+	'Referrer-Policy': 'same-origin',
 	'X-Content-Type-Options': 'nosniff',
 }
 
@@ -32,6 +32,14 @@ function matchRoute(method: string, pathname: string): Route | undefined {
 	if (pathname === '/ui/logout-session') return { kind: 'sign-out' }
 	const [, account, action] = ACCOUNT_ACTION.exec(pathname) ?? []
 	return account !== undefined && (action === 'start' || action === 'logout' || action === 'connect') ? { kind: action, account } : undefined
+}
+
+// A page cannot set Sec-Fetch-Site, so it decides when present; a browser may send Origin: null beside it.
+function sameOrigin(request: Request, origin: string): boolean {
+	const site = request.headers.get('Sec-Fetch-Site')
+	const claimed = request.headers.get('Origin')
+	if (site === null) return claimed === origin
+	return site === 'same-origin' && (claimed === null || claimed === 'null' || claimed === origin)
 }
 
 function reply(status: number, body: Markup): Response {
@@ -85,7 +93,7 @@ export async function handleUi(request: Request, env: Env): Promise<Response> {
 	const route = matchRoute(request.method, url.pathname)
 	if (!route) return reply(404, noticePage('Not found', 'There is no such page.'))
 	const posting = request.method === 'POST'
-	if (posting && request.headers.get('Origin') !== url.origin) return reply(403, noticePage('Forbidden', 'This request did not come from this site.'))
+	if (posting && !sameOrigin(request, url.origin)) return reply(403, noticePage('Forbidden', 'This request did not come from this site.'))
 
 	const form = new URLSearchParams(posting ? await request.text() : '')
 	const now = Date.now()

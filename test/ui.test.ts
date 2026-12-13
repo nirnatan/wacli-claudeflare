@@ -71,23 +71,49 @@ describe('sign-in', () => {
 	})
 })
 
-describe('CSRF origin check', () => {
+describe('CSRF check', () => {
+	const signInWith = (origin: string | null, site: string | null) => ui('/ui/login', { method: 'POST', form: { token: 'test-token' }, origin, site })
+
 	it.each([
-		['no Origin header', null],
-		['a foreign Origin', 'https://evil.test'],
-		['the same host over http', 'http://example.test'],
-		['an Origin of null', 'null'],
-	])('rejects a sign-in POST with %s and sets no cookie', async (_case, origin) => {
-		const res = await ui('/ui/login', { method: 'POST', form: { token: 'test-token' }, origin })
+		['the page Origin', ORIGIN],
+		['Origin: null, as under a strict referrer policy', 'null'],
+		['no Origin', null],
+	])('accepts a same-origin form post with %s', async (_case, origin) => {
+		const res = await signInWith(origin, 'same-origin')
+		expect(res.status).toBe(303)
+		expect(res.headers.get('Set-Cookie')).toMatch(/^wacli_session=/)
+	})
+
+	it.each([
+		['cross-site', ORIGIN],
+		['cross-site', 'null'],
+		['cross-site', 'https://evil.test'],
+		['same-site', ORIGIN],
+		['same-site', 'https://sub.example.test'],
+		['none', ORIGIN],
+		['same-origin', 'https://evil.test'],
+		['same-origin', 'http://example.test'],
+	])('refuses Sec-Fetch-Site: %s with Origin %s and sets no cookie', async (site, origin) => {
+		const res = await signInWith(origin, site)
 		expect(res.status).toBe(403)
 		expect(res.headers.get('Set-Cookie')).toBeNull()
 	})
 
-	it('rejects every other POST without the right Origin even when signed in', async () => {
+	it.each([
+		['the page Origin', ORIGIN, 303],
+		['a foreign Origin', 'https://evil.test', 403],
+		['the same host over http', 'http://example.test', 403],
+		['no Origin', null, 403],
+		['Origin: null', 'null', 403],
+	])('without Sec-Fetch-Site, decides by Origin: %s', async (_case, origin, status) => {
+		expect((await signInWith(origin, null)).status).toBe(status)
+	})
+
+	it('refuses every other cross-site POST even when signed in', async () => {
 		const cookie = await signIn()
 		for (const path of ['/ui/accounts/csrf/start', '/ui/accounts/csrf/logout', '/ui/accounts/csrf/connect', '/ui/logout-session']) {
-			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, origin: null })).status, path).toBe(403)
-			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, origin: 'https://evil.test' })).status, path).toBe(403)
+			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, site: 'cross-site' })).status, path).toBe(403)
+			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, site: null, origin: 'https://evil.test' })).status, path).toBe(403)
 		}
 	})
 })
