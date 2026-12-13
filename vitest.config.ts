@@ -31,7 +31,7 @@ export default defineConfig({
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'] },
+				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'], testTimeout: 30_000 }, // the first request cold-starts the Worker
 			},
 			{
 				plugins: [workers()],
