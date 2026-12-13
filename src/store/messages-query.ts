@@ -75,7 +75,7 @@ function parseButtons(text: string): Button[] | null {
 			phoneNumber: str('phone_number'),
 			description: str('description'),
 			responseType: str('response_type'),
-			index: Number.isInteger(index) ? (index as number) : 0,
+			index: typeof index === 'number' && Number.isInteger(index) ? index : 0,
 		}
 	})
 }
