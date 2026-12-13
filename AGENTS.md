@@ -55,6 +55,8 @@ node --test "scripts/*.test.mjs" "tools/fixtures/*.test.mjs"
 - Commit messages follow `type(scope): summary`, and the body says why.
 - Never print a token. Tokens live in `.dev.vars`, `.prod.vars`, and `.preview.vars`, all gitignored.
 - Do not pair a real WhatsApp account, and do not send anything from one, without the owner.
+- Everything runs on Cloudflare's Free plan. The owner: "make sure we are able to run everything on the free tier. if we can't let me know why". Add no product, binding, or setting that needs a paid plan or a payment method. If a feature cannot fit, say so and why.
+- Read a limit from Cloudflare's current documentation, with the page and its modified date, never from memory. The limits, the measured rows written per message, and the verdict per feature are in `PLAN.md`, section "Free tier budget". The daily rows-written allowance (100,000 for all accounts together) is the limit most likely to break.
 
 ## Cloudflare Workers and Durable Objects
 

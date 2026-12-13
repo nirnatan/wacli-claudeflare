@@ -143,7 +143,7 @@ All figures are per account, at the 128 MB that Durable Object duration is bille
 | SQLite rows written (each `setAlarm()` is one) | 100,000 a day | 50 million a month, then $1.00 per million |
 | SQLite stored data | 5 GB in total | 5 GB-month, then $0.20 per GB-month |
 | Storage per object | 1 GB in the limits FAQ, 10 GB in its table: the page contradicts itself | 10 GB |
-| CPU per Durable Object event | 30 s default, up to 5 min. No plan difference listed. | same |
+| CPU per Durable Object event | 30 s default on the limits table, but its FAQ implies the Workers limit, 10 ms on Free: **unverified** (see [Free tier budget](#free-tier-budget)). Raising it with `limits.cpu_ms` is Paid only. | 30 s default, up to 5 min |
 | CPU per Worker invocation (the gateway) | 10 ms | 30 s default |
 
 **Documented:** the Free plan can create only SQLite-backed Durable Objects, so the storage backend is available. Whether alarms work on the Free plan: not stated on the alarms or limits pages. The pricing page counts alarm invocations as requests, which suggests they do (**inferred**, unverified).
@@ -165,6 +165,86 @@ Other allowances a scheduled sync can hit:
 - **Rows written.** One per `setAlarm()`, plus the sync-state row, plus every stored message. A message writes several rows (the message, the FTS index, trigger side effects). The count per message is unmeasured. At 100,000 rows a day on the Free plan, a busy account or a first history sync is the likely limit, not duration.
 - **Storage.** 5 GB in total on the Free plan, shared by every account.
 - **Gateway CPU.** The Free plan gives the gateway Worker 10 ms of CPU per request. The pairing pages render a QR code in the gateway. Whether that fits in 10 ms is unmeasured.
+
+### Free tier budget
+
+Added on 2026-12-13. The owner's rule: "make sure we are able to run everything on the free tier. if we can't let me know why" (decision 7). Every figure below was read on 2026-12-13 from the linked page, with the page's modified date. Every limit is per Cloudflare account, so all WhatsApp accounts on the deploy share it. Daily allowances reset at 00:00 UTC.
+
+**What happens at a limit** (**documented**). Durable Objects: "If you exceed any one of the free tier limits, further operations on your Durable Objects may fail with an error." Workers requests: Error 1027 until midnight UTC. Gateway CPU: Error 1102 for that request. Logs: ingestion stops until 00:00 UTC. **Inferred:** a sync that hits the rows-written limit fails its writes, auth key writes included, so the service must stop itself before the limit, not at it.
+
+| Limit (Free) | Figure | Source | What uses it | Expected use, one account | Headroom |
+|---|---|---|---|---|---|
+| Worker requests | 100,000 a day | [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), modified 2026-11-25 | every gateway call and page load | API calls plus at most 60 page loads per 3-minute pairing (3 s refresh) | large; unmeasured traffic |
+| Worker CPU per HTTP request | 10 ms; over it fails with Error 1102. `limits.cpu_ms` can be raised on Paid only | same | gateway: routing, cookie HMAC, page rendering, QR SVG | QR page: about 1 ms warm, 7 to 9 ms on a cold isolate (**measured**, Node proxy, below) | thin on a cold isolate |
+| Worker size | 64 MiB uncompressed; no compressed limit | same | the bundle | 6.25 MiB (**measured**) | 57.7 MiB, 90% |
+| Worker startup | 1 s | same | global scope | 36 ms at deploy (PR 1) | large |
+| Subrequests | 50 per request; 1,000 to Cloudflare services | same | WhatsApp socket, version fetch, CDN media fetch | a few per sync (**inferred**) | large |
+| Environment variables | 64 per Worker, 5 KB each | same | `API_TOKEN`, `SERVICE_MODE`, `SYNC_INTERVAL_MINUTES` | 3 | 61 |
+| Workers per account | 100; version retention 30 days | same | one Worker | 1 | large |
+| Durable Object classes | 100 (Free); SQLite backend only, key-value not available | [DO limits](https://developers.cloudflare.com/durable-objects/platform/limits/), modified 2026-11-13; [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), modified 2026-12-11 | `Account` is SQLite-backed (`wrangler.jsonc`) | 1 class | fits |
+| DO requests | 100,000 a day; alarms, RPC sessions and WebSocket messages count; incoming WebSocket messages billed 20:1, outgoing free | DO pricing | alarms, gateway RPC, frames from WhatsApp | about 96 alarms plus gateway calls plus frames / 20 (**inferred**, under 1,000) | about 100 accounts |
+| DO duration | 13,000 GB-s a day, billed at 128 MB | DO pricing | open WhatsApp socket during a sync or a connecting command | 365 GB-s at a 15-minute interval, **if** a sync costs the 3.8 GB-s of the one measured probe | 35 accounts |
+| DO CPU per event | 30 s default per incoming request or WebSocket message on the limits table, with no plan column. The same page's FAQ says Durable Objects "have the same per invocation CPU limits as any Workers do", which on Free is 10 ms. **Unverified which applies.** | DO limits | Baileys: Noise, Signal decryption, protobuf, history chunks; store writes | unmeasured | unknown |
+| SQLite rows written | 100,000 a day; each `setAlarm()` is one; deletes count | DO pricing | messages, chats, contacts, receipts, Signal keys, `sync_state`, alarms | see "Rows written per message" below | **the binding limit** |
+| SQLite rows read | 5,000,000 a day | DO pricing | queries, search | a chat-filtered FTS-first search read 900 rows in the PR 4a lesson | large if every query is bounded |
+| SQLite storage | 5 GB in total; per object the limits table says 10 GB and the FAQ says "1 GB on the Free plan"; at the cap writes fail with `SQLITE_FULL` | DO limits | the whole account database | 647 bytes per message with wacli's schema (**measured**) | about 1.5 million messages per object at 1 GB |
+| Alarm wall time | 15 minutes per alarm invocation; at-least-once; 6 retries | DO limits, [alarms](https://developers.cloudflare.com/durable-objects/api/alarms/), modified 2026-11-18 | the scheduled sync | under 60 s by the done rule | large |
+| Alarms on Free | not stated on the alarms, limits or pricing pages | | the scheduled sync | | **unverified** |
+| Workers Logs | 0.5 GB ingested a day, 7 days retention, ingestion stops at the limit until 00:00 UTC; 256 KB per log | [Observability pricing](https://developers.cloudflare.com/observability/pricing/), modified 2026-11-11, effective 2026-12-01; [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), modified 2026-12-11 | invocation logs and `src/log.ts` lines | about 400 events a day at about 1 KB (**guessed** size) | large |
+| `wrangler tail` | 10 viewers per Worker; whether it counts toward ingestion is not stated | [Real-time logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/), modified 2026-11-30 | debugging | | **unverified**, inferred not counted |
+| Workers Builds | 3,000 build minutes a month, 1 concurrent build, 20-minute timeout; behaviour at the limit not stated | [Builds limits](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/), modified 2026-10-28 | deploy of `main` and a Preview per pull request | unmeasured, **guessed** 1 to 2 minutes a build | about 1,500 builds a month |
+| Queues | available on Free since 2026-02-04: 10,000 operations a day, about 3 per delivered message, retention 24 hours, not configurable | [Queues pricing](https://developers.cloudflare.com/queues/platform/pricing/), [Queues limits](https://developers.cloudflare.com/queues/platform/limits/), both modified 2026-10-30 | webhooks, if used | one event per stored message | about 3,300 deliveries a day |
+| R2 | 10 GB-month, 1 million Class A, 10 million Class B a month, egress free; using it needs "an R2 subscription" added through a "checkout flow" | [R2 pricing](https://developers.cloudflare.com/r2/pricing/), modified 2026-12-08; [R2 get started](https://developers.cloudflare.com/r2/get-started/), modified 2026-11-12 | stored media | | **not used**: whether the checkout needs a payment method is unverified, so the rule below excludes it |
+| Cloudflare Access (Zero Trust Free) | Free plan supports service tokens, but onboarding requires "entering your payment details. If you chose the Zero Trust Free plan, this step is still needed but you will not be charged." | [Zero Trust setup](https://developers.cloudflare.com/cloudflare-one/setup/), modified 2026-10-12 | API protection | | **cannot**: needs a payment method |
+| Cron Triggers | 5 per account; CPU 10 ms per run on Free | Workers limits | not used; fallback for alarms only | 0 | 5 |
+| D1, KV | not used | | | | |
+| GitHub Actions, private repository, GitHub Free | $12 of included compute a month; a standard Linux runner costs $0.006 a minute, so 2,000 minutes | [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) | `.github/workflows/ci.yml`, on every push and pull request | runs took 66 to 113 s (last 15 runs), so about 2 billed minutes each (**inferred**) | about 1,000 runs a month |
+
+**Rows written per message** (**measured** on 2026-12-13 with `cursor.rowsWritten` in the Workers test pool, local `workerd`, by `spikes/free-tier/rows-written.test.ts`). wacli's ported schema, from `src/store/`:
+
+| Write | Rows |
+|---|---|
+| plain text message, new | 19 |
+| plain text message from me | 22 |
+| message with a quoted reply and 2 mentions | 23 |
+| reaction | 18 |
+| edit | 18 |
+| the same message upserted again | 6 |
+| 100 plain messages in one transaction | 1,800 (18 each) |
+| chat upsert, new / existing | 3 / 2 |
+| contact upsert, new / changed / unchanged | 3 / 2 / 2 |
+| receipt row insert / update (raw SQL, the method is not ported) | 4 / 2 |
+
+A lean schema (one `messages` row with a primary key, one external-content FTS5 entry, one chat `last_ts` update) wrote 4 rows per message, and 301 for 100 messages in one transaction. FTS5 works in Durable Object SQLite (**measured**; **documented** on the SQLite storage API page). The cursor counts an FTS5 insert as 1 row, but the FTS5 shadow tables gained 2 rows for one plain insert (`content`, `docsize`), plus segment writes at commit. **Unverified:** whether billing counts those, so a lean message costs 4 to about 7 billed rows. Not counted in either: the Signal session write for each decrypted message (**inferred** at least 1 row), and 812 pre-keys written at pairing (`INITIAL_PREKEY_COUNT`, Baileys `Defaults/index.js`).
+
+| Daily rows written, 100,000 | wacli schema, about 22 a message | lean schema, 5 to 8 a message |
+|---|---|---|
+| Messages a day, all accounts together | about 4,500 | about 12,000 to 20,000 |
+| First history sync of 10,000 messages | about 220,000 rows: 2.2 days of allowance | 50,000 to 80,000: most of one day |
+| First history sync of 100,000 messages | about 2.2 million: 22 days | 500,000 to 800,000: 5 to 8 days |
+| Fixed cost per account a day at 15 minutes | about 300 (96 `setAlarm()` plus `sync_state`, **inferred**) | same |
+
+**Gateway CPU** (**measured** in Node 22 on this Mac, a proxy for `workerd`, because a Worker's clock does not advance during CPU work). `qrSvg` on a 219-character QR text: 6.8 to 8.9 ms on its first call, 1.1 ms warm. The full account page with a QR: 2.4 to 3.1 ms on its first call after that, 1.0 ms warm. Cookie HMAC sign or verify: 0.02 ms. **Inferred:** a request that lands on a fresh isolate and draws the first QR spends 7 to 12 ms of the 10 ms. A failure costs one refresh, since the page reloads every 3 s. Cloudflare reports `$workers.cpuTimeMs` per invocation in Workers Logs, which settles it.
+
+**Verdict per feature.**
+
+| Feature | Verdict | The number that breaks it, or the reason |
+|---|---|---|
+| Pairing and its page | Fits, with a risk | A cold isolate drawing the first QR takes 7 to 9 ms in Node against 10 ms. If the live p99 of `cpuTimeMs` on the QR page passes 8 ms, have the `Account` render the SVG once per QR text and hand the page the finished string, so a refresh does no drawing. Pairing writes about 1,000 rows (pre-keys and credentials). |
+| Scheduled and on-demand sync | Fits, with two risks | Duration: at 96 syncs a day, 13,000 GB-s allows an average sync of 135 GB-s (1,080 s) for one account, or 135 / N GB-s for N accounts; at the assumed 3.8 GB-s a sync, 35 accounts. Alarms on Free are not documented: if they do not fire, one Cron Trigger (5 allowed) every 15 minutes calls each account's `sync`. Durable Object CPU on Free may be 10 ms per event instead of 30 s (above); if so, a history chunk or a burst of decryptions can fail, and `limits.cpu_ms` cannot be raised on Free. |
+| Storing messages, wacli's schema | Fits only a quiet account | About 4,500 messages a day for all accounts together, less with receipts and Signal writes. |
+| Storing messages, lean schema | Fits, with a risk | About 12,000 to 20,000 messages a day for all accounts together. Above that, writes fail until 00:00 UTC. Build a daily rows-written budget into `sync_state` (the sync summary already reports `rowsWritten`) and stop syncing at about 80,000, leaving the rest for auth and alarms. |
+| First history sync | Cannot in full for a large account | 10,000 messages fit in one day only with the lean schema. 100,000 take 5 to 8 days of the whole allowance. Smallest redesign: store history within the daily budget, newest first, and leave the rest to on-demand backfill. What is lost: older history arrives over days or only when asked for. |
+| Search | Fits, with a risk | FTS5 works. 5 million rows read a day allow 50 unbounded scans of a 100,000-message store. Every query must go FTS-first and carry a limit. |
+| Read REST API | Fits | One Worker request and one Durable Object request a call, against 100,000 a day each. No rendering. |
+| Sending | Fits | Human-paced. Each send connects like a sync and writes a message and an intent. |
+| Media stored in R2 | Cannot, under the rule | R2 needs a subscription checkout. That it needs a payment method is **unverified**, so it is excluded until checked. Smallest redesign: fetch from WhatsApp's CDN on demand and stream the decrypted bytes through the `Account` (1 subrequest; the spike decrypted 100 MiB in 85 ms of CPU, which a 10 ms Durable Object limit would not allow in one event). What is lost: media that WhatsApp's CDN has expired needs `media.retry` through the phone, and there is no archive. Small files could live in SQLite rows (8 MB per row) inside the 1 GB per object. |
+| Webhooks or events out | Fits, with a risk | Queues is free: 10,000 operations a day is about 3,300 deliveries. Retention is 24 hours, so a receiver down longer loses events. Above 3,300 events a day, deliver with `ctx.waitUntil` and a retry table driven by the sync alarm, which costs rows written instead. |
+| API protection with Cloudflare Access | Cannot | Zero Trust onboarding needs payment details even on its Free plan. Keep the bearer token the gateway already checks. What is lost: edge enforcement and per-client service tokens; several tokens can be secrets (64 variables). |
+| Logs | Fits | 0.5 GB a day against about 400 KB a day per account (**guessed** line size). At the limit, logging stops until 00:00 UTC; the service keeps running. |
+| CI and deploys | Fits | About 1,000 GitHub Actions runs a month on the private repository. Workers Builds: 3,000 minutes and one build at a time, so pull requests queue behind each other. Whether Preview URLs need a paid plan is not stated on the pages read; they are in use today. |
+| Several accounts | Fits, with a risk | Rows written decide it, not duration: all accounts share 100,000 rows and 5 GB. With the lean schema, a few ordinary accounts, not 35. Cap the number of accounts in the account registry. |
+| Bundle | Fits | 6.25 MiB of 64 MiB. |
 
 ### How long a device may stay offline
 
@@ -282,7 +362,7 @@ No experiment settles these. Each has the default I would pick.
 4. **Ban risk.** This is an unofficial client connecting from shared datacenter IPs. Default: pair a secondary number until PR 3 passes its soak.
 5. **Language.** You asked for JavaScript. Default: TypeScript, which compiles to JavaScript and matches Baileys' types. Say so if you want plain JavaScript.
 6. **Old data.** Whether to import an existing `wacli.db`. Default: no. Add it later as a SQL-dump upload if you want it.
-7. **Free plan only?** You chose the scheduled sync to save cost, but you have not said "Free plan only". The plan so far assumed the $5 Workers Paid plan. [Cost of the sync](#cost-of-the-sync) has the arithmetic for both plans at 5, 15, and 60 minutes. On duration alone, both plans hold about a dozen accounts at a 5-minute interval and well over a hundred at 60 minutes, if a sync costs what the measured probe cost. On the Free plan the tighter limits are likely 100,000 rows written a day, 5 GB of storage in total, 10 ms of gateway CPU, and alarms, whose Free availability is not documented. Default interval: 15 minutes (decision 11). Default plan: build so the Free plan works and measure in PR 3, then decide.
+7. **Free plan only. Decided on 2026-12-13.** The owner's words: "make sure we are able to run everything on the free tier. if we can't let me know why". Everything runs on the Workers Free plan, with no paid product, paid setting, or payment method on the account. The Paid figures in [Cost of the sync](#cost-of-the-sync) stay only as a comparison. [Free tier budget](#free-tier-budget) holds the limits, the measurements, and a verdict per feature, including what cannot run free (stored media in R2, Cloudflare Access) and the redesign for each.
 8. **Sync result and staleness.** Proposed in the side conversation, not confirmed:
 	- `sync` returns a summary: messages received, rows written, newest message time, duration, and outcome.
 	- A second `sync` call during a running sync joins it and gets the same summary, instead of starting another.
@@ -318,6 +398,7 @@ No experiment settles these. Each has the default I would pick.
 - PR 6 depends only on PR 4 and can run in parallel with PR 5, on fixtures.
 - PRs 7, 8, 9, and 11 are independent of each other after PR 5.
 - Review-gated before merge: PR 2 (pairing flow), PR 7 (anything that sends), PR 12 (client interface).
+- Free tier only (decision 7). No pull request may add a Cloudflare product, binding, or setting that needs a paid plan or a payment method, such as `limits.cpu_ms`, R2, or Cloudflare Access. A pull request that adds a product cites its free allowance from Cloudflare's current documentation, with the page and its modified date, and adds its row to [Free tier budget](#free-tier-budget). A pull request that writes rows says how many per message and checks it against the budget there.
 
 Every live check runs against a deployed Worker, driven with `curl`. Every perf check records its baseline first. Every pull request from PR 2d on logs what it adds, as [Logging](#logging) describes.
 
@@ -649,7 +730,18 @@ Carried from the review of 4a:
 - Whether WhatsApp reliably queues everything for a device that is offline most of the time. How long it keeps undelivered messages is not documented. PR 3 tests gaps up to the longest one it waits for, and nothing longer.
 - Whether a first history sync reaches a device that disconnects between syncs. The plan pairs with history sync off until PR 5, which tests it once.
 - Whether closing the socket after the drain rule ever loses a message. Baileys sends the receipt for a message before its buffered `messages.upsert` reaches listeners, and `end()` discards the buffer instead of flushing it (**read from source**, PR 3). **Inferred:** a close, a deploy, or an eviction between the receipt and the flush loses that message. The quiet period makes the window small, not empty.
-- Whether alarms run on the Free plan. The documentation does not say (decision 7).
+- Whether alarms run on the Free plan. The documentation does not say (decision 7). A deployed alarm that fires settles it.
+- Free tier items from [Free tier budget](#free-tier-budget), each observable only on the deployed account unless it says otherwise:
+	- Whether the Cloudflare account is on the Workers Free plan today. Every live result so far, the 10 of 10 handshakes included, may have run on Paid. Check the plan in the dashboard before trusting any of them for Free.
+	- Which CPU limit a Durable Object gets on Free: 30 s per event, as the limits table says, or 10 ms, as the same page's FAQ implies. Settle it with the invocation logs' `cpuTimeMs` for the `Account` during a sync on a Free account.
+	- Whether billing counts FTS5 shadow-table writes. The cursor counts 1 row per FTS5 insert while the shadow tables gain at least 2. Compare the dashboard's rows written for a day against the sum of the sync lines' `rowsWritten`.
+	- Real billed duration per sync and per day (PR 3's perf check), and whether frames received on an outbound WebSocket are billed as requests at 20:1.
+	- What the service sees when a daily allowance runs out: which call fails, with what error, and whether auth state survives a failed write. Nobody has run an account to the limit.
+	- Storage per object on Free: 1 GB (limits FAQ) or 10 GB (limits table).
+	- Whether R2's subscription checkout needs a payment method, and whether Preview URLs and Workers Builds have conditions on Free beyond the limits read. What Workers Builds does at its monthly limit is not documented.
+	- Whether `wrangler tail` counts toward the 0.5 GB a day of log ingestion.
+	- Gateway CPU in `workerd`: the 7 to 9 ms for a first QR draw was measured in Node, not in a Worker.
+	- The rows-written and gateway CPU numbers can be rerun with the scripts in `spikes/free-tier/`. Its README says how. Neither runs in CI.
 
 ## Rerun the spikes
 
