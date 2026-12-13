@@ -1,10 +1,9 @@
 import { Buffer } from 'node:buffer'
-import { pbkdf2Sync } from 'node:crypto'
 import { derivePairingCodeKey, initAuthCreds, makeWASocket } from 'baileys'
 import type { SignalKeyStore } from 'baileys'
-import { describe, expect, it } from 'vitest'
-import { installPbkdf2Shim, MAX_RUNTIME_ITERATIONS } from '../src/wa/pbkdf2-shim'
-import { endSocket } from '../src/wa/socket-options' // loading it installs the shim, as in production
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { installPbkdf2Shim, MAX_RUNTIME_ITERATIONS, MAX_SHIM_ITERATIONS } from '../src/wa/pbkdf2-shim'
+import { endSocket, silentLogger } from '../src/wa/socket-options'
 
 // The test Worker carries Cloudflare's PBKDF2 cap through test/production-limits.ts.
 // Expected keys come from Node, outside workerd:
@@ -21,24 +20,32 @@ const vectors = [
 		key: '4b1af4fbd8e8b96b0e8f737eb67c9c855310f6d78d7e01549799d172e318be4c',
 	},
 ]
+const [first] = vectors as [(typeof vectors)[0]]
+const BAILEYS_ITERATIONS = 131_072
 
 const runtime = Object.getPrototypeOf(crypto.subtle) as SubtleCrypto
 const encode = (text: string) => new TextEncoder().encode(text)
+const hex = (bits: ArrayBuffer) => Buffer.from(bits).toString('hex')
+const importPbkdf2 = (keyData: BufferSource = encode(first.code)) => crypto.subtle.importKey('raw', keyData, 'PBKDF2', false, ['deriveBits'])
+const detachedPassword = () => {
+	const password = encode(first.code).buffer as ArrayBuffer
+	structuredClone(password, { transfer: [password] })
+	return password
+}
+const baileysAlgorithm = (overrides: object = {}) => ({ name: 'PBKDF2', salt: first.salt, iterations: BAILEYS_ITERATIONS, hash: 'SHA-256', ...overrides })
 
-type Outcome = { hex: string } | { error: string }
+beforeAll(() => {
+	installPbkdf2Shim()
+})
 
-const settle = (pending: Promise<ArrayBuffer>): Promise<Outcome> =>
-	pending.then(
-		(bits) => ({ hex: Buffer.from(bits).toString('hex') }),
-		(error: Error) => ({ error: `${error.name}: ${error.message}` }),
-	)
-
-const pbkdf2Key = () => crypto.subtle.importKey('raw', encode('ABCD1234').buffer as ArrayBuffer, 'PBKDF2', false, ['deriveBits']) // Baileys passes a view
+afterEach(() => {
+	vi.restoreAllMocks()
+})
 
 describe("Baileys' pairing-code key under Cloudflare's PBKDF2 cap", () => {
 	it('is refused by the runtime, as in production', async () => {
-		const key = await runtime.importKey.call(crypto.subtle, 'raw', encode('ABCD1234'), 'PBKDF2', false, ['deriveBits'])
-		const refused = runtime.deriveBits.call(crypto.subtle, { name: 'PBKDF2', salt: new Uint8Array(32), iterations: 131_072, hash: 'SHA-256' }, key, 256)
+		const key = await runtime.importKey.call(crypto.subtle, 'raw', encode(first.code), 'PBKDF2', false, ['deriveBits'])
+		const refused = runtime.deriveBits.call(crypto.subtle, baileysAlgorithm(), key, 256)
 		await expect(refused).rejects.toThrow('Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).')
 	})
 
@@ -49,9 +56,7 @@ describe("Baileys' pairing-code key under Cloudflare's PBKDF2 cap", () => {
 
 	it('lets requestPairingCode build its request', async () => {
 		const keys: SignalKeyStore = { get: async () => ({}), set: async () => {} }
-		const noop = () => {}
-		const logger = { level: 'silent', child: () => logger, trace: noop, debug: noop, info: noop, warn: noop, error: noop }
-		const socket = makeWASocket({ auth: { creds: initAuthCreds(), keys }, logger, waWebSocketUrl: 'ws://127.0.0.1:1' }) // a closed local port: nothing leaves the machine
+		const socket = makeWASocket({ auth: { creds: initAuthCreds(), keys }, logger: silentLogger, waWebSocketUrl: 'ws://127.0.0.1:1' }) // a closed local port: nothing leaves the machine
 		try {
 			await expect(socket.requestPairingCode('0000000')).rejects.toThrow('Connection Closed') // the key is derived before the send that fails
 		} finally {
@@ -62,44 +67,81 @@ describe("Baileys' pairing-code key under Cloudflare's PBKDF2 cap", () => {
 
 describe('the PBKDF2 shim', () => {
 	it.each([
-		{ hash: 'SHA-256', bits: 256 },
-		{ hash: 'SHA-1', bits: 160 },
-		{ hash: 'SHA-512', bits: 512 },
-		{ hash: 'SHA-256', bits: 1024 + 64 }, // more than one block, and a partial last block
-	])('matches PBKDF2 for $hash and $bits bits above the cap', async ({ hash, bits }) => {
-		const salt = new Uint8Array(16).fill(3)
-		const iterations = MAX_RUNTIME_ITERATIONS + 1
-		const derived = await crypto.subtle.deriveBits({ name: 'pbkdf2', salt, iterations, hash: { name: hash } }, await pbkdf2Key(), bits)
-		const node = pbkdf2Sync('ABCD1234', salt, iterations, bits / 8, hash.replace('-', '').toLowerCase()) // uncapped in open-source workerd
-		expect(Buffer.from(derived).toString('hex')).toBe(node.toString('hex'))
+		{ case: 'the hash as an object', algorithm: baileysAlgorithm({ hash: { name: 'sha-256' } }) },
+		{ case: 'names in lower case', algorithm: baileysAlgorithm({ name: 'pbkdf2', hash: 'sha-256' }) },
+		{ case: 'the salt as an ArrayBuffer', algorithm: baileysAlgorithm({ salt: first.salt.buffer.slice(first.salt.byteOffset, first.salt.byteOffset + 32) }) },
+	])('computes the request Baileys makes, with $case', async ({ algorithm }) => {
+		const viaRuntime = vi.spyOn(runtime, 'deriveBits')
+		expect(hex(await crypto.subtle.deriveBits(algorithm, await importPbkdf2(), 256))).toBe(first.key)
+		expect(viaRuntime).not.toHaveBeenCalled()
 	})
 
-	const salt = new Uint8Array(32).fill(7)
-	const over = MAX_RUNTIME_ITERATIONS + 1
+	it('keeps the password as it was when the key was imported', async () => {
+		const password = encode(first.code)
+		const imported = importPbkdf2(password)
+		password.fill(0)
+		expect(hex(await crypto.subtle.deriveBits(baileysAlgorithm(), await imported, 256))).toBe(first.key)
+	})
+
+	it('keeps the salt as it was when the bits were requested', async () => {
+		const salt = Uint8Array.from(first.salt)
+		const derived = crypto.subtle.deriveBits(baileysAlgorithm({ salt }), await importPbkdf2(), 256)
+		salt.fill(0)
+		expect(hex(await derived)).toBe(first.key)
+	})
+
+	it('imports a detached buffer as the runtime does', async () => {
+		const password = detachedPassword()
+		const viaShim = await crypto.subtle.importKey('raw', password, 'PBKDF2', false, ['deriveBits'])
+		const viaRuntime = await runtime.importKey.call(crypto.subtle, 'raw', password, 'PBKDF2', false, ['deriveBits'])
+		expect(viaShim.algorithm).toEqual(viaRuntime.algorithm)
+	})
+
+	const answer = new ArrayBuffer(32)
+	const other = async () => runtime.importKey.call(crypto.subtle, 'raw', encode(first.code), 'PBKDF2', false, ['deriveBits'])
+	const detached = () => importPbkdf2(detachedPassword())
 	it.each([
-		{ case: 'PBKDF2 at the cap', algorithm: { name: 'PBKDF2', salt, iterations: MAX_RUNTIME_ITERATIONS, hash: 'SHA-256' }, bits: 256 },
-		{ case: 'PBKDF2 below the cap', algorithm: { name: 'PBKDF2', salt, iterations: 1000, hash: 'SHA-256' }, bits: 256 },
-		{ case: 'no iteration count', algorithm: { name: 'PBKDF2', salt, hash: 'SHA-256' }, bits: 256 },
-		{ case: 'no salt', algorithm: { name: 'PBKDF2', iterations: over, hash: 'SHA-256' }, bits: 256 },
-		{ case: 'no hash', algorithm: { name: 'PBKDF2', salt, iterations: over }, bits: 256 },
-		{ case: 'no length', algorithm: { name: 'PBKDF2', salt, iterations: over, hash: 'SHA-256' }, bits: null },
-		{ case: 'a length in bits that is not whole bytes', algorithm: { name: 'PBKDF2', salt, iterations: over, hash: 'SHA-256' }, bits: 255 },
-		{ case: 'another algorithm', algorithm: { name: 'HKDF', salt, iterations: over, hash: 'SHA-256', info: salt }, bits: 256 },
-		{ case: 'an algorithm named by a string', algorithm: 'PBKDF2', bits: 256 },
-	])('leaves $case to the runtime', async ({ algorithm, bits }) => {
-		const key = await pbkdf2Key()
-		const viaShim = await settle(crypto.subtle.deriveBits(algorithm, key, bits))
-		expect(viaShim).toEqual(await settle(runtime.deriveBits.call(crypto.subtle, algorithm, key, bits)))
+		{ case: 'a count at the cap', algorithm: baileysAlgorithm({ iterations: MAX_RUNTIME_ITERATIONS }) },
+		{ case: 'a count below the cap', algorithm: baileysAlgorithm({ iterations: 1000 }) },
+		{ case: 'a count above the ceiling', algorithm: baileysAlgorithm({ iterations: MAX_SHIM_ITERATIONS + 1 }) },
+		{ case: 'a count that is not an integer', algorithm: baileysAlgorithm({ iterations: BAILEYS_ITERATIONS + 0.5 }) },
+		{ case: 'a NaN count', algorithm: baileysAlgorithm({ iterations: Number.NaN }) },
+		{ case: 'an infinite count', algorithm: baileysAlgorithm({ iterations: Number.POSITIVE_INFINITY }) },
+		{ case: 'a count as a string', algorithm: baileysAlgorithm({ iterations: String(BAILEYS_ITERATIONS) }) },
+		{ case: 'no count', algorithm: baileysAlgorithm({ iterations: undefined }) },
+		{ case: 'another hash', algorithm: baileysAlgorithm({ hash: 'SHA-1' }) },
+		{ case: 'another hash as an object', algorithm: baileysAlgorithm({ hash: { name: 'SHA-512' } }) },
+		{ case: 'no hash', algorithm: baileysAlgorithm({ hash: undefined }) },
+		{ case: 'another length', algorithm: baileysAlgorithm(), bits: 512 },
+		{ case: 'no length', algorithm: baileysAlgorithm(), bits: null },
+		{ case: 'a string salt', algorithm: baileysAlgorithm({ salt: 'salt' }) },
+		{ case: 'an empty salt', algorithm: baileysAlgorithm({ salt: new Uint8Array(0) }) },
+		{ case: 'another algorithm', algorithm: baileysAlgorithm({ name: 'HKDF', info: new Uint8Array(0) }) },
+		{ case: 'an algorithm named by a string', algorithm: 'PBKDF2' },
+		{ case: 'a nameless algorithm', algorithm: { salt: first.salt, iterations: BAILEYS_ITERATIONS, hash: 'SHA-256' } },
+		{ case: 'a null algorithm', algorithm: null },
+		{ case: 'a key it did not import', algorithm: baileysAlgorithm(), key: other },
+		{ case: 'a key imported from a detached buffer', algorithm: baileysAlgorithm(), key: detached },
+		{ case: 'a null key', algorithm: baileysAlgorithm(), key: async () => null },
+	])('passes $case to the runtime, unchanged', async ({ algorithm, bits = 256, key = importPbkdf2 }) => {
+		const baseKey = (await key()) as CryptoKey
+		const viaRuntime = vi.spyOn(runtime, 'deriveBits').mockResolvedValue(answer)
+		const sign = vi.spyOn(runtime, 'sign')
+		const pending = crypto.subtle.deriveBits(algorithm as never, baseKey, bits)
+		expect(await pending).toBe(answer)
+		expect(viaRuntime.mock.calls).toEqual([[algorithm, baseKey, bits]])
+		expect(viaRuntime.mock.calls[0]?.[0]).toBe(algorithm)
+		expect(sign).not.toHaveBeenCalled()
 	})
 
-	it('leaves a key it did not import to the runtime', async () => {
-		const key = await runtime.importKey.call(crypto.subtle, 'raw', encode('ABCD1234'), 'PBKDF2', false, ['deriveBits'])
-		const derived = settle(crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: over, hash: 'SHA-256' }, key, 256))
-		expect(await derived).toEqual({ error: `NotSupportedError: Pbkdf2 failed: iteration counts above 100000 are not supported (requested ${over}).` })
+	it("returns the runtime's refusal as a rejection, never a throw", async () => {
+		let refused: Promise<ArrayBuffer> | undefined
+		expect(() => (refused = crypto.subtle.deriveBits(null as never, null as never, 256))).not.toThrow()
+		await expect(refused).rejects.toThrow('Cannot initialize DeriveKeyAlgorithm')
 	})
 
 	it('leaves other key imports to the runtime', async () => {
-		const hkdf = await crypto.subtle.importKey('raw', encode('ABCD1234').buffer as ArrayBuffer, 'HKDF', false, ['deriveBits'])
+		const hkdf = await crypto.subtle.importKey('raw', encode(first.code), 'HKDF', false, ['deriveBits'])
 		const jwk = await crypto.subtle.importKey('jwk', { kty: 'oct', k: 'QUJDRDEyMzQ' }, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
 		expect([hkdf.algorithm, jwk.algorithm]).toEqual([{ name: 'HKDF' }, { name: 'HMAC', hash: { name: 'SHA-256' }, length: 64 }])
 	})
@@ -110,5 +152,15 @@ describe('the PBKDF2 shim', () => {
 		installPbkdf2Shim()
 		expect(own()).toEqual(before)
 		expect(before.every((method) => typeof method === 'function')).toBe(true)
+	})
+
+	it.each([
+		{ case: 'a frozen object', subtle: () => Object.freeze(Object.create(runtime) as SubtleCrypto) },
+		{
+			case: 'an object that ignores the assignment',
+			subtle: () => Object.create(runtime, { deriveBits: { get: () => undefined, set: () => {} } }) as SubtleCrypto,
+		},
+	])('fails loudly on $case', ({ subtle }) => {
+		expect(() => installPbkdf2Shim(subtle())).toThrow('installPbkdf2Shim: crypto.subtle did not accept the override')
 	})
 })
