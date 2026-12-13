@@ -62,10 +62,11 @@ node --test "scripts/*.test.mjs"
 **SQLite in a Durable Object has tighter limits than stock SQLite.** Each of these was hit and reproduced.
 
 - A statement takes at most 100 bound values. `IN (?, ?, ...)` built from a caller's list breaks at the 101st. Use `inList` from `src/db/sql.ts`, which binds one JSON array and reads it with `json_each`. It was tested with 5,000 values (`test/sql.test.ts`), and `test/inlist-guard.test.ts` fails on a hand-built `?` list anywhere in `src/`.
-- A compound `SELECT` takes at most 5 terms. Do not build `UNION ALL` from a list. A query over several chats runs one limited query per chat and joins the row ids with `inList`.
-- A JavaScript number binds as `REAL`, not `INTEGER`.
-- An expression column without an alias comes back keyed by its source text. Give expressions an alias.
-- A failed constraint's message is the engine's text followed by `: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`, for example `UNIQUE constraint failed: c.u: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`. `_FOREIGNKEY` and `_NOTNULL` are the other extended codes seen. Match the extended code, not the whole string. Seen in the Workers test pool on 2026-12-13.
+- A compound `SELECT` takes at most 5 terms, and a sixth fails with `too many terms in compound SELECT`. Do not build `UNION ALL` from a list. A query over several chats runs one limited query per chat and joins the row ids with `inList`. `test/sqlite-limits.test.ts` proves it.
+- A JavaScript number binds as `REAL`, not `INTEGER`, even a whole one. `test/sqlite-limits.test.ts` proves it.
+- An expression column without an alias comes back keyed by its source text. Give expressions an alias. `test/sqlite-limits.test.ts` proves it.
+- FTS5 works: a virtual table can be created, written and matched. `test/sqlite-limits.test.ts` proves it.
+- A failed constraint's message is the engine's text followed by `: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`, for example `UNIQUE constraint failed: c.u: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`. `_FOREIGNKEY` and `_NOTNULL` are the other extended codes seen. Match the extended code, not the whole string. `test/sqlite-limits.test.ts` proves it.
 
 **One database holds everything for an account.** `AuthStore` (`src/wa/auth-store.ts`) creates the auth tables (`auth_creds`, `signal_keys`, `session_meta`) in the account's database. Nothing else creates tables today. The lean store (`PLAN.md`, PR 5) will put its tables in that same database, so a test that counts tables must ignore the ones the auth store created.
 
@@ -126,7 +127,7 @@ A bump of Baileys reruns all four. The canary test catches a broken patch or a p
 
 ## Query lessons from the wacli port
 
-The port of wacli's Go store was removed after the owner chose Baileys with a lean store. It can be recovered from commit `6d303bd`, the last one that has it. Two lessons carry over.
+The port of wacli's Go store was removed after the owner chose Baileys with a lean store. It can be recovered from commit `8fd0170`, the last one that has it. Two lessons carry over.
 
 - A filter over several chats in one query read 180,008 rows where one query per chat read 900. Measure rows read before you merge queries.
 - A default page size needs a test with more rows than the default. A mutant that changed 50 to 51 passed until one existed.

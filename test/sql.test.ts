@@ -8,9 +8,9 @@ const withSql = <T>(fn: (sql: SqlStorage) => T): Promise<T> => {
 	return runInDurableObject(stub, (_instance, state) => fn(state.storage.sql))
 }
 
-const idsIn = (sql: SqlStorage, values: readonly (string | number)[]): number[] => {
+const idsIn = <T extends string | number>(sql: SqlStorage, values: readonly T[]): T[] => {
 	const list = inList('id', values)
-	return sql.exec<{ id: number }>(`SELECT id FROM t WHERE ${list.sql} ORDER BY id`, ...list.args).toArray().map((r) => r.id)
+	return sql.exec<{ id: T }>(`SELECT id FROM t WHERE ${list.sql} ORDER BY id`, ...list.args).toArray().map((r) => r.id)
 }
 
 describe('inList', () => {
@@ -28,11 +28,7 @@ describe('inList', () => {
 		const got = await withSql((sql) => {
 			sql.exec('CREATE TABLE t (id TEXT PRIMARY KEY)')
 			sql.exec("INSERT INTO t VALUES ('a'), ('b'), ('c')")
-			const list = (values: string[]) => {
-				const { sql: clause, args } = inList('id', values)
-				return sql.exec<{ id: string }>(`SELECT id FROM t WHERE ${clause} ORDER BY id`, ...args).toArray().map((r) => r.id)
-			}
-			return { some: list(['c', 'a', 'x']), none: list([]) }
+			return { some: idsIn(sql, ['c', 'a', 'x']), none: idsIn(sql, []) }
 		})
 		expect(got).toEqual({ some: ['a', 'c'], none: [] })
 	})
