@@ -42,7 +42,7 @@ describe('/internal/handshake', () => {
 		await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
 		const res = await api('/internal/handshake')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toMatchObject({ ok: true, waVersion: [2, 3000, 1] })
+		expect(await res.json()).toEqual({ ok: true, waVersion: [2, 3000, 1], ms: expect.any(Number), pairingKey: { ok: true, ms: expect.any(Number), capped: true } })
 		expect(wa.last.closed).toBe(true)
 	})
 

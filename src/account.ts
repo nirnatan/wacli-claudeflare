@@ -3,7 +3,7 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
-import { commandLine, connectLine, log, sessionLog } from './log'
+import { commandLine, connectLine, log, pairingKeyLine, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
@@ -11,11 +11,15 @@ import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
 import { describeError, SessionError } from './wa/errors'
+import { checkPairingKey } from './wa/pairing-key-check'
+import type { PairingKeyCheck } from './wa/pairing-key-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
+export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck }
+
 const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
 export class Account extends DurableObject<Env> implements CommandContext {
@@ -31,11 +35,13 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
 	}
 
-	async handshake(): Promise<HandshakeResult> {
+	async handshake(): Promise<HandshakeReport> {
+		const pairingKey = await checkPairingKey() // before the socket opens, so its CPU stalls no live connection
+		log(pairingKeyLine(this.#account, pairingKey))
 		const result = await probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
 		const ending = result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage] // the probe ends its own socket
 		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
-		return result
+		return { ...result, pairingKey }
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {

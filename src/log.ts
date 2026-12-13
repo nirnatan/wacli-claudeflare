@@ -1,6 +1,7 @@
 import type { CommandFailureCode } from './commands/define'
 import type { ConnectEnding, ConnectionEnded, ConnectName } from './wa/connection'
 import type { SessionErrorCode } from './wa/errors'
+import type { PairingKeyCheck } from './wa/pairing-key-check'
 import type { PairingEnded, SessionReport } from './wa/session'
 
 /** The failure codes each kind can carry. A new kind or code fails to compile until `LEVEL` classifies it. */
@@ -8,6 +9,7 @@ interface FailureCodes {
 	command: CommandFailureCode
 	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled'>
 	pairing: SessionErrorCode
+	pairingKey: 'failed'
 	page: 'internal'
 }
 
@@ -18,6 +20,7 @@ const LEVEL = {
 	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
 	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
+	pairingKey: { failed: 'error' },
 	page: { internal: 'error' },
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
@@ -25,6 +28,7 @@ interface Fields {
 	command: { name: string; account: string; durationMs: number }
 	connect: { openedBy: ConnectName; ending: ConnectEnding; account: string; openMs?: number; durationMs: number }
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
+	pairingKey: { account: string; capped: boolean; durationMs: number }
 	page: object
 }
 
@@ -80,6 +84,14 @@ export const pairingLine = (account: string, { method, durationMs, failure }: Pa
 	...outcome(failure && { code: failure.code, message: failure.message }),
 })
 
+export const pairingKeyLine = (account: string, check: PairingKeyCheck): LogLine => ({
+	kind: 'pairingKey',
+	account,
+	capped: check.capped,
+	durationMs: check.ms,
+	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
+})
+
 export const pageLine = (message: string): LogLine => ({ kind: 'page', outcome: 'error', error: { code: 'internal', message } })
 
 /** Writes what a session reports for one account. */
@@ -114,6 +126,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.connect[line.error.code]
 		case 'pairing':
 			return LEVEL.pairing[line.error.code]
+		case 'pairingKey':
+			return LEVEL.pairingKey[line.error.code]
 		case 'page':
 			return LEVEL.page[line.error.code]
 	}
