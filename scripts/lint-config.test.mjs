@@ -6,15 +6,23 @@ import { test } from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OXLINT = join(ROOT, 'node_modules/.bin/oxlint')
-const FLOATING = 'export function probe() {\n\tPromise.resolve(1)\n}\n'
+const PLAIN = 'export function probe() {\n\tPromise.resolve(1)\n}\n'
+const NODE_API = "import { readFile } from 'node:fs/promises'\nexport function probe() {\n\treadFile('x')\n}\n" // only a promise to the linter when a tsconfig with Node types covers the file
 
 // Type-aware rules silently stop for a folder that no tsconfig covers, so each linted area gets a planted violation.
-const AREAS = ['src/lint-probe.ts', 'test/lint-probe.ts', 'test/store/lint-probe.ts', 'scripts/lint-probe.mjs', 'scripts/lint-probe.test.mjs', 'tools/fixtures/lint-probe.mjs']
+const AREAS = {
+	'src/lint-probe.ts': PLAIN,
+	'test/lint-probe.ts': PLAIN,
+	'test/store/lint-probe.ts': PLAIN,
+	'scripts/lint-probe.mjs': NODE_API,
+	'scripts/lint-probe.test.mjs': NODE_API,
+	'tools/fixtures/lint-probe.mjs': NODE_API,
+}
 
-for (const file of AREAS) {
+for (const [file, source] of Object.entries(AREAS)) {
 	test(`an unawaited promise in ${file} fails the linter`, () => {
 		const path = join(ROOT, file)
-		writeFileSync(path, FLOATING)
+		writeFileSync(path, source)
 		try {
 			const run = spawnSync(OXLINT, [file], { cwd: ROOT, encoding: 'utf8' })
 			assert.equal(run.status, 1, run.stdout + run.stderr)
