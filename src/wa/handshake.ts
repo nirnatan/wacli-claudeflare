@@ -1,7 +1,8 @@
 import { initAuthCreds } from 'baileys'
 import type { SignalDataTypeMap, SignalKeyStore, WAVersion } from 'baileys'
+import { withTimeout } from './connection'
 import { describeError } from './errors'
-import { createWaSocket } from './socket-options'
+import { createWaSocket, endSocket } from './socket-options'
 
 export type HandshakeResult =
 	| { ok: true; waVersion: WAVersion; ms: number }
@@ -43,23 +44,17 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 	if (!created.ok) return fail(created.stage, created.error)
 	const { socket, version } = created
 
-	let timer: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await new Promise<HandshakeResult>((resolve) => {
-			timer = setTimeout(() => resolve(fail('timeout', `no pairing ref within ${timeoutMs} ms`)), timeoutMs)
-			socket.ev.on('connection.update', (update) => {
-				if (update.qr) resolve({ ok: true, waVersion: version, ms: Date.now() - startedAt })
-				else if (update.connection === 'close') {
-					resolve(fail('closed', describeError(update.lastDisconnect?.error ?? 'connection closed')))
-				}
-			})
+	const outcome = new Promise<HandshakeResult>((resolve) => {
+		socket.ev.on('connection.update', (update) => {
+			if (update.qr) resolve({ ok: true, waVersion: version, ms: Date.now() - startedAt })
+			else if (update.connection === 'close') {
+				resolve(fail('closed', describeError(update.lastDisconnect?.error ?? 'connection closed')))
+			}
 		})
+	})
+	try {
+		return (await withTimeout(outcome, timeoutMs, undefined)) ?? fail('timeout', `no pairing ref within ${timeoutMs} ms`)
 	} finally {
-		clearTimeout(timer)
-		try {
-			socket.end(undefined)
-		} catch {
-			// socket already torn down
-		}
+		endSocket(socket)
 	}
 }
