@@ -5,7 +5,8 @@ import { upsertMessage } from '../../src/store/messages'
 import { ensureSchema } from '../../src/store/schema'
 import { buildSearchFtsQuery } from '../../src/store/search'
 import type { SearchFtsVariant } from '../../src/store/search'
-import type { SearchMessagesParams } from '../../src/store/types'
+import { type Params, type SearchMessagesParams, ZERO_SEARCH_MESSAGES_PARAMS } from '../../src/store/types'
+import { withZero } from '../../src/store/util'
 import { withStore } from './harness'
 
 const WORDS = ['invoice', 'meeting', 'café', 'lunch', 'photo', 'report', 'מסמך', 'project']
@@ -28,7 +29,7 @@ describe('FTS-first search', () => {
 					isForwarded: i % 5 === 0,
 				})
 			}
-			const cases: SearchMessagesParams[] = [
+			const cases: Params<SearchMessagesParams, 'query'>[] = [
 				{ query: 'invoice' },
 				{ query: 'invoice', chatJID: 'a@s.whatsapp.net' },
 				{ query: 'meeting lunch', chatJIDs: ['a@s.whatsapp.net', 'c@g.us'] },
@@ -38,8 +39,8 @@ describe('FTS-first search', () => {
 				{ query: 'מסמך', chatJID: 'c@g.us', from: 'a@s.whatsapp.net', hasMedia: true },
 				{ query: 'note', chatJID: 'a@s.whatsapp.net', forwarded: true, type: 'image' },
 			]
-			const run = (p: SearchMessagesParams, variant: SearchFtsVariant): string[] => {
-				const q = buildSearchFtsQuery({ ...p, limit: 1000 }, null, variant)
+			const run = (p: Params<SearchMessagesParams, 'query'>, variant: SearchFtsVariant): string[] => {
+				const q = buildSearchFtsQuery(withZero(ZERO_SEARCH_MESSAGES_PARAMS, { ...p, limit: 1000 }), null, variant)
 				return db.query(q.sql, q.args, scanMessageRow).map((m) => `${m.message.chatJID}/${m.message.msgID}`)
 			}
 			return { rows: cases.map((p) => ({ original: run(p, 'original'), ftsFirst: run(p, 'ftsFirst') })) }

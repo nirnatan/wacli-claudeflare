@@ -118,7 +118,12 @@ export type ContactActionName = {
 	firstName: string
 }
 
-// --- chats.go params ---
+// --- params structs ---
+// Each is the whole Go struct with its zero value beside it. Functions take Params<T, identity fields> and call
+// withZero once, so an omitted field is Go's zero value: null for a nil pointer, a nil slice and the zero time.
+
+/** A Go params struct as callers pass it: the named identity fields, and any of the rest. */
+export type Params<T, Required extends keyof T = never> = Pick<T, Required> & Partial<T>
 
 export type ChatListFilter = {
 	query: string
@@ -129,10 +134,9 @@ export type ChatListFilter = {
 	unread: boolean | null
 }
 
-// --- messages.go, search.go, starred.go params (owned by the messages port) ---
-// Omitted fields take Go's zero value, as in a Go struct literal.
+export const ZERO_CHAT_LIST_FILTER: ChatListFilter = { query: '', limit: 0, archived: null, pinned: null, muted: null, unread: null }
 
-export type UpsertMessageParams = Partial<{
+export type UpsertMessageParams = {
 	mentionedJIDs: string[] | null
 	archiveIncoming: boolean
 	archiveObservedMS: number
@@ -168,9 +172,47 @@ export type UpsertMessageParams = Partial<{
 	deletedAt: Date | null
 	deletionReason: string
 	skipOwnReadMark: boolean
-}>
+}
 
-export type ListMessagesParams = Partial<{
+export const ZERO_UPSERT_MESSAGE_PARAMS: UpsertMessageParams = {
+	mentionedJIDs: null,
+	archiveIncoming: false,
+	archiveObservedMS: 0,
+	archiveSettingObservedMS: 0,
+	chatJID: '',
+	chatName: '',
+	msgID: '',
+	senderJID: '',
+	senderName: '',
+	timestamp: null,
+	fromMe: false,
+	text: '',
+	displayText: '',
+	quotedMsgID: '',
+	quotedSenderJID: '',
+	buttons: null,
+	isForwarded: false,
+	forwardingScore: 0,
+	reactionToID: '',
+	reactionEmoji: '',
+	mediaType: '',
+	mediaCaption: '',
+	filename: '',
+	mimeType: '',
+	directPath: '',
+	mediaKey: null,
+	fileSHA256: null,
+	fileEncSHA256: null,
+	fileLength: 0,
+	edited: false,
+	revoked: false,
+	deletedForMe: false,
+	deletedAt: null,
+	deletionReason: '',
+	skipOwnReadMark: false,
+}
+
+export type ListMessagesParams = {
 	chatJID: string
 	chatJIDs: string[] | null
 	senderJID: string
@@ -181,9 +223,22 @@ export type ListMessagesParams = Partial<{
 	asc: boolean
 	forwarded: boolean
 	starred: boolean
-}>
+}
 
-export type SearchMessagesParams = Partial<{
+export const ZERO_LIST_MESSAGES_PARAMS: ListMessagesParams = {
+	chatJID: '',
+	chatJIDs: null,
+	senderJID: '',
+	limit: 0,
+	before: null,
+	after: null,
+	fromMe: null,
+	asc: false,
+	forwarded: false,
+	starred: false,
+}
+
+export type SearchMessagesParams = {
 	query: string
 	chatJID: string
 	chatJIDs: string[] | null
@@ -195,22 +250,40 @@ export type SearchMessagesParams = Partial<{
 	type: string
 	forwarded: boolean
 	starred: boolean
-}>
+}
 
-export type SetStarredParams = Partial<{
+export const ZERO_SEARCH_MESSAGES_PARAMS: SearchMessagesParams = {
+	query: '',
+	chatJID: '',
+	chatJIDs: null,
+	from: '',
+	limit: 0,
+	before: null,
+	after: null,
+	hasMedia: false,
+	type: '',
+	forwarded: false,
+	starred: false,
+}
+
+export type SetStarredParams = {
 	chatJID: string
 	msgID: string
 	senderJID: string
 	fromMe: boolean
 	starred: boolean
 	starredAt: Date | null
-}>
+}
 
-export type ListStarredMessagesParams = Partial<{
+export const ZERO_SET_STARRED_PARAMS: SetStarredParams = { chatJID: '', msgID: '', senderJID: '', fromMe: false, starred: false, starredAt: null }
+
+export type ListStarredMessagesParams = {
 	chatJID: string
 	chatJIDs: string[] | null
 	limit: number
 	before: Date | null
 	after: Date | null
 	asc: boolean
-}>
+}
+
+export const ZERO_LIST_STARRED_MESSAGES_PARAMS: ListStarredMessagesParams = { chatJID: '', chatJIDs: null, limit: 0, before: null, after: null, asc: false }

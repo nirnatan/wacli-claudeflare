@@ -1,5 +1,5 @@
 {
- "generatedAt": 1797168716,
+ "generatedAt": 1797171116,
  "results": [
   {
    "method": "UpsertChat",
@@ -2247,6 +2247,195 @@
    "returns": [
     9
    ]
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "SetChatArchived",
+   "returns": []
+  },
+  {
+   "method": "SetChatPinned",
+   "returns": []
+  },
+  {
+   "method": "SetChatMutedUntil",
+   "returns": []
+  },
+  {
+   "method": "SetChatUnread",
+   "returns": []
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "p2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-19T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Pinned",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "p1@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-20T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Archived",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p3@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-18T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Person Muted",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p4@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-17T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Unread",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p5@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-16T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Plain",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "p2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-19T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Pinned",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "p1@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-20T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Archived",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "p2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-19T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Pinned",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "p1@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-20T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Archived",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p3@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-18T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Person Muted",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p4@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-17T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Unread",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "p5@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-16T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Person Plain",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
   }
  ],
  "tables": {
@@ -2379,6 +2568,81 @@
     "archive_cleared_ms": 0,
     "archive_incoming_ms": 0,
     "archive_setting_min_ms": 0,
+    "archived": 1,
+    "jid": "p1@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766188800,
+    "muted_until": 0,
+    "name": "Person Archived",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "p2@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766102400,
+    "muted_until": 0,
+    "name": "Person Pinned",
+    "pinned": 1,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "p3@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766016000,
+    "muted_until": -1,
+    "name": "Person Muted",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "p4@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1765929600,
+    "muted_until": 0,
+    "name": "Person Unread",
+    "pinned": 0,
+    "unread": 1,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "p5@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1765843200,
+    "muted_until": 0,
+    "name": "Person Plain",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
     "archived": 0,
     "jid": "x_y@s.whatsapp.net",
     "kind": "dm",
@@ -2432,7 +2696,7 @@
    {
     "id": 1,
     "last_sync_at": null,
-    "revision": 20,
+    "revision": 29,
     "store_id": "<store_id>"
    }
   ],

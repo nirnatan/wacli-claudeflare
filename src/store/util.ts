@@ -62,3 +62,13 @@ export const goQuote = (s: string): string =>
 			return c
 		})
 		.join('')}"`
+
+/** A params struct with every omitted field set to Go's zero value. An explicit undefined counts as omitted. */
+export const withZero = <T extends object>(zero: T, p: Partial<T>): T => {
+	const out = { ...zero }
+	for (const key of Object.keys(p) as (keyof T)[]) {
+		const value = p[key]
+		if (value !== undefined) out[key] = value
+	}
+	return out
+}

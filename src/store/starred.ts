@@ -2,12 +2,20 @@
 import type { StoreDb } from './db'
 import { appendStringFilter, messageSelectColumns, type Query, scanMessages } from './messages-query'
 import { SET_STARRED_DELETE, SET_STARRED_UPSERT } from './messages-sql'
-import type { ListStarredMessagesParams, Message, SetStarredParams } from './types'
-import { boolToInt, nullString, trimSpace, unixOf } from './util'
+import {
+	type ListStarredMessagesParams,
+	type Message,
+	type Params,
+	type SetStarredParams,
+	ZERO_LIST_STARRED_MESSAGES_PARAMS,
+	ZERO_SET_STARRED_PARAMS,
+} from './types'
+import { boolToInt, nullString, trimSpace, unixOf, withZero } from './util'
 
-export function setStarred(db: StoreDb, p: SetStarredParams): void {
-	const chatJID = trimSpace(p.chatJID ?? '')
-	const msgID = trimSpace(p.msgID ?? '')
+export function setStarred(db: StoreDb, params: Params<SetStarredParams, 'chatJID' | 'msgID'>): void {
+	const p = withZero(ZERO_SET_STARRED_PARAMS, params)
+	const chatJID = trimSpace(p.chatJID)
+	const msgID = trimSpace(p.msgID)
 	if (chatJID === '') throw new Error('chat JID is required')
 	if (msgID === '') throw new Error('message ID is required')
 	if (!p.starred) {
@@ -15,11 +23,12 @@ export function setStarred(db: StoreDb, p: SetStarredParams): void {
 		return
 	}
 	const starredAt = p.starredAt ?? db.now()
-	db.run(SET_STARRED_UPSERT, chatJID, msgID, nullString(p.senderJID ?? ''), boolToInt(p.fromMe ?? false), unixOf(starredAt))
+	db.run(SET_STARRED_UPSERT, chatJID, msgID, nullString(p.senderJID), boolToInt(p.fromMe), unixOf(starredAt))
 }
 
-export function listStarredMessages(db: StoreDb, p: ListStarredMessagesParams): Message[] {
-	const limit = (p.limit ?? 0) <= 0 ? 50 : (p.limit ?? 50)
+export function listStarredMessages(db: StoreDb, params: Params<ListStarredMessagesParams>): Message[] {
+	const p = withZero(ZERO_LIST_STARRED_MESSAGES_PARAMS, params)
+	const limit = p.limit <= 0 ? 50 : p.limit
 	const q: Query = {
 		sql: `
 		SELECT ${messageSelectColumns('')}
@@ -29,12 +38,12 @@ export function listStarredMessages(db: StoreDb, p: ListStarredMessagesParams): 
 		WHERE m.deleted_at IS NULL`,
 		args: [],
 	}
-	appendStringFilter(q, 'm.chat_jid', p.chatJID ?? '', p.chatJIDs ?? [])
-	if (p.after != null) {
+	appendStringFilter(q, 'm.chat_jid', p.chatJID, p.chatJIDs ?? [])
+	if (p.after !== null) {
 		q.sql += ' AND s.starred_at > ?'
 		q.args.push(unixOf(p.after))
 	}
-	if (p.before != null) {
+	if (p.before !== null) {
 		q.sql += ' AND s.starred_at < ?'
 		q.args.push(unixOf(p.before))
 	}

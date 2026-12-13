@@ -15,9 +15,17 @@ import {
 	uniqueNonEmptyStrings,
 } from './messages-query'
 import * as sql from './messages-sql'
-import type { ListMessagesParams, Message, MessageInfo, UpsertMessageParams } from './types'
+import {
+	type ListMessagesParams,
+	type Message,
+	type MessageInfo,
+	type Params,
+	type UpsertMessageParams,
+	ZERO_LIST_MESSAGES_PARAMS,
+	ZERO_UPSERT_MESSAGE_PARAMS,
+} from './types'
 import { clearUnreadThrough } from './unread'
-import { boolToInt, fromUnix, nullString, nullStringIfEmpty, trimSpace, unixOf } from './util'
+import { boolToInt, fromUnix, nullString, nullStringIfEmpty, trimSpace, unixOf, withZero } from './util'
 
 export const DELETED_MESSAGE_DISPLAY_TEXT = 'This message was deleted'
 export const DELETED_FOR_ME_MESSAGE_DISPLAY_TEXT = 'This message was deleted for me'
@@ -25,48 +33,9 @@ export const MESSAGE_DELETION_REASON_WHATSAPP_REVOKE = 'whatsapp-revoke'
 export const MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME = 'whatsapp-delete-for-me'
 export const MESSAGE_DELETION_REASON_EXPLICIT = 'explicit-message-delete'
 
-const upsertZero = (p: UpsertMessageParams) => ({
-	mentionedJIDs: p.mentionedJIDs ?? null,
-	archiveIncoming: p.archiveIncoming ?? false,
-	archiveObservedMS: p.archiveObservedMS ?? 0,
-	archiveSettingObservedMS: p.archiveSettingObservedMS ?? 0,
-	chatJID: p.chatJID ?? '',
-	chatName: p.chatName ?? '',
-	msgID: p.msgID ?? '',
-	senderJID: p.senderJID ?? '',
-	senderName: p.senderName ?? '',
-	timestamp: p.timestamp ?? null,
-	fromMe: p.fromMe ?? false,
-	text: p.text ?? '',
-	displayText: p.displayText ?? '',
-	quotedMsgID: p.quotedMsgID ?? '',
-	quotedSenderJID: p.quotedSenderJID ?? '',
-	buttons: p.buttons ?? [],
-	isForwarded: p.isForwarded ?? false,
-	forwardingScore: p.forwardingScore ?? 0,
-	reactionToID: p.reactionToID ?? '',
-	reactionEmoji: p.reactionEmoji ?? '',
-	mediaType: p.mediaType ?? '',
-	mediaCaption: p.mediaCaption ?? '',
-	filename: p.filename ?? '',
-	mimeType: p.mimeType ?? '',
-	directPath: p.directPath ?? '',
-	mediaKey: p.mediaKey ?? null,
-	fileSHA256: p.fileSHA256 ?? null,
-	fileEncSHA256: p.fileEncSHA256 ?? null,
-	fileLength: p.fileLength ?? 0,
-	edited: p.edited ?? false,
-	revoked: p.revoked ?? false,
-	deletedForMe: p.deletedForMe ?? false,
-	deletedAt: p.deletedAt ?? null,
-	deletionReason: p.deletionReason ?? '',
-	skipOwnReadMark: p.skipOwnReadMark ?? false,
-})
 
-type Upsert = ReturnType<typeof upsertZero>
-
-export function upsertMessage(db: StoreDb, input: UpsertMessageParams): void {
-	const p = upsertZero(input)
+export function upsertMessage(db: StoreDb, params: Params<UpsertMessageParams, 'chatJID' | 'msgID'>): void {
+	const p = withZero(ZERO_UPSERT_MESSAGE_PARAMS, params)
 	let deletedAt: number | null = null
 	if (p.revoked || p.deletedForMe || p.deletedAt !== null) {
 		p.deletedAt ??= p.timestamp ?? db.now()
@@ -108,7 +77,7 @@ export function upsertMessage(db: StoreDb, input: UpsertMessageParams): void {
 		nullString(p.deletionReason),
 		boolToInt(p.edited),
 		p.edited ? unixOf(p.timestamp) : 0,
-		p.buttons.length > 0 ? buttonsJson(p.buttons) : null,
+		p.buttons !== null && p.buttons.length > 0 ? buttonsJson(p.buttons) : null,
 		trimSpace(p.chatJID),
 		trimSpace(p.msgID),
 	]
@@ -131,7 +100,7 @@ export function upsertMessage(db: StoreDb, input: UpsertMessageParams): void {
 }
 
 /** Whether storing this row means the account answered the chat. */
-function marksChatRead(p: Upsert): boolean {
+function marksChatRead(p: UpsertMessageParams): boolean {
 	return (
 		p.fromMe &&
 		!p.skipOwnReadMark &&
@@ -310,13 +279,13 @@ const LIST_FROM = `
 		LEFT JOIN starred s ON s.chat_jid = m.chat_jid AND s.msg_id = m.msg_id
 		WHERE m.deleted_at IS NULL`
 
-export function listMessages(db: StoreDb, p: ListMessagesParams, key: MessagePageKey | null = null): Message[] {
-	const limit = (p.limit ?? 0) <= 0 ? 50 : (p.limit ?? 50)
-	const asc = p.asc ?? false
+export function listMessages(db: StoreDb, params: Params<ListMessagesParams>, key: MessagePageKey | null = null): Message[] {
+	const p = withZero(ZERO_LIST_MESSAGES_PARAMS, params)
+	const limit = p.limit <= 0 ? 50 : p.limit
 	const filter = messageFilter(p, key)
-	const order = asc ? ' ORDER BY m.ts ASC, m.rowid ASC' : ' ORDER BY m.ts DESC, m.rowid DESC'
+	const order = p.asc ? ' ORDER BY m.ts ASC, m.rowid ASC' : ' ORDER BY m.ts DESC, m.rowid DESC'
 	const q: Query = { sql: `SELECT ${messageSelectColumns('')}${LIST_FROM}`, args: [] }
-	const chats = uniqueNonEmptyStrings([p.chatJID ?? '', ...(p.chatJIDs ?? [])])
+	const chats = uniqueNonEmptyStrings([p.chatJID, ...(p.chatJIDs ?? [])])
 	if (chats.length > 1) {
 		// Go's UNION ALL of one subquery per JID, run one by one: Durable Object SQLite caps a compound SELECT at 5 terms.
 		const rowids = chats.flatMap((chat) =>
@@ -326,7 +295,7 @@ export function listMessages(db: StoreDb, p: ListMessagesParams, key: MessagePag
 		q.sql += ` AND ${list.sql}`
 		q.args.push(...list.args)
 	} else {
-		appendStringFilter(q, 'm.chat_jid', p.chatJID ?? '', p.chatJIDs ?? [])
+		appendStringFilter(q, 'm.chat_jid', p.chatJID, p.chatJIDs ?? [])
 		q.sql += filter.sql
 		q.args.push(...filter.args)
 	}
@@ -342,20 +311,20 @@ function messageFilter(p: ListMessagesParams, key: MessagePageKey | null): Query
 		q.sql += ` AND (m.ts${op}? OR (m.ts=? AND m.rowid${op}?))`
 		q.args.push(key.ts, key.ts, key.row)
 	}
-	if (p.after != null) {
+	if (p.after !== null) {
 		q.sql += ' AND m.ts > ?'
 		q.args.push(unixOf(p.after))
 	}
-	if (p.before != null) {
+	if (p.before !== null) {
 		q.sql += ' AND m.ts < ?'
 		q.args.push(unixOf(p.before))
 	}
-	const sender = trimSpace(p.senderJID ?? '')
+	const sender = trimSpace(p.senderJID)
 	if (sender !== '') {
 		q.sql += ' AND m.sender_jid = ?'
 		q.args.push(sender)
 	}
-	if (p.fromMe != null) {
+	if (p.fromMe !== null) {
 		q.sql += ' AND m.from_me = ?'
 		q.args.push(boolToInt(p.fromMe))
 	}

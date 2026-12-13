@@ -77,5 +77,17 @@
  {"method":"ListChatsFiltered","args":[{"query":"friends","limit":0,"archived":null,"pinned":true,"muted":false,"unread":null}]},
  {"method":"ListChatsFiltered","args":[{"query":"","limit":1,"archived":null,"pinned":null,"muted":null,"unread":null}]},
  {"method":"ListChatsFiltered","args":[{"query":"","limit":1000,"archived":null,"pinned":null,"muted":null,"unread":null}]},
- {"method":"CountChats","args":[]}
+ {"method":"CountChats","args":[]},
+ {"method":"UpsertChat","args":["p1@s.whatsapp.net","dm","Person Archived","2025-12-20T00:00:00Z"]},
+ {"method":"UpsertChat","args":["p2@s.whatsapp.net","dm","Person Pinned","2025-12-19T00:00:00Z"]},
+ {"method":"UpsertChat","args":["p3@s.whatsapp.net","dm","Person Muted","2025-12-18T00:00:00Z"]},
+ {"method":"UpsertChat","args":["p4@s.whatsapp.net","dm","Person Unread","2025-12-17T00:00:00Z"]},
+ {"method":"UpsertChat","args":["p5@s.whatsapp.net","dm","Person Plain","2025-12-16T00:00:00Z"]},
+ {"method":"SetChatArchived","args":["p1@s.whatsapp.net",true]},
+ {"method":"SetChatPinned","args":["p2@s.whatsapp.net",true]},
+ {"method":"SetChatMutedUntil","args":["p3@s.whatsapp.net",-1]},
+ {"method":"SetChatUnread","args":["p4@s.whatsapp.net",true]},
+ {"method":"ListChatsFiltered","args":[{"Query":"Person","Limit":0}]},
+ {"method":"ListChatsFiltered","args":[{"Query":"Person","Limit":2}]},
+ {"method":"ListChatsFiltered","args":[{"Query":"Person"}]}
 ]

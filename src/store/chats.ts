@@ -1,7 +1,7 @@
 import type { Row, SqlBinding, StoreDb } from './db'
 import { NoRowsError } from './errors'
-import type { Chat, ChatListFilter } from './types'
-import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, unixOf } from './util'
+import { type Chat, type ChatListFilter, type Params, ZERO_CHAT_LIST_FILTER } from './types'
+import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, unixOf, withZero } from './util'
 
 const CHAT_COLUMNS = `jid, kind, COALESCE(name,'') AS name, COALESCE(last_message_ts,0) AS last_message_ts, COALESCE(archived,0) AS archived, COALESCE(pinned,0) AS pinned, COALESCE(muted_until,0) AS muted_until, COALESCE(unread,0) AS unread, COALESCE(unread_count,0) AS unread_count`
 
@@ -48,14 +48,15 @@ ON CONFLICT(jid) DO UPDATE SET
 }
 
 export function listChats(db: StoreDb, query: string, limit: number): Chat[] {
-	return listChatsFiltered(db, { query, limit, archived: null, pinned: null, muted: null, unread: null })
+	return listChatsFiltered(db, { query, limit })
 }
 
 export function countChats(db: StoreDb): number {
 	return db.queryOne('SELECT COUNT(1) AS n FROM chats', [], (r) => r.int('n')) ?? 0
 }
 
-export function listChatsFiltered(db: StoreDb, f: ChatListFilter): Chat[] {
+export function listChatsFiltered(db: StoreDb, filter: Params<ChatListFilter>): Chat[] {
+	const f = withZero(ZERO_CHAT_LIST_FILTER, filter)
 	const limit = f.limit <= 0 ? 50 : f.limit
 	let q = `SELECT ${CHAT_COLUMNS} FROM chats WHERE 1=1`
 	const args: SqlBinding[] = []
