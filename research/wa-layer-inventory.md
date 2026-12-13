@@ -1,3 +1,5 @@
+> This file describes wacli, which this project no longer ports. It stays as background.
+
 # wacli WhatsApp layer inventory (internal/wa, internal/app)
 
 Goal: list, from source, every WhatsApp protocol feature wacli's `internal/wa` and `internal/app` use, and how the sync engine behaves, so each piece can be mapped to Baileys on Cloudflare Workers or marked unportable.
