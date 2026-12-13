@@ -49,18 +49,10 @@ export function buttonsJson(buttons: readonly Partial<Button>[]): string {
 	return `[${buttons.map(one).join(',')}]`
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** Go's json.Unmarshal into []Button, errors ignored; the stored JSON is always what buttonsJson wrote. */
-function parseButtons(text: string): Button[] | null {
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(text)
-	} catch {
-		return null
-	}
-	if (!Array.isArray(parsed)) return null
-	return parsed.filter(isRecord).map((o) => {
+/** Go's json.Unmarshal into []Button. The stored JSON is always what buttonsJson wrote, so it parses as an array of objects. */
+function parseButtons(text: string): Button[] {
+	const parsed = JSON.parse(text) as Record<string, unknown>[]
+	return parsed.map((o) => {
 		const str = (tag: string): string => {
 			const v = o[tag]
 			return typeof v === 'string' ? v : ''

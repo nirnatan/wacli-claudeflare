@@ -14,12 +14,11 @@ export class ConstraintError extends Error {
 	}
 }
 
-const CONSTRAINT_SUFFIX = /^(.*): SQLITE_CONSTRAINT \(extended: SQLITE_CONSTRAINT_\w+\)$/s
+const CONSTRAINT_SUFFIX = /: SQLITE_CONSTRAINT \(extended: SQLITE_CONSTRAINT_\w+\)$/
 
 /** Turns Durable Object's constraint failures into ConstraintError; any other error is returned unchanged. */
 export function classifySqlError(e: unknown): unknown {
 	if (!(e instanceof Error)) return e
-	const match = CONSTRAINT_SUFFIX.exec(e.message)
-	if (match === null) return e
-	return new ConstraintError(match[1] ?? e.message)
+	if (!CONSTRAINT_SUFFIX.test(e.message)) return e
+	return new ConstraintError(e.message.replace(CONSTRAINT_SUFFIX, ''))
 }

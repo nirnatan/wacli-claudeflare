@@ -17,7 +17,6 @@ export function searchMessages(db: StoreDb, params: Params<SearchMessagesParams,
 /** Go's sanitizeFTSQuery. */
 export function sanitizeFTSQuery(q: string): string {
 	const tokens = fields(q)
-	if (tokens.length === 0) return '""'
 	return tokens.map((tok) => `"${tok.replaceAll('"', '""')}"`).join(' ')
 }
 

@@ -48,18 +48,9 @@ export function storeMessageMentions(db: StoreDb, p: MentionSource): void {
 	)
 }
 
-const parseJids = (data: string): string[] => {
-	const parsed: unknown = JSON.parse(data)
-	if (!Array.isArray(parsed)) throw new Error('json: cannot unmarshal into []string')
-	return parsed.map((v) => {
-		if (typeof v !== 'string') throw new Error('json: cannot unmarshal into string')
-		return v
-	})
-}
-
 export function attachMessageMentions(db: StoreDb, messages: Message[]): void {
 	for (const m of messages) {
 		const data = db.queryOne(`SELECT jids FROM message_mentions WHERE chat_jid=? AND msg_id=?`, [m.chatJID, m.msgID], (r) => r.string('jids'))
-		if (data !== undefined) m.mentionedJIDs = parseJids(data)
+		if (data !== undefined) m.mentionedJIDs = JSON.parse(data) as string[] // written by storeMessageMentions
 	}
 }

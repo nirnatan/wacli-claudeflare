@@ -57,7 +57,7 @@ export const goQuote = (s: string): string =>
 		.map((c) => {
 			const escaped = QUOTE_ESCAPES[c]
 			if (escaped !== undefined) return escaped
-			const code = c.codePointAt(0) ?? 0
+			const code = c.charCodeAt(0)
 			if (code < 0x20 || code === 0x7f) return `\\x${code.toString(16).padStart(2, '0')}`
 			return c
 		})
