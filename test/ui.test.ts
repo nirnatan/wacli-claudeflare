@@ -1,10 +1,10 @@
-import { env } from 'cloudflare:workers'
+import { env, exports } from 'cloudflare:workers'
 import { initAuthCreds } from 'baileys'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import gateway from '../src/gateway'
+import type { CommandName, CommandResult } from '../src/commands/registry'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, seedAccount } from './helpers'
-import { cookiePair, decodeQr, ORIGIN, inObject, later, post, signIn, ui, useFake } from './ui-helpers'
+import { api, later, seedAccount, useFake } from './helpers'
+import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
 
 const JID = '15550001111:7@s.whatsapp.net'
 const PHONE = '15550001111'
@@ -19,18 +19,32 @@ const seedPaired = (name: string, jid = JID) =>
 		store.saveState({ kind: 'paired', jid, pairedAt: Date.UTC(2026, 11, 13, 10, 30) })
 	})
 
+/** An env whose account object answers every command with `answer`, as a Durable Object that was reset or is overloaded would. */
+const withAccount = (answer: (name: CommandName) => Promise<CommandResult<CommandName>>): Env => ({
+	...env,
+	ACCOUNT: { getByName: () => ({ execute: answer }) } as unknown as Env['ACCOUNT'],
+})
+
+const cancelForm = (name: string) => `Cancel -> /ui/accounts/${name}/cancel`
+
 afterEach(() => {
 	vi.useRealTimers()
 })
 
 describe('sign-in', () => {
-	it('shows a form with one password field when signed out', async () => {
+	it('shows one form with a password field when signed out', async () => {
 		const res = await ui('/ui')
 		expect(res.status).toBe(200)
 		expect(res.headers.get('Content-Type')).toBe('text/html; charset=utf-8')
-		const page = await text(res)
-		expect(page).toContain('<input type="password" name="token"')
-		expect(page).not.toContain('http-equiv="refresh"')
+		const page = await readPage(res)
+		expect(page).toMatchObject({ title: 'Sign in', refreshes: false, forms: ['Sign in -> /ui/login'] })
+		expect(page.text).toContain('<input type="password" name="token"')
+	})
+
+	it('says signing out ends the session in this browser only, and that rotating the token ends them all', async () => {
+		const page = await text(await ui('/ui'))
+		expect(page).toContain('in this browser only')
+		expect(page).toContain('Rotating the API token ends every session')
 	})
 
 	it('sets a stateless session cookie that does not contain the token, then redirects to the default account', async () => {
@@ -52,9 +66,9 @@ describe('sign-in', () => {
 		const res = await ui('/ui/login', { method: 'POST', form })
 		expect(res.status).toBe(401)
 		expect(res.headers.get('Set-Cookie')).toBeNull()
-		const page = await text(res)
-		expect(page).toContain('That token was not accepted.')
-		expect(page).not.toContain('nope')
+		const page = await readPage(res)
+		expect(page.error).toBe('That token was not accepted.')
+		expect(page.text).not.toContain('nope')
 	})
 
 	it('signs out by clearing the cookie', async () => {
@@ -65,9 +79,9 @@ describe('sign-in', () => {
 	})
 
 	it('fails closed when the API token is not configured', async () => {
-		const res = await gateway.fetch(new Request(`${ORIGIN}/ui`), { ...env, API_TOKEN: '' })
+		const res = await ui('/ui', {}, { ...env, API_TOKEN: '' })
 		expect(res.status).toBe(500)
-		expect(await res.text()).toContain('Server misconfigured')
+		expect((await readPage(res)).title).toBe('Server misconfigured')
 	})
 })
 
@@ -111,7 +125,7 @@ describe('CSRF check', () => {
 
 	it('refuses every other cross-site POST even when signed in', async () => {
 		const cookie = await signIn()
-		for (const path of ['/ui/accounts/csrf/start', '/ui/accounts/csrf/logout', '/ui/accounts/csrf/connect', '/ui/logout-session']) {
+		for (const path of ['/ui/accounts/csrf/start', '/ui/accounts/csrf/cancel', '/ui/accounts/csrf/logout', '/ui/accounts/csrf/connect', '/ui/logout-session']) {
 			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, site: 'cross-site' })).status, path).toBe(403)
 			expect((await ui(path, { method: 'POST', form: { method: 'qr' }, cookie, site: null, origin: 'https://evil.test' })).status, path).toBe(403)
 		}
@@ -121,7 +135,7 @@ describe('CSRF check', () => {
 describe('session cookie', () => {
 	it('is required for every page and action', async () => {
 		for (const path of ['/ui/accounts/default', '/ui/accounts?account=other']) expect((await ui(path)).status, path).toBe(401)
-		for (const path of ['/ui/accounts/default/start', '/ui/accounts/default/logout', '/ui/accounts/default/connect']) {
+		for (const path of ['/ui/accounts/default/start', '/ui/accounts/default/cancel', '/ui/accounts/default/logout', '/ui/accounts/default/connect']) {
 			expect((await post(path, undefined, { method: 'qr' })).status, path).toBe(401)
 		}
 	})
@@ -153,13 +167,11 @@ describe('session cookie', () => {
 
 	it('stops working when the API token is rotated', async () => {
 		const cookie = await signIn()
-		const res = await gateway.fetch(new Request(`${ORIGIN}/ui/accounts/default`, { headers: { Cookie: cookie } }), { ...env, API_TOKEN: 'rotated-token' })
-		expect(res.status).toBe(401)
+		expect((await ui('/ui/accounts/default', { cookie }, { ...env, API_TOKEN: 'rotated-token' })).status).toBe(401)
 	})
 
 	it('is not a credential for the API', async () => {
-		const cookie = await signIn()
-		const res = await gateway.fetch(new Request(`${ORIGIN}/v1/version`, { headers: { Cookie: cookie } }), env)
+		const res = await exports.default.fetch(new Request(`${ORIGIN}/v1/version`, { headers: { Cookie: await signIn() } }))
 		expect(res.status).toBe(401)
 	})
 })
@@ -167,7 +179,9 @@ describe('session cookie', () => {
 describe('routing', () => {
 	it('answers 404 for unknown pages and methods without needing a session', async () => {
 		for (const [method, path] of [['GET', '/ui/nope'], ['GET', '/ui/login'], ['PUT', '/ui/login'], ['DELETE', '/ui'], ['GET', '/ui/accounts/a/start'], ['POST', '/ui/accounts/a/other'], ['GET', '/ui/accounts/a/b/c']] as const) {
-			expect((await ui(path, { method })).status, `${method} ${path}`).toBe(404)
+			const res = await ui(path, { method })
+			expect(res.status, `${method} ${path}`).toBe(404)
+			expect((await readPage(res)).title).toBe('Not found')
 		}
 	})
 
@@ -181,11 +195,22 @@ describe('routing', () => {
 	it.each(['/ui/accounts', '/ui/accounts?account=Upper', '/ui/accounts?account=a.b', '/ui/accounts/Upper', `/ui/accounts?account=${'a'.repeat(33)}`])('rejects the account name in %s with 400', async (path) => {
 		const res = await ui(path, { cookie: await signIn() })
 		expect(res.status).toBe(400)
-		expect(await text(res)).toContain('Invalid account name')
+		expect((await readPage(res)).title).toBe('Invalid account name')
 	})
 
 	it('rejects a bad account name on an action too', async () => {
 		expect((await post('/ui/accounts/Bad/start', await signIn(), { method: 'qr' })).status).toBe(400)
+	})
+
+	it('gives the account field the same rule the server applies', async () => {
+		const page = await text(await ui('/ui/accounts/ui-rule', { cookie: await signIn() }))
+		const [, maxLength, pattern] = /maxlength="(\d+)" pattern="([^"]+)"/.exec(page) ?? []
+		const field = new RegExp(`^(?:${pattern})$`, 'v') // how a browser compiles a pattern attribute
+		const cookie = await signIn()
+		for (const name of ['a', 'work-2', '0-x', 'a'.repeat(32), 'a'.repeat(33), 'Upper', '-lead', 'a.b', 'under_score']) {
+			const server = (await ui(`/ui/accounts?account=${name}`, { cookie })).status === 303
+			expect(field.test(name) && name.length <= Number(maxLength), name).toBe(server)
+		}
 	})
 
 	it('leaves /v1 as it was', async () => {
@@ -198,18 +223,34 @@ describe('routing', () => {
 	})
 })
 
+describe('when the account object fails', () => {
+	it('turns a rejected command into an error page that keeps the security headers and hides the cause', async () => {
+		const cookie = await signIn()
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const res = await ui('/ui/accounts/ui-reset', { cookie }, withAccount(() => Promise.reject(new Error('Durable Object reset because its code was updated'))))
+		expect(logged).toHaveBeenCalledWith('ui request failed', 'Durable Object reset because its code was updated')
+		logged.mockRestore()
+		expect(res.status).toBe(500)
+		const page = await readPage(res)
+		expect(page.title).toBe('Something went wrong')
+		expect(page.text).not.toContain('Durable Object reset')
+	})
+})
+
 describe('account page: unpaired', () => {
-	it('offers both ways to pair, with no auto-refresh', async () => {
+	it('offers both ways to pair under one heading, with no auto-refresh', async () => {
 		const res = await ui('/ui/accounts/ui-fresh', { cookie: await signIn() })
 		expect(res.status).toBe(200)
-		const page = await text(res)
-		expect(page).toContain('action="/ui/accounts/ui-fresh/start"')
-		expect(page).toContain('name="phone"')
-		expect(page).toContain('Show a QR code')
-		expect(page).toContain('Get a pairing code')
-		expect(page).toContain('you have the phone in hand')
-		expect(page).toContain('you are on the phone itself')
-		expect(page).not.toContain('http-equiv="refresh"')
+		const page = await readPage(res)
+		expect(page).toMatchObject({ title: 'ui-fresh: Not paired', refreshes: false, error: undefined })
+		expect(page.forms).toEqual([
+			'Show a QR code -> /ui/accounts/ui-fresh/start',
+			'Get a pairing code -> /ui/accounts/ui-fresh/start',
+			'Switch account -> /ui/accounts',
+			'Sign out -> /ui/logout-session',
+		])
+		expect(page.text).toContain('name="phone"')
+		expect(page.text).not.toMatch(/<\/h2>\s*<h2/)
 	})
 })
 
@@ -224,43 +265,111 @@ describe('QR pairing', () => {
 		expect(started.status).toBe(303)
 		expect(started.headers.get('Location')).toBe(`/ui/accounts/${name}`)
 
-		const waiting = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(waiting).toContain('<meta http-equiv="refresh" content="3">')
-		expect(waiting).toContain('Linked devices')
+		const waiting = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(waiting).toMatchObject({ title: `${name}: Scan to pair`, refreshes: true })
+		expect(waiting.forms).toContain(cancelForm(name))
 		expect(REAL_QR.length).toBeGreaterThan(270)
-		expect(decodeQr(waiting)).toBe(REAL_QR)
+		expect(decodeQr(waiting.text)).toBe(REAL_QR)
+		expect(/<svg.*<\/svg>/s.exec(waiting.text)?.[0].length).toBeLessThan(10_000)
 
 		await inObject(name, () => wa.last.offerQr('rotated-ref'))
 		expect(decodeQr(await text(await ui(`/ui/accounts/${name}`, { cookie })))).toBe('rotated-ref')
 
 		await inObject(name, () => wa.last.accept(JID))
-		const linking = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(linking).toContain('The phone accepted')
-		expect(linking).toContain('http-equiv="refresh"')
-		expect(linking).not.toContain('<svg')
+		const linking = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(linking).toMatchObject({ title: `${name}: Linking`, refreshes: true })
+		expect(linking.forms).not.toContain(cancelForm(name))
+		expect(linking.text).not.toContain('<svg')
 
 		await inObject(name, () => wa.last.close(515)) // restartRequired
 		await vi.waitFor(() => expect(wa.sockets).toHaveLength(2))
 		await inObject(name, () => wa.last.open())
-		const paired = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(paired).toContain('+15550001111')
-		expect(paired).toContain('2026-')
-		expect(paired).toContain('Check connection')
-		expect(paired).toContain('Delete locally even if WhatsApp cannot be reached')
-		expect(paired).not.toContain('http-equiv="refresh"')
+		const paired = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(paired).toMatchObject({ title: `${name}: Paired`, refreshes: false })
+		expect(paired.forms).toContain(`Check connection -> /ui/accounts/${name}/connect`)
+		expect(paired.forms).toContain(`Log out this device -> /ui/accounts/${name}/logout`)
+		expect(paired.text).toContain('+15550001111')
+		expect(paired.text).toContain('2026-12-13T')
+	})
+
+	it('cancels a shown QR and returns to the unpaired page', async () => {
+		const name = 'ui-qr-cancel'
+		const wa = new FakeWhatsApp()
+		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const cookie = await signIn()
+		await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
+		const cancelled = await post(`/ui/accounts/${name}/cancel`, cookie)
+		expect(cancelled.status).toBe(303)
+		expect(cancelled.headers.get('Location')).toBe(`/ui/accounts/${name}`)
+		expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Not paired`)
+		expect(wa.last.closed).toBe(true)
+	})
+
+	it('says so in plain words when the QR is too long to draw', async () => {
+		const name = 'ui-qr-long'
+		const wa = new FakeWhatsApp()
+		await useFake(name, wa, (socket) => later(() => socket.offerQr('x'.repeat(3000))))
+		const cookie = await signIn()
+		await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
+		const res = await ui(`/ui/accounts/${name}`, { cookie })
+		expect(res.status).toBe(200)
+		const page = await readPage(res)
+		expect(page.error).toBe('WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.')
+		expect(page.forms).toContain(cancelForm(name))
+		expect(page.text).not.toContain('<svg')
+	})
+})
+
+describe('cancel', () => {
+	it('leaves a device that already linked alone, as a stale page would ask', async () => {
+		const wa = new FakeWhatsApp()
+		await seedPaired('ui-cancel-paired')
+		await useFake('ui-cancel-paired', wa)
+		const cookie = await signIn()
+		const res = await post('/ui/accounts/ui-cancel-paired/cancel', cookie)
+		expect(res.status).toBe(303)
+		expect(res.headers.get('Location')).toBe('/ui/accounts/ui-cancel-paired')
+		expect(wa.sockets).toHaveLength(0)
+		expect((await readPage(await ui('/ui/accounts/ui-cancel-paired', { cookie }))).title).toBe('ui-cancel-paired: Paired')
+	})
+
+	it('leaves a pairing the phone accepted to finish', async () => {
+		const name = 'ui-cancel-linking'
+		const wa = new FakeWhatsApp()
+		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const cookie = await signIn()
+		await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
+		await inObject(name, () => wa.last.accept(JID))
+		expect((await post(`/ui/accounts/${name}/cancel`, cookie)).status).toBe(303)
+		expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Linking`)
+	})
+
+	it('shows the failure page when ending the pairing fails', async () => {
+		const failing = withAccount(async (name) =>
+			name === 'auth.status'
+				? { ok: true, value: { state: { kind: 'pairing', method: 'qr', startedAt: 1 }, pairing: { stage: 'requesting', method: 'qr' } } }
+				: { ok: false, code: 'internal', error: 'internal error' },
+		)
+		const res = await ui('/ui/accounts/ui-cancel-fails/cancel', { method: 'POST', form: {}, cookie: await signIn() }, failing)
+		expect(res.status).toBe(500)
+		expect((await readPage(res)).error).toBe('internal error')
 	})
 })
 
 describe('QR pairing before WhatsApp offers a code', () => {
-	it('says it is waiting and refreshes, and a logout cancels the pairing', async () => {
+	it('says it is waiting, refreshes, and can be cancelled', async () => {
 		const name = 'ui-qr-wait'
 		await useFake(name, new FakeWhatsApp())
 		const cookie = await signIn()
 		const started = post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
-		await vi.waitFor(async () => expect(await text(await ui(`/ui/accounts/${name}`, { cookie }))).toContain('Waiting for WhatsApp to offer a QR code.'))
-		expect(await text(await ui(`/ui/accounts/${name}`, { cookie }))).toContain('http-equiv="refresh"')
-		expect(await text(await post(`/ui/accounts/${name}/logout`, cookie))).toContain('never linked')
+		await vi.waitFor(async () => expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Pairing`))
+		const waiting = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(waiting.refreshes).toBe(true)
+		expect(waiting.text).toContain('Waiting for WhatsApp to offer a QR code.')
+		expect(waiting.forms).toContain(cancelForm(name))
+		expect((await post(`/ui/accounts/${name}/cancel`, cookie)).status).toBe(303)
 		expect((await started).status).toBe(409)
+		expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Not paired`)
 	})
 })
 
@@ -277,8 +386,9 @@ describe('pairing by code', () => {
 		const started = post(`/ui/accounts/${name}/start`, cookie, { method: 'code', phone: '+972 50-123 4567' })
 
 		await vi.waitFor(async () => expect(await text(await ui(`/ui/accounts/${name}`, { cookie }))).toContain('being requested'))
-		const requesting = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(requesting).toContain('http-equiv="refresh"')
+		const requesting = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(requesting).toMatchObject({ title: `${name}: Pairing`, refreshes: true })
+		expect(requesting.forms).toContain(cancelForm(name))
 		expect(wa.last.calls).toContain('code:972501234567')
 
 		await inObject(name, () => release('ABCD1234'))
@@ -287,24 +397,34 @@ describe('pairing by code', () => {
 		expect(res.headers.get('Location')).toBe(`/ui/accounts/${name}`)
 
 		for (const tab of [1, 2]) {
-			const page = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-			expect(page, `reload ${tab}`).toContain('ABCD 1234')
-			expect(page).toContain('Link with phone number instead')
-			expect(page).toContain('Linked devices')
-			expect(page).toContain('http-equiv="refresh"')
+			const page = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+			expect(page, `reload ${tab}`).toMatchObject({ title: `${name}: Enter the code`, refreshes: true })
+			expect(page.forms).toContain(cancelForm(name))
+			expect(page.text).toContain('ABCD 1234')
 		}
 
 		await inObject(name, () => wa.last.accept(JID))
-		const linking = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(linking).toContain('The phone accepted')
-		expect(linking).not.toContain('ABCD')
+		const linking = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(linking.title).toBe(`${name}: Linking`)
+		expect(linking.forms).not.toContain(cancelForm(name))
+		expect(linking.text).not.toContain('ABCD')
 
 		await inObject(name, () => wa.last.close(515)) // restartRequired
 		await vi.waitFor(() => expect(wa.sockets).toHaveLength(2))
 		await inObject(name, () => wa.last.open())
-		const paired = await text(await ui(`/ui/accounts/${name}`, { cookie }))
-		expect(paired).toContain('+15550001111')
-		expect(paired).not.toContain('http-equiv="refresh"')
+		const paired = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
+		expect(paired).toMatchObject({ title: `${name}: Paired`, refreshes: false })
+		expect(paired.text).toContain('+15550001111')
+	})
+
+	it('cancels a shown code and returns to the unpaired page', async () => {
+		const name = 'ui-code-cancel'
+		const wa = new FakeWhatsApp()
+		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const cookie = await signIn()
+		expect((await post(`/ui/accounts/${name}/start`, cookie, { method: 'code', phone: PHONE })).status).toBe(303)
+		expect((await post(`/ui/accounts/${name}/cancel`, cookie)).status).toBe(303)
+		expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Not paired`)
 	})
 
 	it('refuses a pairing with different parameters while one is waiting', async () => {
@@ -315,7 +435,7 @@ describe('pairing by code', () => {
 		await post(`/ui/accounts/${name}/start`, cookie, { method: 'code', phone: PHONE })
 		const again = await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
 		expect(again.status).toBe(409)
-		expect(await text(again)).toContain('a pairing attempt with different parameters is already in progress')
+		expect((await readPage(again)).error).toBe('a pairing attempt with different parameters is already in progress')
 	})
 
 	it('goes back to the account page when the phone has already accepted', async () => {
@@ -331,53 +451,64 @@ describe('pairing by code', () => {
 
 	it.each([
 		['+972 50-123 4567', '972501234567'],
-		['(972) 501234567', '972501234567'],
+		['(972) 50.123.4567', '972501234567'],
 		['  1 555 000 1111 ', '15550001111'],
-	])('normalizes %s to digits before the command sees it', async (typed, digits) => {
+	])('passes %s to the command, which strips the separators', async (typed, digits) => {
 		const wa = new FakeWhatsApp()
-		const name = `ui-norm-${typed.replace(/\D/g, '')}-${typed.length}`
+		const name = `ui-norm-${digits}-${typed.length}`
 		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
 		expect((await post(`/ui/accounts/${name}/start`, await signIn(), { method: 'code', phone: typed })).status).toBe(303)
 		expect(wa.last.calls).toContain(`code:${digits}`)
 	})
 
-	it.each([['too short', '12345'], ['letters', 'call me'], ['too long', '1234567890123456'], ['empty', '']])('re-renders the form with a plain message for a number that is %s', async (_case, phone) => {
-		const res = await post('/ui/accounts/ui-badphone/start', await signIn(), { method: 'code', phone })
+	it.each([['too short', '12345'], ['letters among the digits', '12a34567'], ['words', 'call me'], ['too long', '1234567890123456'], ['empty', '']])(
+		're-renders the unpaired page with a plain message and the format for a number that is %s',
+		async (_case, phone) => {
+			const cookie = await signIn()
+			const fresh = await readPage(await ui('/ui/accounts/ui-badphone', { cookie }))
+			const res = await post('/ui/accounts/ui-badphone/start', cookie, { method: 'code', phone })
+			expect(res.status).toBe(400)
+			const page = await readPage(res)
+			expect(page).toMatchObject({ title: fresh.title, forms: fresh.forms, refreshes: false })
+			expect(page.error).toBe('That did not start a pairing: phone must be 7 to 15 digits with the country code.')
+			expect(page.text).toContain('Digits with the country code and no leading zero, for example +972 50 123 4567.')
+			expect(page.text).toContain(`value="${phone}"`)
+		},
+	)
+
+	it.each([
+		['a missing phone field', { method: 'code' }, '&quot;phone&quot;'],
+		['an unknown method', { method: 'sms' }, 'method must be &quot;qr&quot; or &quot;code&quot;'],
+		['no method', {}, 'method must be &quot;qr&quot; or &quot;code&quot;'],
+	])('re-renders the unpaired page for %s', async (_case, form, message) => {
+		const res = await post('/ui/accounts/ui-badparams/start', await signIn(), form)
 		expect(res.status).toBe(400)
-		const page = await text(res)
-		expect(page).toContain('That does not look like a phone number.')
-		expect(page).toContain('country code and no leading zero')
-		expect(page).toContain('inputmode="tel"')
-		expect(page).toContain('autocomplete="off"')
-		expect(page).toContain(`value="${phone}"`)
-		expect(page).not.toContain('must be')
+		expect(res.headers.get('Content-Type')).toBe('text/html; charset=utf-8')
+		const page = await readPage(res)
+		expect(page.title).toBe('ui-badparams: Not paired')
+		expect(page.error).toMatch(/^That did not start a pairing: /)
+		expect(page.error).toContain(message)
 	})
 
-	it('reports a missing phone field the same way', async () => {
-		const res = await post('/ui/accounts/ui-badphone/start', await signIn(), { method: 'code' })
-		expect(res.status).toBe(400)
-		expect(await text(res)).toContain('That does not look like a phone number.')
+	it('shows the failure page when the status after a bad start cannot be read either', async () => {
+		const failing = withAccount(async (name) =>
+			name === 'auth.start' ? { ok: false, code: 'params', error: 'phone must be 7 to 15 digits with the country code' } : { ok: false, code: 'internal', error: 'internal error' },
+		)
+		const res = await ui('/ui/accounts/ui-badstatus/start', { method: 'POST', form: { method: 'code', phone: '1' }, cookie: await signIn() }, failing)
+		expect(res.status).toBe(500)
+		expect(await readPage(res)).toMatchObject({ title: 'That did not work', error: 'internal error' })
 	})
 })
 
 describe('command failures render as pages', () => {
-	it('answers 400 with the schema message for a bad method', async () => {
-		const cookie = await signIn()
-		const bad = await post('/ui/accounts/ui-bad/start', cookie, { method: 'sms' })
-		expect(bad.status).toBe(400)
-		expect(bad.headers.get('Content-Type')).toBe('text/html; charset=utf-8')
-		expect(await text(await post('/ui/accounts/ui-bad/start', cookie, { method: 'sms' }))).toContain('method must be')
-		expect(await text(await post('/ui/accounts/ui-bad/start', cookie))).toContain('method must be')
-	})
-
 	it('answers 409 when the account is already paired', async () => {
 		await seedPaired('ui-conflict')
 		const res = await post('/ui/accounts/ui-conflict/start', await signIn(), { method: 'qr' })
 		expect(res.status).toBe(409)
-		const page = await text(res)
-		expect(page).toContain('already paired; run auth.logout first')
-		expect(page).toContain('Open the account page')
-		expect(page).not.toContain('{"error"')
+		const page = await readPage(res)
+		expect(page).toMatchObject({ title: 'That did not work', error: 'already paired; run auth.logout first' })
+		expect(page.forms).toEqual(['Sign out -> /ui/logout-session'])
+		expect(page.text).toContain('href="/ui/accounts/ui-conflict"')
 	})
 
 	it('answers 502 when WhatsApp cannot be reached while pairing', async () => {
@@ -386,7 +517,7 @@ describe('command failures render as pages', () => {
 		await useFake('ui-upstream', wa)
 		const res = await post('/ui/accounts/ui-upstream/start', await signIn(), { method: 'qr' })
 		expect(res.status).toBe(502)
-		expect(await text(res)).toContain('sw.js unavailable')
+		expect((await readPage(res)).error).toContain('sw.js unavailable')
 	})
 
 	it('answers 500 without a stack or the cause when the object breaks', async () => {
@@ -398,9 +529,9 @@ describe('command failures render as pages', () => {
 		const res = await post('/ui/accounts/ui-broken/connect', await signIn())
 		logged.mockRestore()
 		expect(res.status).toBe(500)
-		const page = await text(res)
-		expect(page).toContain('internal error')
-		expect(page).not.toMatch(/SyntaxError|\bat \w+/)
+		const page = await readPage(res)
+		expect(page.error).toBe('internal error')
+		expect(page.text).not.toMatch(/SyntaxError|\bat \w+/)
 	})
 })
 
@@ -433,7 +564,7 @@ describe('paired account', () => {
 		const res = await post('/ui/accounts/ui-requested/logout', await signIn())
 		expect(res.status).toBe(200)
 		expect(await text(res)).toContain('has not confirmed it yet')
-		expect(await text(await ui('/ui/accounts/ui-requested', { cookie: await signIn() }))).toContain('Show a QR code')
+		expect((await readPage(await ui('/ui/accounts/ui-requested', { cookie: await signIn() }))).title).toBe('ui-requested: Not paired')
 	})
 
 	it('keeps the device and says what to do when WhatsApp cannot be reached', async () => {
@@ -444,8 +575,8 @@ describe('paired account', () => {
 		const cookie = await signIn()
 		const res = await post('/ui/accounts/ui-keep/logout', cookie)
 		expect(res.status).toBe(502)
-		expect(await text(res)).toContain('the device stays linked')
-		expect(await text(await ui('/ui/accounts/ui-keep', { cookie }))).toContain('+15550001111')
+		expect((await readPage(res)).error).toContain('the device stays linked')
+		expect((await readPage(await ui('/ui/accounts/ui-keep', { cookie }))).title).toBe('ui-keep: Paired')
 	})
 
 	it('deletes locally only when forced', async () => {
@@ -467,11 +598,12 @@ describe('revoked session', () => {
 	it('offers to clear it, and clearing it reports the confirmation', async () => {
 		await seedAccount('ui-revoked', (store) => store.saveState({ kind: 'revoked', reason: 'logged out from the phone', revokedAt: 1 }))
 		const cookie = await signIn()
-		const page = await text(await ui('/ui/accounts/ui-revoked', { cookie }))
-		expect(page).toContain('WhatsApp ended this session: logged out from the phone')
-		expect(page).toContain('Clear the session')
+		const page = await readPage(await ui('/ui/accounts/ui-revoked', { cookie }))
+		expect(page.title).toBe('ui-revoked: Session ended')
+		expect(page.forms).toContain('Clear the session -> /ui/accounts/ui-revoked/logout')
+		expect(page.text).toContain('logged out from the phone')
 		expect(await text(await post('/ui/accounts/ui-revoked/logout', cookie))).toContain('WhatsApp closed the session')
-		expect(await text(await ui('/ui/accounts/ui-revoked', { cookie }))).toContain('Show a QR code')
+		expect((await readPage(await ui('/ui/accounts/ui-revoked', { cookie }))).title).toBe('ui-revoked: Not paired')
 	})
 })
 
@@ -504,10 +636,10 @@ describe('escaping', () => {
 		expect(page).toContain('&lt;script&gt;')
 		expect(page).not.toContain('<script')
 	})
-})
 
-describe('cookiePair helper', () => {
-	it('reads the name and value of a Set-Cookie header', () => {
-		expect(cookiePair(new Response(null, { headers: { 'Set-Cookie': 'a=b; Path=/' } }))).toBe('a=b')
+	it('escapes the phone number typed back into the form', async () => {
+		const page = await text(await post('/ui/accounts/ui-xss-phone/start', await signIn(), { method: 'code', phone: `"><script>` }))
+		expect(page).toContain('value="&quot;&gt;&lt;script&gt;"')
+		expect(page).not.toContain('<script')
 	})
 })

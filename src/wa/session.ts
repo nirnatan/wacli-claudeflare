@@ -15,13 +15,12 @@ export const REMOTE_LOGOUT_WAIT_MS = 10_000
 export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
 export type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
 export type StartResult = Offer | { method: StartInput['method']; linking: true }
-export interface StatusResult {
-	state: SessionState
-	qr?: string // the current QR while a QR pairing waits
-	code?: string // the pairing code while a code pairing waits
-	linking?: true // the phone accepted and WhatsApp is finishing the link
-	connected?: boolean
-}
+type PairingState = Extract<SessionState, { kind: 'pairing' }>
+export type PairingStage =
+	| { stage: 'requesting'; method: StartInput['method'] } // waiting for WhatsApp to offer a QR or a code
+	| { stage: 'offered'; offer: Offer }
+	| { stage: 'linking' } // the phone accepted and WhatsApp is finishing the link
+export type StatusResult = { state: PairingState; pairing: PairingStage } | { state: Exclude<SessionState, PairingState>; connected?: boolean }
 
 export type Unlink = 'requested' | 'confirmed' | 'not_linked' | 'forced' // requested: WhatsApp got the request but has not answered it
 const WIPE_REASON: Record<Unlink, WipeReason> = {
@@ -97,7 +96,7 @@ export class Session {
 	async status({ connect }: { connect: boolean }): Promise<StatusResult> {
 		if (connect && this.#state.kind === 'paired') {
 			const connected = await this.#connect()
-			return { ...this.#snapshot(), connected }
+			return { state: this.#state, connected } // read after the connect, which can revoke the session
 		}
 		return this.#snapshot()
 	}
@@ -123,11 +122,14 @@ export class Session {
 	}
 
 	#snapshot(): StatusResult {
-		if (this.#acceptedJid()) return { state: this.#state, linking: true }
+		const state = this.#state
+		return state.kind === 'pairing' ? { state, pairing: this.#stage(state) } : { state }
+	}
+
+	#stage({ method, jid }: PairingState): PairingStage {
+		if (jid) return { stage: 'linking' }
 		const progress = this.#pairing?.progress
-		if (progress?.stage !== 'offered') return { state: this.#state }
-		const { offer } = progress
-		return offer.method === 'qr' ? { state: this.#state, qr: offer.qr } : { state: this.#state, code: offer.code }
+		return progress?.stage === 'offered' ? progress : { stage: 'requesting', method }
 	}
 
 	#apply(event: SessionEvent, wipe?: WipeReason): void {

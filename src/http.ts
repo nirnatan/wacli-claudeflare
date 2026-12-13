@@ -1,6 +1,5 @@
 import type { CommandFailureCode } from './commands/define'
 
-export const ACCOUNT_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 export const HTTP_STATUS: Record<CommandFailureCode, number> = { params: 400, conflict: 409, upstream: 502, timeout: 504, internal: 500 }
 
 const encoder = new TextEncoder()

@@ -2,11 +2,10 @@ import * as v from 'valibot'
 import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
 
-export const PHONE_DIGITS = /^[0-9]{7,15}$/
-
 const phone = v.pipe(
 	v.string('phone must be a string'),
-	v.regex(PHONE_DIGITS, 'phone must be 7 to 15 digits, with no + or spaces'),
+	v.transform((typed) => typed.replace(/[\s().-]/g, '').replace(/^\+/, '')), // separators people type: +972 (50) 123-4567
+	v.regex(/^[0-9]{7,15}$/, 'phone must be 7 to 15 digits with the country code'),
 )
 
 const startParams = v.variant(

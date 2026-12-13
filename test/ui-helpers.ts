@@ -2,8 +2,7 @@ import { env, exports } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import jsQR from 'jsqr'
 import { expect } from 'vitest'
-import type { Account } from '../src/gateway'
-import type { FakeSocket, FakeWhatsApp } from './fake-whatsapp'
+import gateway from '../src/gateway'
 
 export const ORIGIN = 'https://example.test'
 
@@ -26,14 +25,16 @@ export function expectHardened(res: Response): void {
 	for (const [name, value] of Object.entries(HARDENING)) expect(res.headers.get(name), name).toBe(value)
 }
 
-/** Sends a request to the UI and checks the security headers every response must carry. */
-export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN, site = 'same-origin' }: UiInit = {}): Promise<Response> {
+/** Sends a request the way a browser on the page would, to this Worker or to the gateway with another env, and checks the security headers every response must carry. */
+export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN, site = 'same-origin' }: UiInit = {}, uiEnv?: Env): Promise<Response> {
 	const headers: Record<string, string> = {}
 	if (site !== null) headers['Sec-Fetch-Site'] = site
 	if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded'
 	if (cookie) headers.Cookie = cookie
 	if (origin !== null) headers.Origin = origin
-	const res = await exports.default.fetch(new Request(`${ORIGIN}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined, redirect: 'manual' }))
+	const request = (): Request<unknown, IncomingRequestCfProperties> =>
+		new Request(`${ORIGIN}${path}`, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined, redirect: 'manual' })
+	const res = await (uiEnv ? gateway.fetch(request(), uiEnv) : exports.default.fetch(request()))
 	expectHardened(res)
 	return res
 }
@@ -46,33 +47,41 @@ export async function signIn(token = 'test-token'): Promise<string> {
 	return cookiePair(await ui('/ui/login', { method: 'POST', form: { token } }))
 }
 
-/** Replaces what the account's sockets do with the fake, and lets the test play WhatsApp from inside the object. */
-export function useFake(account: string, wa: FakeWhatsApp, onSocket: (socket: FakeSocket) => void = () => {}): Promise<void> {
-	return runInDurableObject(env.ACCOUNT.getByName(account), (instance: Account) => {
-		instance.createSocket = async (auth, signal) => {
-			const created = await wa.createSocket(auth, signal)
-			if (created.ok) onSocket(wa.last)
-			return created
-		}
-	})
-}
-
 export const inObject = (account: string, body: () => void): Promise<void> => runInDurableObject(env.ACCOUNT.getByName(account), body)
 
-export const later = (action: () => void) => setTimeout(action, 0) // the object's own timer: its I/O cannot be driven from the test's context
+export interface Page {
+	title: string | undefined
+	refreshes: boolean
+	error: string | undefined
+	forms: string[] // "button label -> action", in page order
+	text: string
+}
 
-/** Reads the QR out of the page's SVG the way a phone would: rasterise the modules, then decode. */
+/** The parts of a page the tests check for structure, so wording changes do not break them. */
+export async function readPage(res: Response): Promise<Page> {
+	const text = await res.text()
+	return {
+		title: /<title>([^<]*)<\/title>/.exec(text)?.[1],
+		refreshes: text.includes('<meta http-equiv="refresh"'),
+		error: /<p class="error">(.*?)<\/p>/s.exec(text)?.[1],
+		forms: Array.from(text.matchAll(/<form[^>]*action="([^"]*)"[^>]*>.*?<button>([^<]*)<\/button>.*?<\/form>/gs), ([, action, button]) => `${button} -> ${action}`),
+		text,
+	}
+}
+
+/** Reads the QR out of the page's SVG the way a phone would: rasterise the dark runs, then decode. */
 export function decodeQr(page: string): string | null {
-	const svg = /<svg[^>]*viewBox="0 0 (\d+) \d+"[^>]*>.*?<path fill="[^"]*" d="([^"]*)"/s.exec(page)
+	const svg = /<svg[^>]*viewBox="0 0 (\d+) \d+"[^>]*>.*?<path [^>]*d="([^"]*)"/s.exec(page)
 	if (!svg) return null
 	const modules = Number(svg[1])
 	const scale = 6
 	const width = modules * scale
 	const pixels = new Uint8ClampedArray(width * width * 4).fill(255)
-	for (const [, col, row] of svg[2]?.matchAll(/M(\d+),(\d+)h1v1h-1z/g) ?? []) {
+	for (const [, col, row, run] of svg[2]?.matchAll(/M(\d+) (\d+)h(\d+)/g) ?? []) {
 		for (let y = Number(row) * scale; y < (Number(row) + 1) * scale; y++) {
-			for (let x = Number(col) * scale; x < (Number(col) + 1) * scale; x++) pixels.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 3)
+			pixels.fill(0, (y * width + Number(col) * scale) * 4, (y * width + (Number(col) + Number(run)) * scale) * 4)
 		}
 	}
+	for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
 	return jsQR(pixels, width, width)?.data ?? null
 }
