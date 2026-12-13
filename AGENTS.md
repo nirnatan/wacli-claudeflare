@@ -27,7 +27,7 @@ A WhatsApp service on a Cloudflare Worker, built on Baileys from npm, with REST 
 | `tools/fixtures/` | The Go oracle that produces the store's golden files. |
 | `scripts/` | Build scripts and their `node:test` tests. |
 
-Command calls use one route shape: `POST /v1/accounts/:account/commands/:name`. The plan is one named command per wacli command. Today the registry holds `auth.start`, `auth.status`, and `auth.logout`. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`. Store methods are never exposed directly.
+At this commit, command calls use one RPC route: `POST /v1/accounts/:account/commands/:name`. The registry holds `auth.start`, `auth.status`, and `auth.logout`. `PLAN.md` replaces the RPC route with REST routes in PR 4, one route per command, with no aim of matching wacli's commands. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`. Store methods are never exposed directly.
 
 ## The gate
 
