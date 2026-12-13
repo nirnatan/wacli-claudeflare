@@ -10,19 +10,17 @@ export interface CommandContext {
 
 export type CommandFailureCode = 'params' | SessionErrorCode | 'internal'
 
-export type CommandResult = { ok: true; value: object } | { ok: false; code: CommandFailureCode; error: string }
+export type CommandFailure = { ok: false; code: CommandFailureCode; error: string }
 
-interface CommandSpec<Schema extends v.GenericSchema> {
+export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema
-	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<object>
+	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
-export interface Command {
-	readonly params: v.GenericSchema
-	execute(context: CommandContext, rawParams: unknown): Promise<object>
-}
-
-export function defineCommand<Schema extends v.GenericSchema>(spec: CommandSpec<Schema>): Command {
+export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
+	readonly params: Schema
+	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<Result>
+}): Command<Schema, Result> {
 	return {
 		params: spec.params,
 		execute: async (context, rawParams) => {
