@@ -1,0 +1,1 @@
+{"name":"spike-wa","main":"src/index.js","compatibility_date":"2026-11-01","compatibility_flags":["nodejs_compat"],"durable_objects":{"bindings":[{"name":"WA","class_name":"WaSession"}]},"migrations":[{"tag":"v1","new_sqlite_classes":["WaSession"]}]}

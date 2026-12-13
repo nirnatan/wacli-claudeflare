@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+src/gen/
+.cache/
+dist-*/
+*.log
+*.cpuprofile

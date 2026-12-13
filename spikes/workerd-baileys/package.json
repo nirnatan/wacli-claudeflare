@@ -1,0 +1,18 @@
+{
+  "name": "spike-wa",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "baileys": "7.0.0-rc14"
+  },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  },
+  "scripts": {
+    "gen": "node scripts/extract-wasm.mjs && node scripts/gen-schema.mjs .cache/wacli",
+    "dev": "wrangler dev -c wrangler.patched.jsonc --local --port 8790",
+    "dev:stock": "wrangler dev -c wrangler.stock.jsonc --local --port 8790",
+    "control": "node --no-warnings control.mjs 100000",
+    "size": "wrangler deploy --dry-run --outdir dist-patched -c wrangler.patched.jsonc"
+  }
+}
