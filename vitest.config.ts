@@ -1,0 +1,43 @@
+import { resolve } from 'node:path'
+import { cloudflareTest } from '@cloudflare/vitest-pool-workers'
+import { defineConfig } from 'vitest/config'
+
+const path = (relative: string) => resolve(import.meta.dirname, relative)
+
+const workers = () =>
+	cloudflareTest({
+		wrangler: { configPath: './wrangler.jsonc' },
+		miniflare: { bindings: { API_TOKEN: 'test-token' } },
+	})
+
+// The pool ignores wrangler's `alias`, so projects that load the gateway repeat it here.
+// The shim project has no alias: its globalSetup needs the real `ws` on the Node side.
+const gatewayAliases = [
+	{ find: /^ws$/, replacement: path('./src/wa/ws-shim.ts') },
+	{ find: /^whatsapp-rust-bridge$/, replacement: path('./src/gen/rust-bridge.js') },
+]
+
+export default defineConfig({
+	test: {
+		projects: [
+			{
+				plugins: [workers()],
+				test: {
+					name: 'unit-shim',
+					include: ['test/ws-shim.test.ts'],
+					globalSetup: ['./test/ws-server.global-setup.ts'],
+				},
+			},
+			{
+				plugins: [workers()],
+				resolve: { alias: gatewayAliases },
+				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'] },
+			},
+			{
+				plugins: [workers()],
+				resolve: { alias: gatewayAliases },
+				test: { name: 'canary', include: ['test/handshake.test.ts'], testTimeout: 60_000 },
+			},
+		],
+	},
+})

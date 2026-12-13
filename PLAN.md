@@ -136,6 +136,16 @@ Baileys needs two patches, both scripted so a version bump reruns them:
 
 Pin Baileys to an exact version. A handshake check in CI catches both a broken patch and an upstream protocol change.
 
+### Deploy pipeline
+
+Cloudflare Workers Builds runs on every push. `wrangler.jsonc` sets `build.command`, so both commands below generate the WASM module first.
+
+- A push to `main` runs `npx wrangler deploy` and updates production.
+- A push to any other branch runs `npx wrangler preview`. The Preview is named after the branch and served at `<branch>-wacli-claudeflare.<subdomain>.workers.dev`.
+- Each Preview gets its own Durable Object namespace and storage, so a Preview cannot reach the production WhatsApp session. The `previews` block in `wrangler.jsonc` declares the binding, because Previews do not inherit top-level bindings.
+- Previews do not inherit production secrets. Set a secret for all new Previews with `npx wrangler preview base-config secret put <NAME>`.
+- A change that adds a Durable Object migration cannot be rolled back with `wrangler rollback`.
+
 ## Parity matrix
 
 Counts come from `research/cmd-inventory.md`. "Baileys API" was checked by name in the Baileys source, not by behavior.
@@ -197,13 +207,13 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 
 ### PR 1: scaffold and handshake canary
 
-- [ ] Depends on: nothing.
-- [ ] Files: `package.json`, `wrangler.jsonc`, `src/gateway.ts`, `src/account.ts`, `src/wa/ws-shim.ts`, `scripts/extract-wasm.mjs`, `test/handshake.test.ts`.
-- [ ] Change: a Worker and an `Account` Durable Object with one internal route that opens a Baileys socket and returns whether WhatsApp issued a pairing ref.
-- [ ] Result: `GET /internal/handshake` returns `{"ok":true}`.
-- [ ] Unit: the `ws` shim passes open, binary message, close, and error cases against a local WebSocket server.
-- [ ] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.**
-- [ ] Perf: startup time from the deploy output under 400 ms. Bundle under 10 MiB.
+- [x] Depends on: nothing.
+- [x] Files: `package.json`, `wrangler.jsonc`, `tsconfig.json`, `vitest.config.ts`, `src/gateway.ts`, `src/account.ts`, `src/wa/handshake.ts`, `src/wa/ws-shim.ts`, `scripts/extract-wasm.mjs`, `test/ws-shim.test.ts`, `test/gateway.test.ts`, `test/handshake.test.ts`.
+- [x] Change: a Worker and an `Account` Durable Object with one internal route that opens a Baileys socket and returns whether WhatsApp issued a pairing ref. Every route requires a bearer token until Cloudflare Access is set up.
+- [x] Result: `GET /internal/handshake` returns `{"ok":true}`.
+- [x] Unit: the `ws` shim passes open, binary message, close, and error cases against a local WebSocket server. `npm test` runs 10 tests.
+- [x] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.** Result on 2026-12-13: 6 of 6 production calls passed over 34 minutes (366 to 827 ms), and 2 of 2 passed on a CI-built Preview. The operator accepted that result and merged before the last 4 calls ran.
+- [x] Perf: startup time from the deploy output under 400 ms. Bundle under 10 MiB. Measured at deploy: 36 ms startup, 6.2 MiB bundle.
 
 ### PR 2: session and pairing
 
