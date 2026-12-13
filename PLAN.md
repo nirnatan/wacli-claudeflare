@@ -217,11 +217,11 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 
 ### PR 2: session and pairing
 
-- [ ] Depends on: PR 1.
-- [ ] Files: `src/wa/auth-state.ts`, `src/commands/auth.ts`, `migrations/0001_auth.sql`.
-- [ ] Change: Baileys auth state on Durable Object SQLite, QR and phone-code pairing, `auth status`, `auth logout`, and wacli's revoked-session marker.
-- [ ] Result: you pair a phone through the API and `auth status` reports paired.
-- [ ] Unit: key store get, set, and delete round-trip. A crash between two key writes leaves both or neither.
+- [x] Depends on: PR 1.
+- [x] Files: `src/wa/auth-store.ts`, `src/wa/session.ts`, `src/wa/session-state.ts`, `src/wa/connection.ts`, `src/wa/socket-options.ts`, `src/commands/`.
+- [x] Change: Baileys auth state on Durable Object SQLite, QR and phone-code pairing, `auth.status`, `auth.logout`, and wacli's revoked-session marker. Commands declare their parameters as valibot schemas.
+- [ ] Result: you pair a phone through the API and `auth status` reports paired. Not shown yet: nobody has paired a real phone.
+- [x] Unit: key store get, set, and delete round-trip, and a failed write rolls the whole call back. The pairing flow runs against a fake socket: QR and code pairing, the restart after acceptance, both timers, and every logout case. Coverage of `src/` is 100% and `npm test` fails below that.
 - [ ] Live: pair a secondary number. Redeploy. Pass: `auth status` still reports paired and the socket reconnects without a new QR.
 - [ ] Live: run `auth.logout`. Pass: the phone's linked-devices list no longer shows the device. Record what WhatsApp sends back to the `remove-companion-device` request, so a later change can wait for that answer and report `unlink: 'confirmed'` instead of `'requested'`.
 - [ ] Perf: none. Record `skip: no hot path`.
