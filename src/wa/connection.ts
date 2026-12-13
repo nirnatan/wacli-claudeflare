@@ -11,7 +11,7 @@ export type CloseReason = 'loggedOut' | 'restartRequired' | 'other'
 
 export type ConnectionEvent =
 	| { type: 'qr'; qr: string }
-	| { type: 'accepted' }
+	| { type: 'accepted'; jid: string }
 	| { type: 'open' }
 	| { type: 'close'; reason: CloseReason; message: string }
 
@@ -143,14 +143,15 @@ export class Connection {
 		socket.ev.on('creds.update', () => {
 			if (!attempt.endedBy) this.#auth.saveCreds(creds) // Baileys has already merged the update into this shared `creds` object
 		})
-		socket.ev.on('connection.update', (update) => this.#onUpdate(attempt, update))
+		socket.ev.on('connection.update', (update) => this.#onUpdate(attempt, creds, update))
 		return attempt
 	}
 
-	#onUpdate(attempt: Attempt, update: Partial<ConnectionState>): void {
+	#onUpdate(attempt: Attempt, creds: AuthenticationCreds, update: Partial<ConnectionState>): void {
 		if (attempt.endedBy) return
 		if (update.qr) this.#emit({ type: 'qr', qr: update.qr })
-		if (update.isNewLogin) this.#emit({ type: 'accepted' })
+		const jid = creds.me?.id
+		if (update.isNewLogin && jid) this.#emit({ type: 'accepted', jid }) // Baileys saves the linked creds just before this update
 		if (update.connection === 'open') {
 			attempt.opened.resolve(true)
 			attempt.settleTimer = setTimeout(() => this.#finish(attempt, 'settle'), SETTLE_MS)

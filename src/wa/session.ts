@@ -29,7 +29,7 @@ interface LogoutResult {
 	unlink: Unlink
 }
 
-type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer } | { stage: 'accepted' }
+type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer }
 
 interface Pairing {
 	readonly input: StartInput
@@ -68,7 +68,7 @@ export class Session {
 			if (!sameInput(live.input, input)) {
 				throw new SessionError('conflict', 'a pairing attempt with different parameters is already in progress')
 			}
-			if (live.progress.stage === 'accepted') return { method: live.input.method, linking: true }
+			if (this.#acceptedJid()) return { method: live.input.method, linking: true }
 			return live.progress.stage === 'offered' ? live.progress.offer : live.ready.promise
 		}
 
@@ -102,9 +102,10 @@ export class Session {
 			this.#endPairing(pairing)
 			pairing.ready.reject(new SessionError('conflict', 'pairing cancelled by logout'))
 		}
-		const jid = this.#linkedJid()
-		if (jid && pairing) this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device
-		const unlink = jid ? await this.#unlink(force) : 'not_linked'
+		const accepted = this.#acceptedJid()
+		if (accepted) this.#apply({ type: 'paired', jid: accepted, at: Date.now() }) // the phone already lists this device
+		const linked = this.#state.kind === 'paired' || this.#state.kind === 'revoked'
+		const unlink = linked ? await this.#unlink(force) : 'not_linked'
 		this.#connection.end()
 		this.#apply({ type: 'logout_completed' }, { wipe: true })
 		return { state: this.#state, unlink }
@@ -120,8 +121,8 @@ export class Session {
 	}
 
 	#snapshot(): StatusResult {
+		if (this.#acceptedJid()) return { state: this.#state, linking: true }
 		const progress = this.#pairing?.progress
-		if (progress?.stage === 'accepted') return { state: this.#state, linking: true }
 		if (progress?.stage === 'offered' && progress.offer.method === 'qr') return { state: this.#state, qr: progress.offer.qr }
 		return { state: this.#state }
 	}
@@ -149,8 +150,7 @@ export class Session {
 			case 'qr':
 				return this.#onQr(event.qr)
 			case 'accepted':
-				if (this.#pairing) this.#pairing.progress = { stage: 'accepted' }
-				return
+				return this.#apply({ type: 'accepted', jid: event.jid })
 			case 'open':
 				return this.#onOpen()
 			case 'close':
@@ -162,7 +162,7 @@ export class Session {
 		const pairing = this.#pairing
 		if (!pairing) return
 		const { input } = pairing
-		if (pairing.progress.stage === 'accepted') return
+		if (this.#acceptedJid()) return
 		if (input.method === 'qr') {
 			const offer: Offer = { method: 'qr', qr }
 			pairing.progress = { stage: 'offered', offer }
@@ -185,7 +185,7 @@ export class Session {
 	#onOpen(): void {
 		const pairing = this.#pairing
 		if (!pairing) return
-		const jid = this.#auth.loadCreds()?.me?.id
+		const jid = this.#acceptedJid()
 		if (!jid) return this.#failPairing(pairing, new SessionError('upstream', 'connected without an account'))
 		this.#endPairing(pairing)
 		this.#apply({ type: 'paired', jid, at: Date.now() })
@@ -194,7 +194,7 @@ export class Session {
 	#onClose(reason: CloseReason, message: string): void {
 		const pairing = this.#pairing
 		if (reason === 'loggedOut') {
-			if (pairing && !this.#linkedJid()) return this.#failPairing(pairing, new SessionError('upstream', message))
+			if (pairing && !this.#acceptedJid()) return this.#failPairing(pairing, new SessionError('upstream', message))
 			if (pairing) {
 				this.#endPairing(pairing)
 				pairing.ready.reject(new SessionError('upstream', message))
@@ -226,13 +226,12 @@ export class Session {
 
 	#abandonPairing(reason: string): void {
 		if (this.#state.kind !== 'pairing') return
-		const jid = this.#linkedJid()
+		const jid = this.#acceptedJid()
 		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
 		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, { wipe: true })
 	}
 
-	#linkedJid(): string | undefined {
-		const creds = this.#auth.loadCreds()
-		return creds?.account ? creds.me?.id : undefined
+	#acceptedJid(): string | undefined {
+		return this.#state.kind === 'pairing' ? this.#state.jid : undefined
 	}
 }

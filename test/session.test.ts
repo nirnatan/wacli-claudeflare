@@ -83,6 +83,7 @@ describe('pairing', () => {
 			expect(await session.start({ method: 'qr' })).toEqual({ method: 'qr', qr: 'QR-2' })
 
 			wa.last.accept(JID)
+			expect(auth.loadState()).toMatchObject({ kind: 'pairing', jid: JID })
 			wa.last.close(DisconnectReason.restartRequired)
 			await flush()
 			expect(wa.sockets).toHaveLength(2)
@@ -179,7 +180,7 @@ describe('a restart in the middle of pairing', () => {
 			},
 			(auth) => {
 				auth.saveCreds(linkedCreds())
-				auth.saveState({ kind: 'pairing', method: 'qr', startedAt: 1 })
+				auth.saveState({ kind: 'pairing', method: 'qr', startedAt: 1, jid: JID })
 			},
 		))
 
