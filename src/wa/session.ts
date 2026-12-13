@@ -13,7 +13,7 @@ export const FIRST_PAIRING_DATA_WAIT_MS = 30_000
 export const CONNECT_WAIT_MS = 20_000
 export const REMOTE_LOGOUT_WAIT_MS = 10_000
 
-type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
+export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
 type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
 type StartResult = Offer | { method: StartInput['method']; linking: true }
 interface StatusResult {

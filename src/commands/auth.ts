@@ -1,4 +1,5 @@
 import * as v from 'valibot'
+import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
 
 const phone = v.pipe(
@@ -10,7 +11,7 @@ const startParams = v.variant(
 	'method',
 	[v.object({ method: v.literal('qr') }), v.object({ method: v.literal('code'), phone })],
 	'method must be "qr" or "code"',
-)
+) satisfies v.GenericSchema<unknown, StartInput>
 
 export const authCommands = {
 	'auth.start': defineCommand({

@@ -1,8 +1,6 @@
 import makeWASocket, { fetchLatestWaWebVersion } from 'baileys'
-import type { AuthenticationState, BaileysEventMap } from 'baileys'
+import type { AuthenticationState, BaileysEventMap, WAVersion } from 'baileys'
 import { describeError } from './errors'
-
-export type WaVersion = [number, number, number]
 
 type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
 
@@ -26,7 +24,7 @@ export interface WaSocket { // the part of a Baileys socket the session drives, 
 }
 
 type CreatedSocket =
-	| { ok: true; socket: WaSocket; version: WaVersion }
+	| { ok: true; socket: WaSocket; version: WAVersion }
 	| { ok: false; stage: 'version' | 'socket'; error: string }
 
 export type CreateSocket = (auth: AuthenticationState, signal: AbortSignal) => Promise<CreatedSocket> // builds no socket once signal is aborted
@@ -39,13 +37,13 @@ export function endSocket(socket: WaSocket): void {
 
 export const VERSION_CACHE_MS = 10 * 60_000
 
-let cachedVersion: { version: WaVersion; fetchedAt: number } | undefined
+let cachedVersion: { version: WAVersion; fetchedAt: number } | undefined
 
 export function forgetWaVersion(): void {
 	cachedVersion = undefined
 }
 
-export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; version: WaVersion } | { ok: false; error: string }> {
+export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; version: WAVersion } | { ok: false; error: string }> {
 	if (cachedVersion && Date.now() - cachedVersion.fetchedAt < VERSION_CACHE_MS) return { ok: true, version: cachedVersion.version }
 	try {
 		const latest = await fetchLatestWaWebVersion({ signal })

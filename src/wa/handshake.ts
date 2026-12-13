@@ -1,11 +1,10 @@
 import { initAuthCreds } from 'baileys'
-import type { SignalDataTypeMap, SignalKeyStore } from 'baileys'
+import type { SignalDataTypeMap, SignalKeyStore, WAVersion } from 'baileys'
 import { describeError } from './errors'
 import { createWaSocket } from './socket-options'
-import type { WaVersion } from './socket-options'
 
 export type HandshakeResult =
-	| { ok: true; waVersion: WaVersion; ms: number }
+	| { ok: true; waVersion: WAVersion; ms: number }
 	| { ok: false; stage: 'version' | 'socket' | 'closed' | 'timeout'; error: string; ms: number }
 
 function memoryKeyStore(): SignalKeyStore {

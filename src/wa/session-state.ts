@@ -1,10 +1,13 @@
 import * as v from 'valibot'
 
-export type SessionState =
-	| { kind: 'unpaired' }
-	| { kind: 'pairing'; method: 'qr' | 'code'; startedAt: number; jid?: string } // jid is set once the phone accepts
-	| { kind: 'paired'; jid: string; pairedAt: number }
-	| { kind: 'revoked'; reason: string; revokedAt: number }
+const storedState = v.variant('kind', [
+	v.object({ kind: v.literal('unpaired') }),
+	v.object({ kind: v.literal('pairing'), method: v.picklist(['qr', 'code']), startedAt: v.number(), jid: v.optional(v.string()) }), // jid is set once the phone accepts
+	v.object({ kind: v.literal('paired'), jid: v.string(), pairedAt: v.number() }),
+	v.object({ kind: v.literal('revoked'), reason: v.string(), revokedAt: v.number() }),
+])
+
+export type SessionState = v.InferOutput<typeof storedState>
 
 export type SessionEvent =
 	| { type: 'pairing_started'; method: 'qr' | 'code'; at: number }
@@ -49,14 +52,6 @@ export function encodeState(state: SessionState): StoredState {
 	return { state: kind, detail: Object.keys(rest).length > 0 ? JSON.stringify(rest) : null }
 }
 
-const storedState = v.variant('kind', [
-	v.object({ kind: v.literal('unpaired') }),
-	v.object({ kind: v.literal('pairing'), method: v.picklist(['qr', 'code']), startedAt: v.number(), jid: v.optional(v.string()) }),
-	v.object({ kind: v.literal('paired'), jid: v.string(), pairedAt: v.number() }),
-	v.object({ kind: v.literal('revoked'), reason: v.string(), revokedAt: v.number() }),
-])
-
-// Anything unrecognised decodes to unpaired, so a damaged row cannot wedge the object.
 export function decodeState({ state, detail }: StoredState): SessionState {
 	let fields: unknown
 	try {
@@ -65,5 +60,5 @@ export function decodeState({ state, detail }: StoredState): SessionState {
 		return UNPAIRED
 	}
 	const parsed = v.safeParse(storedState, typeof fields === 'object' ? { ...fields, kind: state } : undefined)
-	return parsed.success ? parsed.output : UNPAIRED
+	return parsed.success ? parsed.output : UNPAIRED // a damaged row cannot wedge the object
 }
