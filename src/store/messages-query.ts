@@ -1,6 +1,6 @@
 // The row scanning and query building that messages.go, search.go and starred.go share.
 // Columns carry aliases because rows arrive keyed by name; Go scans the same columns by position.
-import type { Row, SqlBinding, StoreDb } from './db'
+import { inList, type Row, type SqlBinding, type StoreDb } from './db'
 import { attachMessageDiagnostics } from './message-diagnostics'
 import { attachMessageMentions } from './mentions'
 import type { Button, Message } from './types'
@@ -158,8 +158,10 @@ export function appendStringFilter(q: Query, column: string, value: string, valu
 	if (filterValues.length === 0) return
 	if (filterValues.length === 1) {
 		q.sql += ` AND ${column} = ?`
-	} else {
-		q.sql += ` AND ${column} IN (${filterValues.map(() => '?').join(',')})`
+		q.args.push(...filterValues)
+		return
 	}
-	q.args.push(...filterValues)
+	const list = inList(column, filterValues)
+	q.sql += ` AND ${list.sql}`
+	q.args.push(...list.args)
 }

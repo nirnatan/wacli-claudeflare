@@ -1,6 +1,6 @@
 // Port of wacli's internal/store/unread.go.
 import { setChatUnread } from './chats'
-import type { SqlBinding, StoreDb } from './db'
+import { inList, type SqlBinding, type StoreDb } from './db'
 import { uniqueNonEmptyStrings } from './messages-query'
 import { boolToInt, trimSpace, unixOf } from './util'
 
@@ -28,8 +28,9 @@ export function clearUnreadThrough(db: StoreDb, jid: string, through: Date | nul
 	let boundary = '0'
 	const ids = uniqueNonEmptyStrings(idsArg)
 	if (ids.length > 0) {
-		boundary = `(SELECT COALESCE(MAX(rowid),0) FROM messages WHERE chat_jid = ? AND ts = ? AND msg_id IN (${ids.map(() => '?').join(',')}))`
-		args.push(jid, unixOf(through), ...ids)
+		const list = inList('msg_id', ids)
+		boundary = `(SELECT COALESCE(MAX(rowid),0) FROM messages WHERE chat_jid = ? AND ts = ? AND ${list.sql})`
+		args.push(jid, unixOf(through), ...list.args)
 	}
 	args.push(jid, boolToInt(preserveMarker), jid)
 	db.run(

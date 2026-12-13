@@ -1,6 +1,6 @@
 // Port of wacli's internal/store/messages.go.
 import { recordChatArchiveIncoming } from './chat-archive'
-import type { SqlBinding, StoreDb } from './db'
+import { inList, type SqlBinding, type StoreDb } from './db'
 import { NoRowsError } from './errors'
 import { storeMessageMentions } from './mentions'
 import {
@@ -318,12 +318,13 @@ export function listMessages(db: StoreDb, p: ListMessagesParams, key: MessagePag
 	const q: Query = { sql: `SELECT ${messageSelectColumns('')}${LIST_FROM}`, args: [] }
 	const chats = uniqueNonEmptyStrings([p.chatJID ?? '', ...(p.chatJIDs ?? [])])
 	if (chats.length > 1) {
-		// One chat under several JIDs: take each JID's first rows through idx_messages_chat_ts and order only those.
-		const parts = chats.map((chat) => {
-			q.args.push(chat, ...filter.args, limit)
-			return `SELECT rid FROM (SELECT m.rowid AS rid${LIST_FROM} AND m.chat_jid = ?${filter.sql}${order} LIMIT ?)`
-		})
-		q.sql += ` AND m.rowid IN (${parts.join(' UNION ALL ')})`
+		// Go's UNION ALL of one subquery per JID, run one by one: Durable Object SQLite caps a compound SELECT at 5 terms.
+		const rowids = chats.flatMap((chat) =>
+			db.query(`SELECT m.rowid AS rid${LIST_FROM} AND m.chat_jid = ?${filter.sql}${order} LIMIT ?`, [chat, ...filter.args, limit], (r) => r.int('rid')),
+		)
+		const list = inList('m.rowid', rowids)
+		q.sql += ` AND ${list.sql}`
+		q.args.push(...list.args)
 	} else {
 		appendStringFilter(q, 'm.chat_jid', p.chatJID ?? '', p.chatJIDs ?? [])
 		q.sql += filter.sql
