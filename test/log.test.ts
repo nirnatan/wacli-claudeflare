@@ -24,35 +24,55 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
+const HEX_TOKEN = 'a3f9'.repeat(16)
+const KEY = 'q83vEjRWeJq8ze8SNFZ4mrzN7xI0VniavM3vEjRWeJo='
+
 describe('redact', () => {
+	it.each([
+		['a JID', 'no session for 15550001111:7@s.whatsapp.net here', 'no session for <jid> here'],
+		['a group JID with letters', 'left 120363-abc.def@g.us', 'left <jid>'],
+		['a LID JID', 'mapped 81234@lid', 'mapped <jid>'],
+		['a run of 7 or more digits', 'phone 972501234567, port 8080, 1234567', 'phone <digits>, port 8080, <digits>'],
+		['a number with spaces', 'phone +972 50 123 4567 failed', 'phone <digits> failed'],
+		['a number with hyphens', 'phone 972-50-123-4567 failed', 'phone <digits> failed'],
+		['a number with dots', 'phone 972.50.123.4567 failed', 'phone <digits> failed'],
+		['a number with parentheses', 'phone +972 (50) 123-4567 failed', 'phone <digits> failed'],
+		['a pairing code', 'code K7M2Q9XZ issued', 'code <code> issued'],
+		['a pairing code with a hyphen', 'code ABCD-EFGH issued', 'code <code> issued'],
+		['QR text', `qr 2@AbCdEfGhIjKlMnOp12,${KEY},${KEY}`, 'qr 2@<secret>,<secret>,<secret>'],
+		['a hex bearer token', `Bearer ${HEX_TOKEN} rejected`, 'Bearer <secret> rejected'],
+		['base64 key material in a JSON parse error', `Unexpected token in JSON at "{"noiseKey":"${KEY}"`, 'Unexpected token in JSON at "{"noiseKey":"<secret>"'],
+		['short digit groups', 'version 2.3000.1, code 123456', 'version 2.3000.1, code 123456'],
+		['text with nothing to mask', 'could not fetch the WhatsApp Web version: sw.js unavailable', 'could not fetch the WhatsApp Web version: sw.js unavailable'],
+	])('masks %s', (_case, input, output) => {
+		expect(redact(input)).toBe(output)
+	})
+
 	it.each(['s.whatsapp.net', 'c.us', 'g.us', 'lid', 'hosted', 'hosted.lid', 'broadcast', 'newsletter', 'bot'])('masks a JID ending in @%s', (server) => {
 		expect(redact(`no session for 15550001111:7@${server} here`)).toBe('no session for <jid> here')
 	})
 
-	it('masks a JID that carries letters and a group id', () => {
-		expect(redact('left 120363-abc.def@g.us')).toBe('left <jid>')
-	})
-
-	it('masks runs of 7 or more digits and keeps shorter ones', () => {
-		expect(redact('phone 972501234567, code 123456, port 8080, 1234567')).toBe('phone <digits>, code 123456, port 8080, <digits>')
-	})
-
-	it('leaves text without either pattern as it is', () => {
-		expect(redact('could not fetch the WhatsApp Web version: sw.js unavailable')).toBe('could not fetch the WhatsApp Web version: sw.js unavailable')
-	})
-
 	it('cuts a long message and marks the cut', () => {
-		const cut = redact('x'.repeat(MAX_MESSAGE_LENGTH + 50))
-		expect(cut).toBe(`${'x'.repeat(MAX_MESSAGE_LENGTH)}…`)
+		expect(redact('x '.repeat(MAX_MESSAGE_LENGTH))).toBe(`${'x '.repeat(MAX_MESSAGE_LENGTH / 2)}…`)
 	})
 
 	it('keeps a message of exactly the limit whole', () => {
-		expect(redact('y'.repeat(MAX_MESSAGE_LENGTH))).toHaveLength(MAX_MESSAGE_LENGTH)
+		expect(redact('y '.repeat(MAX_MESSAGE_LENGTH / 2))).toHaveLength(MAX_MESSAGE_LENGTH)
 	})
 
 	it('masks before cutting, so a JID on the boundary leaves no piece of it', () => {
-		const text = `${'z'.repeat(MAX_MESSAGE_LENGTH - 6)} 15550001111@s.whatsapp.net`
-		expect(redact(text)).toBe(`${'z'.repeat(MAX_MESSAGE_LENGTH - 6)} <jid>`)
+		const text = `${'z '.repeat(MAX_MESSAGE_LENGTH / 2 - 3)} 15550001111@s.whatsapp.net`
+		expect(redact(text)).toBe(`${'z '.repeat(MAX_MESSAGE_LENGTH / 2 - 3)} <jid>`)
+	})
+
+	it.each([
+		['word characters with no @', 'a'.repeat(100_000)],
+		['digit groups', '1 '.repeat(50_000)],
+		['near-JIDs', 'a.b:c-'.repeat(16_000) + '@x'],
+	])('finishes 100,000 characters of %s quickly', (_case, text) => {
+		const startedAt = performance.now()
+		redact(text)
+		expect(performance.now() - startedAt).toBeLessThan(20)
 	})
 })
 

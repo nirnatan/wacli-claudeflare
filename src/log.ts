@@ -18,14 +18,20 @@ export type LogLine = (
 ) & { account: string; durationMs: number } & Outcome
 
 export const MAX_MESSAGE_LENGTH = 200
+const SCAN_LENGTH = 1_000
 
-const JID = /[\w.:-]+@(?:s\.whatsapp\.net|c\.us|g\.us|lid|hosted(?:\.lid)?|broadcast|newsletter|bot)\b/gi
-const DIGIT_RUN = /\d{7,}/g
+// Each pattern starts only where its run starts (the lookbehind), so a long run is scanned once, not once per position.
+const MASKS: [RegExp, (match: string) => string][] = [
+	[/(?<![\w.:-])[\w.:-]+@(?:s\.whatsapp\.net|c\.us|g\.us|lid|hosted(?:\.lid)?|broadcast|newsletter|bot)\b/gi, () => '<jid>'],
+	[/(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{16,}/g, () => '<secret>'], // hex or base64: tokens, keys, QR text
+	[/\+?\(?\d+(?:[ .()-]{1,3}\d+)*/g, (match) => (match.replace(/\D/g, '').length >= 7 ? '<digits>' : match)], // phone numbers, with or without separators
+	[/(?<![A-Za-z0-9-])[A-Z0-9]{4}-?[A-Z0-9]{4}(?![A-Za-z0-9-])/g, () => '<code>'], // pairing codes
+]
 
-/** Error text can quote input or come from Baileys, so it is masked and cut before it is logged. */
+/** Masks what a line must never carry, then cuts to `MAX_MESSAGE_LENGTH`. Only the first `SCAN_LENGTH` characters are read. */
 export function redact(text: string): string {
-	const masked = text.replace(JID, '<jid>').replace(DIGIT_RUN, '<digits>')
-	return masked.length > MAX_MESSAGE_LENGTH ? `${masked.slice(0, MAX_MESSAGE_LENGTH)}…` : masked
+	const masked = MASKS.reduce((current, [pattern, mask]) => current.replace(pattern, mask), text.slice(0, SCAN_LENGTH))
+	return masked.length > MAX_MESSAGE_LENGTH || text.length > SCAN_LENGTH ? `${masked.slice(0, MAX_MESSAGE_LENGTH)}…` : masked
 }
 
 /** The one place a line is written. A failure goes to `console.error` so Workers Logs shows it at error level. */
