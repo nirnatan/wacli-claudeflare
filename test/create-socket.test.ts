@@ -1,4 +1,5 @@
-import { initAuthCreds } from 'baileys'
+import { Buffer } from 'node:buffer'
+import { derivePairingCodeKey, initAuthCreds } from 'baileys'
 import type { AuthenticationState } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWaSocket, forgetWaVersion } from '../src/wa/socket-options'
@@ -51,6 +52,14 @@ describe('createWaSocket', () => {
 			throw new Error('bad config')
 		})
 		expect(await createWaSocket(auth(), live())).toEqual({ ok: false, stage: 'socket', error: 'bad config' })
+	})
+
+	it("lets Baileys derive the pairing-code key above Cloudflare's PBKDF2 cap", async () => {
+		serve(SW_JS)
+		makeWASocket.mockReturnValue({})
+		await createWaSocket(auth(), live())
+		const key = await derivePairingCodeKey('ABCD1234', Buffer.alloc(32, 7))
+		expect(key.toString('hex')).toBe('3c9fb561c662b502ca2b9133821b6312ee08f3f57ade2b5e4c15434344af0a36')
 	})
 
 	it('gives Baileys a logger that stays silent at every level', async () => {

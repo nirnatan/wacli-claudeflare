@@ -1,10 +1,11 @@
 import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
 import type { AuthenticationState, BaileysEventMap, WAVersion } from 'baileys'
 import { describeError } from './errors'
+import { installPbkdf2Shim } from './pbkdf2-shim'
 
 type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
 
-const silentLogger: BaileysLogger = {
+export const silentLogger: BaileysLogger = {
 	level: 'silent',
 	child: () => silentLogger,
 	trace() {},
@@ -52,6 +53,7 @@ export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; 
 }
 
 export const createWaSocket: CreateSocket = async (auth, signal) => {
+	installPbkdf2Shim() // Baileys' pairing code needs PBKDF2 above Cloudflare's iteration cap
 	const latest = await latestWaVersion(signal)
 	if (!latest.ok) return { ok: false, stage: 'version', error: latest.error }
 	const { version } = latest
