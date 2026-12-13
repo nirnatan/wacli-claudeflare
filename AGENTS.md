@@ -15,7 +15,8 @@ A port of [wacli](https://github.com/openclaw/wacli) (Go, pinned at commit `78c5
 | Path | What lives there |
 |---|---|
 | `src/gateway.ts` | The Worker entry point: bearer auth and routes. It hands `/ui` and `/ui/*` to the pairing pages. |
-| `src/account.ts` | The `Account` Durable Object. `execute(name, params)` runs a command. |
+| `src/account.ts` | The `Account` Durable Object. `execute(name, params)` runs a command and logs it. |
+| `src/log.ts` | The one writer of log lines, and the redaction of their messages. See "Logging" below. |
 | `src/commands/` | The public API. `defineCommand` pairs a valibot schema with a `run` function. `registry.ts` lists every command. |
 | `src/ui/` | The server-rendered pairing pages. See "The pairing pages" below. |
 | `src/http.ts`, `src/account-name.ts` | Rules shared by the API and the pages: token comparison, failure-to-status mapping, the account-name rule. |
@@ -74,7 +75,7 @@ node --test "scripts/*.test.mjs" "tools/fixtures/*.test.mjs"
 - `wrangler dev` watches `src/`. A build step that rewrites a file under `src/` on every run makes it rebuild forever. `scripts/extract-wasm.mjs` writes a file only when its content changed.
 - `npm run lint` needs `worker-configuration.d.ts`, which `wrangler types` generates. The script runs it first, so lint works on a fresh checkout.
 - The first request in a test file cold-starts the Worker. On CI, with several test projects in parallel, that took more than the default 5 seconds. The gateway project has a 30-second timeout for this reason. Set a timeout on the project, not on the command line, or it overrides every project.
-- `console.log` inside `runInDurableObject` does not reach the test output. To inspect a value, return it and assert on it.
+- `console.log` inside `runInDurableObject` does not reach the test output. To inspect a value, return it and assert on it. A `vi.spyOn(console, ...)` does see calls made inside the object, which is how `captureLogs` in `test/helpers.ts` reads the log lines. The lines never print in the test run, so nothing is silenced.
 - `npm test` can print "Network connection lost" from the shim test that dials a closed port. That is expected.
 
 **Deploys.** Cloudflare Workers Builds deploys `main` to production on every merge and builds a preview for every pull request. The Worker requires the `API_TOKEN` secret and fails closed without it. Before the first deploy of any Worker name, run `wrangler deployments list` to check that the name is not already in use.
@@ -165,6 +166,20 @@ The store is checked against wacli's real Go code, not against a description of 
 - For every incoming message except a newsletter's, a receipt of type `inactive`: `lib/Socket/messages-recv.js` lines 1413 to 1417. `sendActiveReceipts` starts `false` (line 39) and follows the service's own presence (`isOnline`, emitted at `chats.js` line 611 and read at line 1664), so with presence `unavailable` it stays `false`. A message from the owner's other devices gets type `sender`, and a history message also gets `hist_sync` (line 1422).
 
 So while it is connected, WhatsApp is told that incoming messages were delivered to this device, and senders may see them as delivered. The page says so. Whether those receipts can be withheld in read-only mode without breaking delivery is an open question for the ingest pull request in `PLAN.md`. A misclassified command can still reach a socket that sends, because commands get the same session in both modes. `PLAN.md` carries that to the send pull request.
+
+## Logging
+
+The service runs unattended, so a failure or a slow run has to show in Workers Logs without being reproduced. `wrangler.jsonc` sets `observability.enabled`.
+
+- **The rule.** Every command, every connection attempt, and later every sync and alarm run writes one line through `src/log.ts`, and nothing else writes a line. A new path that does not log is sent back in review. A new kind is a new member of `LogLine`, so a line can only carry the fields its kind declares.
+- **Where each line comes from.** `Account.execute` wraps every command, so a command cannot skip its line, and an unexpected throw is folded into that one line. `Connection` writes a `connect` line when an attempt ends (`#finish`, or the `#open` failure path). `Account.handshake` writes a `connect` line named `handshake`.
+- **Fields.** `kind` (`command` or `connect`), `name`, `account`, `outcome` (`ok` or `error`), `durationMs`, and on failure `error: { code, message }`. A `connect` line adds `ending`: `closed`, `loggedOut`, `restartRequired`, `failed` or `cancelled`. Its `durationMs` is the time until the socket opened, or until the attempt ended if it never did. An attempt that never opened is an error, except `restartRequired`, the reconnect WhatsApp asks for after a pairing.
+- **Failures use `console.error`, successes `console.log`.** Cloudflare's Issues view treats error-level logs as failures. One object per line, because Workers Logs indexes an object's fields and stores a string as one message.
+- **Never logged:** tokens, credentials, auth state, message bodies, JIDs, phone numbers, command parameters and results, pairing codes, QR text. The line type has no field for them. Error messages are the one free-text field, since they can quote input or come from Baileys, so `log` passes each through `redact`: it masks JIDs and any run of 7 or more digits and cuts to 200 characters. The account name is logged as it is, so do not name an account after a phone number.
+- **The account name** comes from `ctx.id.name`, which is set when the object is reached by `getByName`. `test/log.test.ts` proves it. An object reached any other way logs as `unnamed`.
+- **What Cloudflare already logs.** Each invocation gets an invocation log with the URL path, method, status and wall time (`$workers.wallTimeMs`). Do not add a per-request line in `src/gateway.ts`. Source: https://developers.cloudflare.com/workers/observability/logs/workers-logs/
+- **Reading the lines.** In the dashboard, open the Worker, then Observability, and filter on `kind`, `outcome` or `error.code`. From a terminal: `npx wrangler tail wacli-claudeflare --format json`. Workers Logs keeps lines for at most 7 days.
+- **Tests.** `captureLogs` in `test/helpers.ts` collects the lines. Restore with `vi.restoreAllMocks()`.
 
 ## Testing lessons
 
