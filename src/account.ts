@@ -19,7 +19,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
-		this.session = new Session(new AuthStore(ctx.storage))
+		this.session = new Session(new AuthStore(ctx.storage), (auth, signal) => this.createSocket(auth, signal))
 	}
 
 	handshake(): Promise<HandshakeResult> {

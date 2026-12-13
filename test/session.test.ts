@@ -104,6 +104,7 @@ describe('pairing', () => {
 			await flush()
 			wa.last.offerQr('ref-1')
 			expect(await started).toEqual({ method: 'code', code: 'ABCD1234' })
+			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'pairing', method: 'code', startedAt: expect.any(Number) }, code: 'ABCD1234' })
 			wa.last.offerQr('ref-2')
 			expect(wa.last.calls.filter((call) => call.startsWith('code:'))).toEqual([`code:${PHONE}`])
 
