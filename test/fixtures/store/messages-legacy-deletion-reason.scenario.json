@@ -1,0 +1,19 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","Alice","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"R1","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:00:00Z","text":"t-R1"}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"R2","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:01:00Z","text":"t-R2"}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"R3","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:02:00Z","text":"t-R3"}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"R4","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:03:00Z","text":"t-R4"}]},
+ {"method":"$exec","args":["UPDATE messages SET deleted_at = ?, deletion_reason = ? WHERE chat_jid = ? AND msg_id = ?",[1767312000,"  \t","111@s.whatsapp.net","R1"]]},
+ {"method":"$exec","args":["UPDATE messages SET deleted_at = ?, deletion_reason = NULL WHERE chat_jid = ? AND msg_id = ?",[1767312000,"111@s.whatsapp.net","R2"]]},
+ {"method":"$exec","args":["UPDATE messages SET deleted_at = ?, deletion_reason = ? WHERE chat_jid = ? AND msg_id = ?",[1767312000,"","111@s.whatsapp.net","R3"]]},
+ {"method":"$exec","args":["UPDATE messages SET deleted_at = ?, deletion_reason = ? WHERE chat_jid = ? AND msg_id = ?",[1767312000,"revoked-by-sender","111@s.whatsapp.net","R4"]]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","R1"]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","R2"]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","R3"]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","R4"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","R1"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","R2"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","R3"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","R4"]}
+]

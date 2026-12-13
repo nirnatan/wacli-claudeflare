@@ -1,0 +1,1474 @@
+{
+ "generatedAt": 1797168719,
+ "results": [
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "GetOldestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "sql: no rows in result set"
+  },
+  {
+   "method": "GetOldestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "chat JID is required"
+  },
+  {
+   "method": "GetLatestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "chat JID is required"
+  },
+  {
+   "method": "GetNextMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "chat JID is required"
+  },
+  {
+   "method": "GetLatestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "sql: no rows in result set"
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "UpsertMessage",
+   "returns": []
+  },
+  {
+   "method": "GetOldestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "111@s.whatsapp.net",
+     "FromMe": false,
+     "MsgID": "c0",
+     "SenderJID": "111@s.whatsapp.net",
+     "SenderName": "",
+     "Timestamp": "2026-01-02T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "GetLatestMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "111@s.whatsapp.net",
+     "FromMe": false,
+     "MsgID": "c5",
+     "SenderJID": "111@s.whatsapp.net",
+     "SenderName": "",
+     "Timestamp": "2026-01-02T04:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "GetNextMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "111@s.whatsapp.net",
+     "FromMe": false,
+     "MsgID": "c3",
+     "SenderJID": "111@s.whatsapp.net",
+     "SenderName": "",
+     "Timestamp": "2026-01-02T02:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "GetNextMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "111@s.whatsapp.net",
+     "FromMe": false,
+     "MsgID": "c4",
+     "SenderJID": "111@s.whatsapp.net",
+     "SenderName": "",
+     "Timestamp": "2026-01-02T03:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "GetNextMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "sql: no rows in result set"
+  },
+  {
+   "method": "GetNextMessageInfo",
+   "returns": [
+    {
+     "ChatJID": "",
+     "FromMe": false,
+     "MsgID": "",
+     "SenderJID": "",
+     "SenderName": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "sql: no rows in result set"
+  },
+  {
+   "method": "MessageContext",
+   "returns": [
+    [
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c1",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "Alice",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c1",
+      "Timestamp": "2026-01-02T01:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": true,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c2",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c2",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c3",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c3",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c5",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c5",
+      "Timestamp": "2026-01-02T04:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "MessageContext",
+   "returns": [
+    [
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c3",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c3",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "MessageContext",
+   "returns": [
+    [
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c0",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c0",
+      "Timestamp": "2026-01-02T00:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c1",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "Alice",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c1",
+      "Timestamp": "2026-01-02T01:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": true,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c2",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c2",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c3",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c3",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c5",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c5",
+      "Timestamp": "2026-01-02T04:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "MessageContext",
+   "returns": [
+    [
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c3",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c3",
+      "Timestamp": "2026-01-02T02:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": "2026-01-02T03:00:00Z",
+      "DeletedForMe": true,
+      "DeletionReason": "whatsapp-delete-for-me",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c4",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c4 deleted",
+      "Timestamp": "2026-01-02T03:00:00Z"
+     },
+     {
+      "Buttons": null,
+      "ChatJID": "111@s.whatsapp.net",
+      "ChatName": "Alice",
+      "DeletedAt": null,
+      "DeletedForMe": false,
+      "DeletionReason": "",
+      "DeliveredTo": 0,
+      "Diagnostic": null,
+      "DirectPath": "",
+      "DisplayText": "",
+      "DownloadedAt": "0001-01-01T00:00:00Z",
+      "Edited": false,
+      "Filename": "",
+      "ForwardingScore": 0,
+      "FromMe": false,
+      "IsForwarded": false,
+      "LocalPath": "",
+      "MediaCaption": "",
+      "MediaType": "",
+      "MentionedJIDs": null,
+      "MimeType": "",
+      "MsgID": "c5",
+      "PayloadPurgedAt": null,
+      "QuotedMsgID": "",
+      "QuotedSenderJID": "",
+      "QuotedSenderName": "",
+      "QuotedText": "",
+      "ReactionEmoji": "",
+      "ReactionToID": "",
+      "ReadBy": 0,
+      "Revoked": false,
+      "SenderJID": "111@s.whatsapp.net",
+      "SenderName": "",
+      "Snippet": "",
+      "Starred": false,
+      "StarredAt": "0001-01-01T00:00:00Z",
+      "Text": "c5",
+      "Timestamp": "2026-01-02T04:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "MessageContext",
+   "returns": [
+    null
+   ],
+   "error": "sql: no rows in result set"
+  },
+  {
+   "method": "GetMessage",
+   "returns": [
+    {
+     "Buttons": null,
+     "ChatJID": "",
+     "ChatName": "",
+     "DeletedAt": null,
+     "DeletedForMe": false,
+     "DeletionReason": "",
+     "DeliveredTo": 0,
+     "Diagnostic": null,
+     "DirectPath": "",
+     "DisplayText": "",
+     "DownloadedAt": "0001-01-01T00:00:00Z",
+     "Edited": false,
+     "Filename": "",
+     "ForwardingScore": 0,
+     "FromMe": false,
+     "IsForwarded": false,
+     "LocalPath": "",
+     "MediaCaption": "",
+     "MediaType": "",
+     "MentionedJIDs": null,
+     "MimeType": "",
+     "MsgID": "",
+     "PayloadPurgedAt": null,
+     "QuotedMsgID": "",
+     "QuotedSenderJID": "",
+     "QuotedSenderName": "",
+     "QuotedText": "",
+     "ReactionEmoji": "",
+     "ReactionToID": "",
+     "ReadBy": 0,
+     "Revoked": false,
+     "SenderJID": "",
+     "SenderName": "",
+     "Snippet": "",
+     "Starred": false,
+     "StarredAt": "0001-01-01T00:00:00Z",
+     "Text": "",
+     "Timestamp": "0001-01-01T00:00:00Z"
+    }
+   ],
+   "error": "sql: no rows in result set"
+  }
+ ],
+ "tables": {
+  "app_state_full_sync_broken": [],
+  "app_state_recovery_intents": [],
+  "arrival_state": [
+   {
+    "floor": 0,
+    "id": 1
+   }
+  ],
+  "call_events": [],
+  "change_state": [
+   {
+    "floor": 0,
+    "id": 1,
+    "retained_count": 6,
+    "suppress": 0
+   }
+  ],
+  "chat_archive_setting": [],
+  "chats": [
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "111@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1767323045,
+    "muted_until": 0,
+    "name": "Alice",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   }
+  ],
+  "contact_aliases": [],
+  "contact_tags": [],
+  "contacts": [],
+  "group_member_labels": [],
+  "group_participants": [],
+  "groups": [],
+  "label_associations": [],
+  "labels": [],
+  "local_send_intents": [],
+  "message_arrivals": [
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c1",
+    "recorded_at": 1797168719,
+    "sequence": 1
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c2",
+    "recorded_at": 1797168719,
+    "sequence": 2
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c3",
+    "recorded_at": 1797168719,
+    "sequence": 3
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c4",
+    "recorded_at": 1797168719,
+    "sequence": 4
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c5",
+    "recorded_at": 1797168719,
+    "sequence": 5
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c0",
+    "recorded_at": 1797168719,
+    "sequence": 6
+   }
+  ],
+  "message_changes": [
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767315600,
+    "msg_id": "c1",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "upsert",
+    "reason": "",
+    "recorded_at": 1797168719,
+    "sequence": 1
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767319200,
+    "msg_id": "c2",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "upsert",
+    "reason": "",
+    "recorded_at": 1797168719,
+    "sequence": 2
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767319200,
+    "msg_id": "c3",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "upsert",
+    "reason": "",
+    "recorded_at": 1797168719,
+    "sequence": 3
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767322800,
+    "msg_id": "c4",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "delete",
+    "reason": "whatsapp-delete-for-me",
+    "recorded_at": 1797168719,
+    "sequence": 4
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767326400,
+    "msg_id": "c5",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "upsert",
+    "reason": "",
+    "recorded_at": 1797168719,
+    "sequence": 5
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "message_ts": 1767312000,
+    "msg_id": "c0",
+    "new_chat_jid": null,
+    "new_msg_id": null,
+    "operation": "upsert",
+    "reason": "",
+    "recorded_at": 1797168719,
+    "sequence": 6
+   }
+  ],
+  "message_diagnostics": [],
+  "message_edit_history": [],
+  "message_local_media_aliases": [],
+  "message_locations": [],
+  "message_mentions": [],
+  "message_origins": [
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c0"
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c1"
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c2"
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c3"
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c4"
+   },
+   {
+    "chat_jid": "111@s.whatsapp.net",
+    "local_send": 0,
+    "msg_id": "c5"
+   }
+  ],
+  "message_payload_purges": [],
+  "message_receipts": [],
+  "messages": [
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": null,
+    "deleted_for_me": 0,
+    "deletion_reason": null,
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 0,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c1",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 1,
+    "sender_jid": "111@s.whatsapp.net",
+    "sender_name": "Alice",
+    "text": "c1",
+    "ts": 1767315600
+   },
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": null,
+    "deleted_for_me": 0,
+    "deletion_reason": null,
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 1,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c2",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 2,
+    "sender_jid": null,
+    "sender_name": null,
+    "text": "c2",
+    "ts": 1767319200
+   },
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": null,
+    "deleted_for_me": 0,
+    "deletion_reason": null,
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 0,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c3",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 3,
+    "sender_jid": "111@s.whatsapp.net",
+    "sender_name": null,
+    "text": "c3",
+    "ts": 1767319200
+   },
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": 1767322800,
+    "deleted_for_me": 1,
+    "deletion_reason": "whatsapp-delete-for-me",
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 0,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c4",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 4,
+    "sender_jid": "111@s.whatsapp.net",
+    "sender_name": null,
+    "text": "c4 deleted",
+    "ts": 1767322800
+   },
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": null,
+    "deleted_for_me": 0,
+    "deletion_reason": null,
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 0,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c5",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 5,
+    "sender_jid": "111@s.whatsapp.net",
+    "sender_name": null,
+    "text": "c5",
+    "ts": 1767326400
+   },
+   {
+    "buttons": null,
+    "chat_jid": "111@s.whatsapp.net",
+    "chat_name": null,
+    "content_ts": 0,
+    "deleted_at": null,
+    "deleted_for_me": 0,
+    "deletion_reason": null,
+    "direct_path": null,
+    "display_text": null,
+    "downloaded_at": null,
+    "edited": 0,
+    "edited_ts": 0,
+    "file_enc_sha256": null,
+    "file_length": 0,
+    "file_sha256": null,
+    "filename": null,
+    "forwarding_score": 0,
+    "from_me": 0,
+    "is_forwarded": 0,
+    "local_path": null,
+    "media_caption": null,
+    "media_key": null,
+    "media_type": null,
+    "media_unavailable_at": null,
+    "mime_type": null,
+    "msg_id": "c0",
+    "payload_purged_at": null,
+    "quoted_msg_id": null,
+    "quoted_sender_jid": null,
+    "reaction_emoji": null,
+    "reaction_to_id": null,
+    "revoked": 0,
+    "rowid": 6,
+    "sender_jid": "111@s.whatsapp.net",
+    "sender_name": null,
+    "text": "c0",
+    "ts": 1767312000
+   }
+  ],
+  "messages_fts": [
+   {
+    "chat_name": "",
+    "display_text": "",
+    "filename": "",
+    "media_caption": "",
+    "sender_name": "",
+    "text": "c0"
+   },
+   {
+    "chat_name": "",
+    "display_text": "",
+    "filename": "",
+    "media_caption": "",
+    "sender_name": "Alice",
+    "text": "c1"
+   },
+   {
+    "chat_name": "",
+    "display_text": "",
+    "filename": "",
+    "media_caption": "",
+    "sender_name": "",
+    "text": "c2"
+   },
+   {
+    "chat_name": "",
+    "display_text": "",
+    "filename": "",
+    "media_caption": "",
+    "sender_name": "",
+    "text": "c3"
+   },
+   {
+    "chat_name": "",
+    "display_text": "",
+    "filename": "",
+    "media_caption": "",
+    "sender_name": "",
+    "text": "c5"
+   }
+  ],
+  "poll_votes": [],
+  "polls": [],
+  "retrieval_state": [
+   {
+    "id": 1,
+    "last_sync_at": null,
+    "revision": 7,
+    "store_id": "<store_id>"
+   }
+  ],
+  "schema_migrations": [
+   {
+    "applied_at": 1767225600,
+    "name": "core schema",
+    "version": 1
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages display_text column",
+    "version": 2
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages fts",
+    "version": 3
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "groups left_at column",
+    "version": 4
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages forwarded columns",
+    "version": 5
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages reaction columns",
+    "version": 6
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "starred messages",
+    "version": 7
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages revoked column",
+    "version": 8
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages deleted_for_me column",
+    "version": 9
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat state columns",
+    "version": 10
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group hierarchy columns",
+    "version": 11
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "contacts system_name column",
+    "version": 12
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages buttons column",
+    "version": 13
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "polls and poll_votes",
+    "version": 14
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "call events",
+    "version": 15
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages edited columns",
+    "version": 16
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "status messages",
+    "version": 17
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat unread count column",
+    "version": 18
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages quoted columns",
+    "version": 19
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages media_unavailable_at column",
+    "version": 20
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message tombstone metadata",
+    "version": 21
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message local media aliases",
+    "version": 22
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery markers",
+    "version": 23
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery intents",
+    "version": 24
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message locations",
+    "version": 25
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message identity indexes and selective fts updates",
+    "version": 26
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "repair placeholder chat activity",
+    "version": 27
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "unavailable app state keys",
+    "version": 28
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipts",
+    "version": 29
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "retrieval identity, revision and sync state",
+    "version": 30
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "content-free message change journal",
+    "version": 31
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipt retrieval revisions",
+    "version": 32
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered chat auto-unarchive",
+    "version": 33
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message content freshness timestamp",
+    "version": 40
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "observed WhatsApp Lists",
+    "version": 41
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group member labels",
+    "version": 42
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message diagnostics",
+    "version": 43
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered message mentions",
+    "version": 44
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message edit history",
+    "version": 45
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message arrival journal and send provenance",
+    "version": 46
+   }
+  ],
+  "starred": [],
+  "status_messages": [],
+  "unavailable_app_state_keys": []
+ }
+}

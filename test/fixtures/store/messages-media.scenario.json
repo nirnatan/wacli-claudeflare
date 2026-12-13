@@ -1,0 +1,10 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","A","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"I1","timestamp":"2026-01-02T03:00:00Z","mediaType":"image","directPath":"/a","mediaKey":"AQID"}]},
+ {"method":"MessageLocalMediaPaths","args":["111@s.whatsapp.net","I1"]},
+ {"method":"MessageLocalMediaPaths","args":["111@s.whatsapp.net","none"]},
+ {"method":"ClearMessageLocalMedia","args":[" 111@s.whatsapp.net "," I1 "]},
+ {"method":"ClearMessageLocalMedia","args":["111@s.whatsapp.net","none"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"I2","timestamp":"2026-01-02T03:00:00Z","mediaType":"image","mediaKey":"","fileSHA256":"","fileLength":0}]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","I2"]}
+]

@@ -1,0 +1,19 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","Alice","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"P1","senderJID":"222@s.whatsapp.net","senderName":"Bob","timestamp":"2026-01-02T03:00:00Z","text":"secret","mediaType":"image","mediaKey":"AQID","fileSHA256":"AQID","fileEncSHA256":"AQID","fileLength":9,"filename":"a.jpg","isForwarded":true,"forwardingScore":3,"buttons":[{"type":"t"}]}]},
+ {"method":"SetStarred","args":[{"chatJID":"111@s.whatsapp.net","msgID":"P1","starred":true,"starredAt":"2026-01-02T03:30:00Z"}]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","P1"]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","missing"]},
+ {"method":"PurgeMessage","args":["",""]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net"," "]},
+ {"method":"MarkMessageRevoked","args":["111@s.whatsapp.net","P1"]},
+ {"method":"PurgeMessage","args":[" 111@s.whatsapp.net "," P1 "]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","P1"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","P1"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"P1","timestamp":"2026-01-02T03:00:00Z","text":"resurrect"}]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","P1"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"P2","timestamp":"2026-01-02T04:00:00Z","text":"explicit","deletedAt":"2026-01-02T05:00:00Z","deletionReason":""}]},
+ {"method":"PurgeMessage","args":["111@s.whatsapp.net","P2"]},
+ {"method":"ListStarredMessages","args":[{}]},
+ {"method":"CountMessages","args":[]}
+]

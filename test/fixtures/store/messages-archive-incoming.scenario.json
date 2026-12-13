@@ -1,0 +1,9 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","Alice","2026-01-02T03:04:05Z"]},
+ {"method":"SetChatArchived","args":["111@s.whatsapp.net",true]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"in1","senderJID":"111@s.whatsapp.net","timestamp":"2026-01-02T08:00:00Z","text":"in1","archiveIncoming":true,"archiveObservedMS":1767340800500,"archiveSettingObservedMS":7}]},
+ {"method":"GetChat","args":["111@s.whatsapp.net"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"","msgID":"nochat","senderJID":"111@s.whatsapp.net","timestamp":"2026-01-02T09:00:00Z","text":"no chat","archiveIncoming":true,"archiveObservedMS":1767344400500}]},
+ {"method":"GetChat","args":["111@s.whatsapp.net"]},
+ {"method":"CountMessages","args":[]}
+]
