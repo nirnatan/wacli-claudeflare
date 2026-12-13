@@ -26,7 +26,7 @@ A WhatsApp service on a Cloudflare Worker, built on Baileys from npm, with REST 
 | `test/` | Vitest tests that run inside workerd. |
 | `scripts/` | Build scripts and their `node:test` tests. |
 
-At this commit, command calls use one RPC route: `POST /v1/accounts/:account/commands/:name`. The registry holds `auth.start`, `auth.status`, and `auth.logout`. `PLAN.md` replaces the RPC route with REST routes in PR 4, one route per command, with no aim of matching wacli's commands. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`, a diagnostic that completes a handshake and self-tests the pairing-code key. Store methods are never exposed directly.
+At this commit, command calls use one RPC route: `POST /v1/accounts/:account/commands/:name`. The registry holds `auth.start`, `auth.status`, and `auth.logout`. `PLAN.md` replaces the RPC route with REST routes in PR 4, one route per command, with no aim of matching wacli's commands. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`, a diagnostic that completes a handshake and self-tests the pairing-code key.
 
 ## The gate
 
@@ -65,9 +65,9 @@ node --test "scripts/*.test.mjs"
 - A compound `SELECT` takes at most 5 terms. Do not build `UNION ALL` from a list. A query over several chats runs one limited query per chat and joins the row ids with `inList`.
 - A JavaScript number binds as `REAL`, not `INTEGER`.
 - An expression column without an alias comes back keyed by its source text. Give expressions an alias.
-- Constraint failures carry a suffix such as `: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_FOREIGNKEY)`. Match on the start of the message, not the whole string.
+- A failed constraint's message is the engine's text followed by `: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`, for example `UNIQUE constraint failed: c.u: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)`. `_FOREIGNKEY` and `_NOTNULL` are the other extended codes seen. Match the extended code, not the whole string. Seen in the Workers test pool on 2026-12-13.
 
-**One database holds everything for an account.** `AuthStore` (`src/wa/auth-store.ts`) creates the auth tables (`auth_creds`, `signal_keys`, `session_meta`) in the account's database. The store's tables will live in that same database, so a test that counts tables must ignore the ones the auth store created.
+**One database holds everything for an account.** `AuthStore` (`src/wa/auth-store.ts`) creates the auth tables (`auth_creds`, `signal_keys`, `session_meta`) in the account's database. Nothing else creates tables today. The lean store (`PLAN.md`, PR 5) will put its tables in that same database, so a test that counts tables must ignore the ones the auth store created.
 
 **Tooling behaviour that is easy to trip over.**
 
@@ -126,7 +126,7 @@ A bump of Baileys reruns all four. The canary test catches a broken patch or a p
 
 ## Query lessons from the wacli port
 
-The port of wacli's Go store was removed after the owner chose Baileys with a lean store. It stays at commit `6d303bd` (`src/store/`, `tools/fixtures/`). Two lessons carry over.
+The port of wacli's Go store was removed after the owner chose Baileys with a lean store. It can be recovered from commit `6d303bd`, the last one that has it. Two lessons carry over.
 
 - A filter over several chats in one query read 180,008 rows where one query per chat read 900. Measure rows read before you merge queries.
 - A default page size needs a test with more rows than the default. A mutant that changed 50 to 51 passed until one existed.
