@@ -224,6 +224,7 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [ ] Unit: key store get, set, and delete round-trip. A crash between two key writes leaves both or neither.
 - [ ] Live: pair a secondary number. Redeploy. Pass: `auth status` still reports paired and the socket reconnects without a new QR.
 - [ ] Perf: none. Record `skip: no hot path`.
+- Note: a device paired before PR 5 does not receive WhatsApp's one-time history sync or its LID mappings, because the session sets `shouldSyncHistoryMessage` to skip them (Baileys warns about this in `Socket/socket.js`). Run the live pairing check with a number you can unlink and pair again later.
 
 ### PR 3: connection supervisor
 
@@ -234,6 +235,7 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [ ] Unit: the backoff sequence, and `ensureConnected()` called twice opens one socket.
 - [ ] Live: 24-hour soak with one deploy in the middle. Pass: the socket is open at every alarm except the one after the deploy, and a message sent to the account during the deploy gap arrives after reconnect. **If the socket cannot stay up, stop.**
 - [ ] Perf: metric is billed duration in GB-s per day from the dashboard. Expected about 10,800 for one object at 128 MB. Fails above 13,000, which would exceed the included 400,000 a month.
+- Note: commands should declare whether they need a live socket, so `Account.execute` connects once before running them. When the store is wired into the `Account`, the auth tables should join the store's schema step.
 
 ### PR 4: store
 
