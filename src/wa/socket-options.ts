@@ -37,15 +37,30 @@ export function endSocket(socket: WaSocket): void {
 	} catch {} // already torn down
 }
 
-export const createWaSocket: CreateSocket = async (auth, signal) => {
-	let version: WaVersion
+export const VERSION_CACHE_MS = 10 * 60_000
+
+let cachedVersion: { version: WaVersion; fetchedAt: number } | undefined
+
+export function forgetWaVersion(): void {
+	cachedVersion = undefined
+}
+
+export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; version: WaVersion } | { ok: false; error: string }> {
+	if (cachedVersion && Date.now() - cachedVersion.fetchedAt < VERSION_CACHE_MS) return { ok: true, version: cachedVersion.version }
 	try {
 		const latest = await fetchLatestWaWebVersion({ signal })
-		if (latest.error !== undefined) return { ok: false, stage: 'version', error: describeError(latest.error) }
-		version = latest.version
+		if (latest.error !== undefined) return { ok: false, error: describeError(latest.error) } // Baileys' bundled fallback is never cached
+		cachedVersion = { version: latest.version, fetchedAt: Date.now() }
+		return { ok: true, version: latest.version }
 	} catch (err) {
-		return { ok: false, stage: 'version', error: describeError(err) }
+		return { ok: false, error: describeError(err) }
 	}
+}
+
+export const createWaSocket: CreateSocket = async (auth, signal) => {
+	const latest = await latestWaVersion(signal)
+	if (!latest.ok) return { ok: false, stage: 'version', error: latest.error }
+	const { version } = latest
 	signal.throwIfAborted()
 	try {
 		const socket = makeWASocket({
