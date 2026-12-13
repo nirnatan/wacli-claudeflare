@@ -136,6 +136,16 @@ Baileys needs two patches, both scripted so a version bump reruns them:
 
 Pin Baileys to an exact version. A handshake check in CI catches both a broken patch and an upstream protocol change.
 
+### Deploy pipeline
+
+Cloudflare Workers Builds runs on every push. `wrangler.jsonc` sets `build.command`, so both commands below generate the WASM module first.
+
+- A push to `main` runs `npx wrangler deploy` and updates production.
+- A push to any other branch runs `npx wrangler preview`. The Preview is named after the branch and served at `<branch>-wacli-claudeflare.<subdomain>.workers.dev`.
+- Each Preview gets its own Durable Object namespace and storage, so a Preview cannot reach the production WhatsApp session. The `previews` block in `wrangler.jsonc` declares the binding, because Previews do not inherit top-level bindings.
+- Previews do not inherit production secrets. Set a secret for all new Previews with `npx wrangler preview base-config secret put <NAME>`.
+- A change that adds a Durable Object migration cannot be rolled back with `wrangler rollback`.
+
 ## Parity matrix
 
 Counts come from `research/cmd-inventory.md`. "Baileys API" was checked by name in the Baileys source, not by behavior.
