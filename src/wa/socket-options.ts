@@ -29,17 +29,24 @@ type CreatedSocket =
 	| { ok: true; socket: WaSocket; version: WaVersion }
 	| { ok: false; stage: 'version' | 'socket'; error: string }
 
-export type CreateSocket = (auth: AuthenticationState) => Promise<CreatedSocket>
+export type CreateSocket = (auth: AuthenticationState, signal: AbortSignal) => Promise<CreatedSocket> // builds no socket once signal is aborted
 
-export const createWaSocket: CreateSocket = async (auth) => {
+export function endSocket(socket: WaSocket): void {
+	try {
+		socket.end(undefined)
+	} catch {} // already torn down
+}
+
+export const createWaSocket: CreateSocket = async (auth, signal) => {
 	let version: WaVersion
 	try {
-		const latest = await fetchLatestWaWebVersion({})
+		const latest = await fetchLatestWaWebVersion({ signal })
 		if (latest.error !== undefined) return { ok: false, stage: 'version', error: describeError(latest.error) }
 		version = latest.version
 	} catch (err) {
 		return { ok: false, stage: 'version', error: describeError(err) }
 	}
+	signal.throwIfAborted()
 	try {
 		const socket = makeWASocket({
 			version,

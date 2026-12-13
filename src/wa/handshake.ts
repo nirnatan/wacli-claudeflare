@@ -40,7 +40,7 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 		ms: Date.now() - startedAt,
 	})
 
-	const created = await createWaSocket({ creds: initAuthCreds(), keys: memoryKeyStore() })
+	const created = await createWaSocket({ creds: initAuthCreds(), keys: memoryKeyStore() }, new AbortController().signal)
 	if (!created.ok) return fail(created.stage, created.error)
 	const { socket, version } = created
 

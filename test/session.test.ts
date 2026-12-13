@@ -343,13 +343,18 @@ describe('a stale pairing', () => {
 			expect(wa.last.closed).toBe(false)
 		}))
 
-	it('discards a socket that finishes opening after its pairing was cancelled', () =>
+	it('aborts the version fetch and builds no socket for a pairing cancelled while connecting', () =>
 		withSession(async ({ session, wa }) => {
 			let releaseFirst!: () => void
-			wa.fetchVersion = () => new Promise<void>((resolve) => (releaseFirst = resolve))
+			let firstSignal!: AbortSignal
+			wa.fetchVersion = (signal) => {
+				firstSignal = signal
+				return new Promise<void>((resolve) => (releaseFirst = resolve))
+			}
 			void session.start({ method: 'qr' }).catch(() => {})
 			await flush()
 			await session.logout({ force: false })
+			expect(firstSignal.aborted).toBe(true)
 
 			wa.fetchVersion = async () => {}
 			const second = session.start({ method: 'qr' })
@@ -360,8 +365,7 @@ describe('a stale pairing', () => {
 			releaseFirst()
 			await flush()
 
-			expect(wa.sockets).toHaveLength(2)
-			expect(wa.last.closed).toBe(true)
+			expect(wa.sockets).toEqual([current])
 			expect(current.closed).toBe(false)
 			expect(await session.status({ connect: false })).toMatchObject({ qr: 'QR-B' })
 		}))

@@ -66,14 +66,15 @@ export class FakeSocket implements WaSocket {
 
 export class FakeWhatsApp {
 	readonly sockets: FakeSocket[] = []
-	fetchVersion: () => Promise<void> = async () => {}
+	fetchVersion: (signal: AbortSignal) => Promise<void> = async () => {}
 
-	readonly createSocket: CreateSocket = async ({ creds }) => {
+	readonly createSocket: CreateSocket = async ({ creds }, signal) => {
 		try {
-			await this.fetchVersion()
+			await this.fetchVersion(signal)
 		} catch (err) {
 			return { ok: false, stage: 'version', error: (err as Error).message }
 		}
+		signal.throwIfAborted()
 		const socket = new FakeSocket(creds)
 		this.sockets.push(socket)
 		return { ok: true, socket, version: [2, 3000, 1] }
