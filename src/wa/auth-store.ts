@@ -87,17 +87,14 @@ export class AuthStore {
 
 	#getKeys<T extends keyof SignalDataTypeMap>(type: T, ids: string[]): { [id: string]: SignalDataTypeMap[T] } {
 		const found: { [id: string]: SignalDataTypeMap[T] } = {}
-		const rows = this.#storage.sql.exec(
+		const rows = this.#storage.sql.exec<{ id: string; value: string }>(
 			'SELECT id, value FROM signal_keys WHERE type = ? AND id IN (SELECT value FROM json_each(?))',
 			type,
 			JSON.stringify(ids),
 		)
 		for (const row of rows) {
-			const id = text(row, 'id')
-			const stored = text(row, 'value')
-			if (id === null || stored === null) continue
-			const value = deserialize(stored)
-			found[id] = (type === 'app-state-sync-key' ? proto.Message.AppStateSyncKeyData.fromObject(value as object) : value) as SignalDataTypeMap[T] // only keys.set writes these rows, under this type
+			const value = deserialize(row.value) // both columns are NOT NULL TEXT
+			found[row.id] = (type === 'app-state-sync-key' ? proto.Message.AppStateSyncKeyData.fromObject(value as object) : value) as SignalDataTypeMap[T] // only keys.set writes these rows, under this type
 		}
 		return found
 	}

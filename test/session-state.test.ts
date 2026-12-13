@@ -70,5 +70,6 @@ describe('state encoding', () => {
 		expect(decodeState({ state: 'paired', detail: '{"jid":1}' })).toEqual(unpaired)
 		expect(decodeState({ state: 'paired', detail: 'not json' })).toEqual(unpaired)
 		expect(decodeState({ state: 'mystery', detail: null })).toEqual(unpaired)
+		expect(decodeState({ state: 'paired', detail: '7' })).toEqual(unpaired) // valid JSON that is not an object
 	})
 })

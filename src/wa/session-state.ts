@@ -35,10 +35,6 @@ export function transition(state: SessionState, event: SessionEvent): SessionSta
 				: state
 		case 'logout_completed':
 			return UNPAIRED
-		default: {
-			const _exhaustive: never = event
-			return _exhaustive
-		}
 	}
 }
 

@@ -40,6 +40,13 @@ describe('signal keys', () => {
 			expect(await store.keys.get('session', ['a', 'b'])).toEqual({ b: bytes(4) })
 		}))
 
+	it('ignores a type whose entries are undefined', () =>
+		withStore(async (store) => {
+			await store.keys.set({ session: undefined, 'identity-key': { x: bytes(2) } })
+			expect(await store.keys.get('session', ['x'])).toEqual({})
+			expect(await store.keys.get('identity-key', ['x'])).toEqual({ x: bytes(2) })
+		}))
+
 	it('keeps the same id under different types apart', () =>
 		withStore(async (store) => {
 			await store.keys.set({ session: { x: bytes(1) }, 'identity-key': { x: bytes(2) } })
