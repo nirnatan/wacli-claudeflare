@@ -1,20 +1,13 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { StoreDb } from '../../src/store/db'
-import { toBase64 } from './normalize'
-
-/** wacli's oracle runs on this clock (tools/fixtures/run.mjs WACLI_FIXTURE_NOW). */
-export const FIXED_NOW_MS = 1767225600 * 1000
-
-let counter = 0
+import { ORACLE_NOW_SECONDS, type TableDump, toBase64 } from './normalize'
 
 /** Runs `fn` against the store of a fresh Account object, with the clock pinned. */
 export async function withStore<T>(fn: (db: StoreDb, storage: DurableObjectStorage) => T | Promise<T>): Promise<T> {
-	const stub = env.ACCOUNT.get(env.ACCOUNT.idFromName(`store-test-${counter++}-${crypto.randomUUID()}`))
-	return runInDurableObject(stub, (_instance, state) => fn(new StoreDb(state.storage, () => new Date(FIXED_NOW_MS)), state.storage))
+	const stub = env.ACCOUNT.get(env.ACCOUNT.idFromName(`store-test-${crypto.randomUUID()}`))
+	return runInDurableObject(stub, (_instance, state) => fn(new StoreDb(state.storage, () => new Date(ORACLE_NOW_SECONDS * 1000)), state.storage))
 }
-
-export type TableDump = Record<string, Record<string, unknown>[]>
 
 const plain = (row: Record<string, SqlStorageValue>): Record<string, unknown> =>
 	Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof ArrayBuffer ? toBase64(new Uint8Array(v)) : v]))
@@ -34,7 +27,6 @@ export function dumpTables(storage: DurableObjectStorage): TableDump {
 			rows = storage.sql.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${name}"`).toArray()
 		}
 		out[name] = rows.map(plain)
-		if (name === 'retrieval_state') for (const row of out[name]) row.store_id = '<store_id>' // random per store, masked by the oracle too
 	}
 	return out
 }

@@ -3,13 +3,13 @@ import { METHODS } from './methods'
 import type { GoMethod, StoreFn } from './methods'
 import { ensureSchema } from '../../src/store/schema'
 import { dumpTables, withStore } from './harness'
-import { canonGo, canonTs, maskGoldenWallClock, maskTsWallClock, reviveArg } from './normalize'
+import { canonGo, canonTs, maskGoldenWallClock, maskTsWallClock, reviveArg, type TableDump } from './normalize'
 
 type Call = { method: GoMethod; args: unknown[] }
 type Golden = {
 	generatedAt: number
 	results: { method: string; returns: unknown[]; error?: string }[]
-	tables: Record<string, Record<string, unknown>[]>
+	tables: TableDump
 }
 
 const scenarios = import.meta.glob<Call[]>('../fixtures/store/*.scenario.json', { eager: true, import: 'default' })

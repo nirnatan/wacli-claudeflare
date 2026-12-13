@@ -11,10 +11,16 @@
 //     case-insensitively, so scenarios may use Go's name or the TypeScript one); RFC3339 strings in scenario args
 //     become Date (zero time becomes null), and the keys mediaKey, fileSHA256 and fileEncSHA256 hold base64 that
 //     becomes a Uint8Array. Scenario text must never be a bare RFC3339 timestamp.
-//  7. Tables: retrieval_state.store_id is random per store and is masked as <store_id> in both table dumps.
+//  7. Tables: retrieval_state.store_id is random per store; the oracle masks it in its dump and the masks below do the same to the port's.
 //  8. Wall-clock columns: see WALL_CLOCK_COLUMNS. In those columns a golden value within a day of the oracle's
 //     generatedAt, and a TypeScript value within five minutes of Date.now(), both become <now>. Zero and null are
 //     untouched and every other value is compared exactly, so an explicit timestamp still has to match.
+
+/** The oracle's pinned clock (WACLI_FIXTURE_NOW), 2026-01-01T00:00:00Z in Unix seconds. */
+export const ORACLE_NOW_SECONDS = 1767225600
+
+/** Every table's rows, keyed by table name. */
+export type TableDump = Record<string, Record<string, unknown>[]>
 
 const ZERO_TIME = '0001-01-01T00:00:00Z'
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
@@ -27,13 +33,9 @@ export function tsName(goName: string): string {
 	return goName.slice(0, head).toLowerCase() + goName.slice(head)
 }
 
-export const toBase64 = (bytes: Uint8Array): string => {
-	let s = ''
-	for (const b of bytes) s += String.fromCharCode(b)
-	return btoa(s)
-}
+export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64')
 
-const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+const fromBase64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64'))
 
 const wholeSecondsUTC = (d: Date): string => d.toISOString().replace(/\.\d+Z$/, 'Z')
 
@@ -87,16 +89,19 @@ export const WALL_CLOCK_COLUMNS: Record<string, readonly string[]> = {
 const DAY_SECONDS = 86_400
 const FIVE_MINUTES_SECONDS = 300
 
-type Tables = Record<string, Record<string, unknown>[]>
+const maskValue = (table: string, column: string, v: unknown, isNow: (value: number) => boolean): unknown => {
+	if (table === 'retrieval_state' && column === 'store_id') return '<store_id>'
+	return WALL_CLOCK_COLUMNS[table]?.includes(column) && typeof v === 'number' && v !== 0 && isNow(v) ? '<now>' : v
+}
 
-const maskTables = (tables: Tables, isNow: (value: number) => boolean): Tables =>
+const maskTables = (tables: TableDump, isNow: (value: number) => boolean): TableDump =>
 	Object.fromEntries(
-		Object.entries(tables).map(([table, rows]) => {
-			const columns = WALL_CLOCK_COLUMNS[table] ?? []
-			return [table, rows.map((row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, columns.includes(c) && typeof v === 'number' && v !== 0 && isNow(v) ? '<now>' : v])))]
-		}),
+		Object.entries(tables).map(([table, rows]) => [
+			table,
+			rows.map((row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, maskValue(table, c, v, isNow)]))),
+		]),
 	)
 
-export const maskGoldenWallClock = (tables: Tables, generatedAt: number): Tables => maskTables(tables, (v) => Math.abs(v - generatedAt) <= DAY_SECONDS)
+export const maskGoldenWallClock = (tables: TableDump, generatedAt: number): TableDump => maskTables(tables, (v) => Math.abs(v - generatedAt) <= DAY_SECONDS)
 
-export const maskTsWallClock = (tables: Tables): Tables => maskTables(tables, (v) => Math.abs(v - Date.now() / 1000) <= FIVE_MINUTES_SECONDS)
+export const maskTsWallClock = (tables: TableDump): TableDump => maskTables(tables, (v) => Math.abs(v - Date.now() / 1000) <= FIVE_MINUTES_SECONDS)

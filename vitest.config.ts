@@ -41,7 +41,7 @@ export default defineConfig({
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'unit-store', include: ['test/store/*.test.ts'], testTimeout: 60_000 },
+				test: { name: 'unit-store', include: ['test/store/*.test.ts'] },
 			},
 		],
 	},

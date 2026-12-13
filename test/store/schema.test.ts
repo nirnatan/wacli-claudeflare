@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ensureSchema } from '../../src/store/schema'
 import golden from '../fixtures/store/schema.golden.json'
 import { dumpTables, withStore } from './harness'
+import { maskTsWallClock } from './normalize'
 
 type Master = { type: string; name: string; sql: string | null }
 
@@ -33,7 +34,7 @@ describe('store schema', () => {
 			return dumpTables(storage)
 		})
 		expect(tables.schema_migrations).toHaveLength(40)
-		expect(tables).toEqual(golden.tables)
+		expect(maskTsWallClock(tables)).toEqual(golden.tables)
 	})
 
 	it('is a no-op on a second call', async () => {
