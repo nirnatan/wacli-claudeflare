@@ -23,8 +23,13 @@ interface StatusResult {
 	connected?: boolean
 }
 
-type Unlink = 'confirmed' | 'not_linked' | 'forced'
-const WIPE_REASON: Record<Unlink, WipeReason> = { confirmed: 'unlink_confirmed', not_linked: 'not_linked', forced: 'forced' }
+type Unlink = 'requested' | 'confirmed' | 'not_linked' | 'forced' // requested: WhatsApp got the request but has not answered it
+const WIPE_REASON: Record<Unlink, WipeReason> = {
+	requested: 'unlink_requested',
+	confirmed: 'unlink_confirmed',
+	not_linked: 'not_linked',
+	forced: 'forced',
+}
 interface LogoutResult {
 	state: SessionState
 	unlink: Unlink
@@ -113,12 +118,11 @@ export class Session {
 	}
 
 	async #unlink(force: boolean): Promise<Unlink> {
-		if (this.#state.kind !== 'revoked' && (await this.#connect()) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))) {
-			return 'confirmed'
-		}
+		const requested = this.#state.kind === 'paired' && (await this.#connect()) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
 		if (this.#state.kind === 'revoked') return 'confirmed' // WhatsApp closed the session with loggedOut
+		if (requested) return 'requested'
 		if (force) return 'forced'
-		throw new SessionError('upstream', 'WhatsApp did not confirm the unlink, so the device stays linked; retry, or pass force to delete it here anyway')
+		throw new SessionError('upstream', 'could not send the unlink request to WhatsApp, so the device stays linked; retry, or pass force to delete it here anyway')
 	}
 
 	#snapshot(): StatusResult {

@@ -217,12 +217,12 @@ describe('status with connect', () => {
 })
 
 describe('logout of a linked device', () => {
-	it('unlinks on WhatsApp, then deletes the creds', () =>
+	it('sends the unlink request to WhatsApp, then deletes the creds', () =>
 		withSession(async ({ session, auth, wa }) => {
 			const result = session.logout({ force: false })
 			await flush()
 			wa.last.open()
-			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'confirmed' })
+			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'requested' })
 			expect(wa.last.calls).toContain('logout')
 			expect(auth.loadCreds()).toBeNull()
 		}, asPaired))
@@ -281,14 +281,14 @@ describe('logout of a linked device', () => {
 			expect(auth.loadCreds()).toBeNull()
 		}, asPaired))
 
-	it('unlinks a device the phone accepted while the connection restarts', () =>
+	it('requests the unlink of a device the phone accepted while the connection restarts', () =>
 		withSession(async (harness) => {
 			await pairByQr(harness)
 			const { session, auth, wa } = harness
 			const result = session.logout({ force: false })
 			await flush()
 			wa.last.open()
-			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'confirmed' })
+			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'requested' })
 			expect(wa.sockets).toHaveLength(2)
 			expect(wa.last.calls).toContain('logout')
 			expect(auth.loadCreds()).toBeNull()

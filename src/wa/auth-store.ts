@@ -11,7 +11,7 @@ const text = (row: Record<string, SqlStorageValue> | undefined, column: string):
 	return typeof value === 'string' ? value : null
 }
 
-export type WipeReason = 'not_linked' | 'unlink_confirmed' | 'forced'
+export type WipeReason = 'not_linked' | 'unlink_requested' | 'unlink_confirmed' | 'forced'
 
 export class AuthStore {
 	readonly keys: SignalKeyStore

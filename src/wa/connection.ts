@@ -97,7 +97,7 @@ export class Connection {
 		const attempt = this.#current
 		if (!attempt || attempt.endedBy) return false
 		attempt.endedBy = 'logout' // the loggedOut close that follows is this call's own
-		const confirmed = await withTimeout(
+		const sent = await withTimeout(
 			attempt.socket.logout().then(
 				() => true,
 				() => false,
@@ -106,7 +106,7 @@ export class Connection {
 			false,
 		)
 		this.#finish(attempt, 'logout')
-		return confirmed
+		return sent
 	}
 
 	end(): void {
