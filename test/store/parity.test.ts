@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { METHODS } from '../../src/store/methods'
+import { METHODS } from './methods'
 import methodsGolden from '../fixtures/store/methods.golden.txt?raw'
 
 describe('store method parity', () => {

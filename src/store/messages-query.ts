@@ -25,8 +25,6 @@ export const messageSelectColumns = (snippet: string): string =>
 /** The select list of sqlc's GetMessage and MessageContext queries, which leave receipts and snippet empty. */
 export const SQLC_MESSAGE_COLUMNS = `${BASE_COLUMNS}, 0 AS delivered_to, 0 AS read_by, '' AS snippet`
 
-const timePointer = (sec: number): Date | null => (sec <= 0 ? null : fromUnix(sec))
-
 const BUTTON_FIELDS = [
 	['type', 'type'],
 	['display_text', 'displayText'],
@@ -116,9 +114,9 @@ export function scanMessageRow(r: Row): ScannedMessage {
 			edited: r.bool('edited'),
 			revoked: r.bool('revoked'),
 			deletedForMe: r.bool('deleted_for_me'),
-			deletedAt: timePointer(r.int('deleted_at')),
+			deletedAt: fromUnix(r.int('deleted_at')),
 			deletionReason: r.string('deletion_reason'),
-			payloadPurgedAt: timePointer(r.int('payload_purged_at')),
+			payloadPurgedAt: fromUnix(r.int('payload_purged_at')),
 			deliveredTo: r.int('delivered_to'),
 			readBy: r.int('read_by'),
 			snippet: r.string('snippet'),

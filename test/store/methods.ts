@@ -1,13 +1,12 @@
-import type { StoreDb } from './db'
-import type { GroupParticipant } from './types'
-import * as chats from './chats'
-import * as contacts from './contacts'
-// import * as <domain> from './<domain>' goes here, one per ported Go file.
-import * as groups from './groups'
-import * as messages from './messages'
-import * as search from './search'
-import * as starred from './starred'
-import * as unread from './unread'
+import type { StoreDb } from '../../src/store/db'
+import type { GroupParticipant } from '../../src/store/types'
+import * as chats from '../../src/store/chats'
+import * as contacts from '../../src/store/contacts'
+import * as groups from '../../src/store/groups'
+import * as messages from '../../src/store/messages'
+import * as search from '../../src/store/search'
+import * as starred from '../../src/store/starred'
+import * as unread from '../../src/store/unread'
 
 type GroupParticipantJSON = { user_jid: string; role: string }
 const fromJSON = (p: GroupParticipantJSON): GroupParticipant => ({
@@ -24,7 +23,7 @@ export type StoreFn = (db: StoreDb, ...args: never[]) => unknown
 
 /**
  * Every exported method of wacli's *store.DB, the parity checklist and the differential test's dispatch table.
- * 'todo' marks a method outside the ported slice. A Go method returning several non-error values returns a Returns.
+ * 'todo' marks a method outside the ported slice.
  */
 export const METHODS = {
 	AddTag: contacts.addTag,

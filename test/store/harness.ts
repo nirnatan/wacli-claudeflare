@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { StoreDb } from '../../src/store/db'
+import { toBase64 } from './normalize'
 
 /** wacli's oracle runs on this clock (tools/fixtures/run.mjs WACLI_FIXTURE_NOW). */
 export const FIXED_NOW_MS = 1767225600 * 1000
@@ -15,14 +16,8 @@ export async function withStore<T>(fn: (db: StoreDb, storage: DurableObjectStora
 
 export type TableDump = Record<string, Record<string, unknown>[]>
 
-const toBase64 = (buf: ArrayBuffer): string => {
-	let s = ''
-	for (const b of new Uint8Array(buf)) s += String.fromCharCode(b)
-	return btoa(s)
-}
-
 const plain = (row: Record<string, SqlStorageValue>): Record<string, unknown> =>
-	Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof ArrayBuffer ? toBase64(v) : v]))
+	Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof ArrayBuffer ? toBase64(new Uint8Array(v)) : v]))
 
 /** Mirrors the oracle's dump: every table but sqlite_* and the FTS shadow tables, rows ordered by the first two columns. */
 export function dumpTables(storage: DurableObjectStorage): TableDump {

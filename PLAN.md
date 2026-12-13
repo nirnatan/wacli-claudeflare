@@ -246,7 +246,7 @@ The schema is one generated creation step, not wacli's 46 historical migrations.
 - [x] Depends on: PR 1.
 - [x] Files: `tools/fixtures/**`, `src/store/**`, `test/store/**`, `test/fixtures/store/**`.
 - [x] Change: the oracle tooling, the generated schema, and the methods from `chats.go`, `contacts.go`, `groups.go`, `messages.go`, `search.go`, `starred.go`, and `unread.go`. Search forces FTS-first.
-- [x] Result: 65 of 135 methods ported. `src/store/methods.ts` lists all 135, with the rest marked `'todo'`.
+- [x] Result: 65 of 135 methods ported. `test/store/methods.ts` lists all 135, with the rest marked `'todo'`.
 - [x] Unit: 32 scenarios with 1,234 oracle calls pass. A parity test fails if the method table drifts from the Go method list. Planted bugs in the upsert rules and in the default page size are caught.
 - [ ] Live and perf: not in this slice. The store is not wired into the `Account` object yet.
 
@@ -254,7 +254,7 @@ The schema is one generated creation step, not wacli's 46 historical migrations.
 
 - [ ] Depends on: PR 4a.
 - [ ] Change: polls, calls, receipts, read receipts, locations, status messages, media, labels, member labels, mentions, edit history, the change journal, arrivals, retrieval, app state, history coverage, and diagnostics.
-- [ ] Result: no `'todo'` left in `src/store/methods.ts`.
+- [ ] Result: no `'todo'` left in `test/store/methods.ts`.
 - [ ] Unit: scenarios for every method, including the cases 4a could not reach: receipt counts, diagnostics, local media paths, and the poll and location cascades in `DeleteChat` and `PurgeMessage`.
 - [ ] Live: load a 100,000-message seed into a deployed object. Pass: search returns the fixture's rows.
 - [ ] Perf: metric is search time with a chat filter at 100,000 messages. Baseline measured locally: 0.6 to 1.8 s with wacli's plan. Fails above 100 ms.

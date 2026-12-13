@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { METHODS } from '../../src/store/methods'
-import type { GoMethod, StoreFn } from '../../src/store/methods'
-import { Returns } from '../../src/store/returns'
+import { METHODS } from './methods'
+import type { GoMethod, StoreFn } from './methods'
 import { ensureSchema } from '../../src/store/schema'
 import { dumpTables, withStore } from './harness'
 import { canonGo, canonTs, maskGoldenWallClock, maskTsWallClock, reviveArg } from './normalize'
@@ -24,7 +23,6 @@ type Outcome = { returns: unknown[]; error?: string }
 function invoke(fn: StoreFn, db: Parameters<StoreFn>[0], args: unknown[]): Outcome {
 	try {
 		const out = fn(db, ...(args.map((a) => reviveArg(a)) as never[]))
-		if (out instanceof Returns) return { returns: out.values.map(canonTs) }
 		return { returns: out === undefined ? [] : [canonTs(out)] }
 	} catch (e) {
 		return { returns: [], error: e instanceof Error ? e.message : String(e) }
