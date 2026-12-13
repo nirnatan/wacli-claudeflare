@@ -22,7 +22,7 @@ export const authCommands = {
 		run: ({ session }, { connect }) => session.status({ connect }),
 	}),
 	'auth.logout': defineCommand({
-		params: v.object({}),
-		run: ({ session }) => session.logout(),
+		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),
+		run: ({ session }, { force }) => session.logout({ force }),
 	}),
 }

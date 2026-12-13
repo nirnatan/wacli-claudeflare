@@ -5,8 +5,8 @@ import type { AuthenticationCreds } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthStore } from '../src/wa/auth-store'
 import { SETTLE_MS } from '../src/wa/connection'
-import { CONNECT_WAIT_MS, FIRST_PAIRING_DATA_WAIT_MS, PAIRING_DEADLINE_MS, Session } from '../src/wa/session'
-import { FakeWhatsApp } from './fake-whatsapp'
+import { CONNECT_WAIT_MS, FIRST_PAIRING_DATA_WAIT_MS, PAIRING_DEADLINE_MS, REMOTE_LOGOUT_WAIT_MS, Session } from '../src/wa/session'
+import { FakeWhatsApp, hang } from './fake-whatsapp'
 
 const JID = '15550001111:7@s.whatsapp.net'
 const PHONE = '15550001111'
@@ -159,9 +159,9 @@ describe('pairing', () => {
 		withSession(async ({ session, auth, wa }) => {
 			const started = outcome(session.start({ method: 'qr' }))
 			await flush()
-			const result = await session.logout()
+			const result = await session.logout({ force: false })
 			await flush()
-			expect(result.state).toEqual({ kind: 'unpaired' })
+			expect(result).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
 			expect(started.error).toMatchObject({ code: 'conflict' })
 			expect(auth.loadCreds()).toBeNull()
 			expect(wa.last.closed).toBe(true)
@@ -215,6 +215,97 @@ describe('status with connect', () => {
 		}, asPaired))
 })
 
+describe('logout of a linked device', () => {
+	it('unlinks on WhatsApp, then deletes the creds', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const result = session.logout({ force: false })
+			await flush()
+			wa.last.open()
+			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'confirmed' })
+			expect(wa.last.calls).toContain('logout')
+			expect(auth.loadCreds()).toBeNull()
+		}, asPaired))
+
+	it('counts a loggedOut close while connecting as the confirmation', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const result = session.logout({ force: false })
+			await flush()
+			wa.last.close(DisconnectReason.loggedOut)
+			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'confirmed' })
+			expect(auth.loadCreds()).toBeNull()
+		}, asPaired))
+
+	it('keeps the creds when WhatsApp cannot be reached', () =>
+		withSession(async ({ session, auth, wa }) => {
+			wa.fetchVersion = async () => {
+				throw new Error('fetch failed')
+			}
+			await expect(session.logout({ force: false })).rejects.toMatchObject({ code: 'upstream' })
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+			expect(auth.loadCreds()?.account).toBeDefined()
+		}, asPaired))
+
+	it('keeps the creds when WhatsApp rejects the unlink', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const result = outcome(session.logout({ force: false }))
+			await flush()
+			wa.last.sendLogout = async () => {
+				throw new Error('Connection Closed')
+			}
+			wa.last.open()
+			await flush()
+			expect(result.error).toMatchObject({ code: 'upstream' })
+			expect(session.state).toMatchObject({ kind: 'paired' })
+			expect(auth.loadCreds()?.account).toBeDefined()
+		}, asPaired))
+
+	it('keeps the creds when the unlink times out', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const result = outcome(session.logout({ force: false }))
+			await flush()
+			wa.last.sendLogout = hang
+			wa.last.open()
+			await vi.advanceTimersByTimeAsync(REMOTE_LOGOUT_WAIT_MS)
+			await flush()
+			expect(result.error).toMatchObject({ code: 'upstream' })
+			expect(auth.loadCreds()?.account).toBeDefined()
+		}, asPaired))
+
+	it('deletes the creds anyway when forced', () =>
+		withSession(async ({ session, auth, wa }) => {
+			wa.fetchVersion = async () => {
+				throw new Error('fetch failed')
+			}
+			expect(await session.logout({ force: true })).toEqual({ state: { kind: 'unpaired' }, unlink: 'forced' })
+			expect(auth.loadCreds()).toBeNull()
+		}, asPaired))
+
+	it('keeps a device the phone accepted while the connection restarts', () =>
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			const started = session.start({ method: 'qr' })
+			await flush()
+			wa.last.offerQr('QR-1')
+			await started
+			wa.last.accept(JID)
+			wa.fetchVersion = hang
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+
+			const result = outcome(session.logout({ force: false }))
+			await vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS)
+			await flush()
+			expect(result.error).toMatchObject({ code: 'upstream' })
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+			expect(auth.loadCreds()?.account).toBeDefined()
+
+			const forced = session.logout({ force: true })
+			await vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS)
+			expect(await forced).toEqual({ state: { kind: 'unpaired' }, unlink: 'forced' })
+			expect(auth.loadCreds()).toBeNull()
+		}))
+})
+
 describe('a stale pairing', () => {
 	it('cannot end a newer pairing when its code request fails late', () =>
 		withSession(async ({ session, auth, wa }) => {
@@ -223,7 +314,7 @@ describe('a stale pairing', () => {
 			let failCodeRequest!: (error: Error) => void
 			wa.last.sendPairingRequest = () => new Promise((_resolve, reject) => (failCodeRequest = reject))
 			wa.last.offerQr('ref-1')
-			await session.logout()
+			await session.logout({ force: false })
 
 			const second = session.start({ method: 'qr' })
 			await flush()
@@ -244,7 +335,7 @@ describe('a stale pairing', () => {
 			wa.fetchVersion = () => new Promise<void>((resolve) => (releaseFirst = resolve))
 			void session.start({ method: 'qr' }).catch(() => {})
 			await flush()
-			await session.logout()
+			await session.logout({ force: false })
 
 			wa.fetchVersion = async () => {}
 			const second = session.start({ method: 'qr' })

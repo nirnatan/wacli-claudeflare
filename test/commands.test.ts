@@ -77,6 +77,10 @@ describe('command route', () => {
 		expect(await res.json()).toEqual({ error: 'connect must be a boolean' })
 	})
 
+	it('returns 400 for a non-boolean force', async () => {
+		expect((await command('auth.logout', { force: 1 })).status).toBe(400)
+	})
+
 	it('names the phone rule when the phone is malformed', async () => {
 		const res = await command('auth.start', { method: 'code', phone: '+972501234567' })
 		expect(await res.json()).toEqual({ error: 'phone must be 7 to 15 digits, with no + or spaces' })
@@ -99,7 +103,7 @@ describe('auth commands on a fresh account', () => {
 		for (let i = 0; i < 2; i++) {
 			const res = await command('auth.logout', {}, 'fresh')
 			expect(res.status).toBe(200)
-			expect(await res.json()).toEqual({ state: { kind: 'unpaired' } })
+			expect(await res.json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
 		}
 	})
 })

@@ -11,7 +11,7 @@ import type { CreateSocket } from './socket-options'
 export const PAIRING_DEADLINE_MS = 3 * 60_000
 export const FIRST_PAIRING_DATA_WAIT_MS = 30_000
 export const CONNECT_WAIT_MS = 20_000
-const REMOTE_LOGOUT_WAIT_MS = 10_000
+export const REMOTE_LOGOUT_WAIT_MS = 10_000
 
 export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
 type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
@@ -21,6 +21,12 @@ export interface StatusResult {
 	qr?: string
 	linking?: true // the phone accepted and WhatsApp is finishing the link
 	connected?: boolean
+}
+
+export type Unlink = 'confirmed' | 'not_linked' | 'forced'
+export interface LogoutResult {
+	state: SessionState
+	unlink: Unlink
 }
 
 type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer } | { stage: 'accepted' }
@@ -91,18 +97,27 @@ export class Session {
 		return this.#snapshot()
 	}
 
-	async logout(): Promise<StatusResult> {
-		if (this.#state.kind === 'paired' && (await this.#connect())) {
-			await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS)
-		}
+	async logout({ force }: { force: boolean }): Promise<LogoutResult> {
 		const pairing = this.#pairing
 		if (pairing) {
 			this.#endPairing(pairing)
 			pairing.ready.reject(new SessionError('conflict', 'pairing cancelled by logout'))
 		}
+		const jid = this.#linkedJid()
+		if (jid && this.#state.kind === 'pairing') this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device
+		const unlink = jid ? await this.#unlink(force) : 'not_linked'
 		this.#connection.end()
 		this.#apply({ type: 'logout_completed' }, { wipe: true })
-		return this.#snapshot()
+		return { state: this.#state, unlink }
+	}
+
+	async #unlink(force: boolean): Promise<Unlink> {
+		if (this.#state.kind !== 'revoked' && (await this.#connect()) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))) {
+			return 'confirmed'
+		}
+		if (this.#state.kind === 'revoked') return 'confirmed' // WhatsApp closed the session with loggedOut
+		if (force) return 'forced'
+		throw new SessionError('upstream', 'WhatsApp did not confirm the unlink, so the device stays linked; retry, or pass force to delete it here anyway')
 	}
 
 	#snapshot(): StatusResult {
