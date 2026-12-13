@@ -195,6 +195,7 @@ export function purgeMessage(db: StoreDb, chatJIDArg: string, msgIDArg: string):
 		}))
 		if (row === undefined) throw new NoRowsError()
 		if (row.deletedAt === null) throw new Error(ERR_MESSAGE_NOT_TOMBSTONED)
+		const deletionReason = trimSpace(row.deletionReason) === '' ? MESSAGE_DELETION_REASON_EXPLICIT : row.deletionReason
 		const purgedAt = db.nowUnix()
 		db.run(
 			`
@@ -209,7 +210,7 @@ export function purgeMessage(db: StoreDb, chatJIDArg: string, msgIDArg: string):
 			msgID,
 			purgedAt,
 			row.deletedAt,
-			row.deletionReason,
+			deletionReason,
 		)
 		db.run(`DELETE FROM poll_votes WHERE chat_jid = ? AND (poll_msg_id = ? OR vote_msg_id = ?)`, chatJID, msgID, msgID)
 		for (const stmt of [

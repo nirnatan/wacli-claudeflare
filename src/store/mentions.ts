@@ -48,9 +48,27 @@ export function storeMessageMentions(db: StoreDb, p: MentionSource): void {
 	)
 }
 
+const GO_JSON_KIND = { number: 'number', boolean: 'bool', string: 'string', object: 'object' } as const
+
+/** The JSON kind name in Go's UnmarshalTypeError. */
+const goJsonKind = (v: unknown): string => (Array.isArray(v) ? 'array' : GO_JSON_KIND[typeof v as keyof typeof GO_JSON_KIND]) // JSON.parse yields no other typeof
+
+/** Go's json.Unmarshal into []string: null leaves the slice alone and a null element is "". Anything else of the wrong kind is an error. */
+function parseJids(data: string): string[] | null {
+	const parsed: unknown = JSON.parse(data)
+	if (parsed === null) return null
+	if (!Array.isArray(parsed)) throw new Error(`json: cannot unmarshal ${goJsonKind(parsed)} into Go value of type []string`)
+	return parsed.map((v, i) => {
+		if (v === null) return ''
+		if (typeof v !== 'string') throw new Error(`json: cannot unmarshal ${goJsonKind(v)} into .${i} of type string`)
+		return v
+	})
+}
+
 export function attachMessageMentions(db: StoreDb, messages: Message[]): void {
 	for (const m of messages) {
 		const data = db.queryOne(`SELECT jids FROM message_mentions WHERE chat_jid=? AND msg_id=?`, [m.chatJID, m.msgID], (r) => r.string('jids'))
-		if (data !== undefined) m.mentionedJIDs = JSON.parse(data) as string[] // written by storeMessageMentions
+		const jids = data === undefined ? null : parseJids(data)
+		if (jids !== null) m.mentionedJIDs = jids
 	}
 }
