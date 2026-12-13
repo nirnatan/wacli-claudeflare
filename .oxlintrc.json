@@ -42,5 +42,5 @@
     }
   ],
   "options": { "typeAware": true },
-  "ignorePatterns": ["src/**/*.generated.ts", "test/fixtures/**", "spikes/**"]
+  "ignorePatterns": ["spikes/**"]
 }
