@@ -40,8 +40,8 @@ class WsShim extends EventEmitter {
 		socket.binaryType = 'arraybuffer'
 		socket.accept()
 		socket.addEventListener('message', (event) => {
-			const { data } = event
-			this.emit('message', typeof data === 'string' ? Buffer.from(data) : Buffer.from(data))
+			const data: unknown = event.data
+			this.emit('message', typeof data === 'string' ? Buffer.from(data) : Buffer.from(data as ArrayBuffer))
 		})
 		socket.addEventListener('close', (event) => {
 			this.readyState = WsShim.CLOSED

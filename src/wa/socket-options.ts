@@ -1,4 +1,4 @@
-import makeWASocket, { fetchLatestWaWebVersion } from 'baileys'
+import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
 import type { AuthenticationState, BaileysEventMap, WAVersion } from 'baileys'
 import { describeError } from './errors'
 

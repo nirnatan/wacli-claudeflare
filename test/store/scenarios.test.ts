@@ -49,19 +49,19 @@ const called = new Set<string>()
 
 describe('store scenarios against the Go oracle', () => {
 	for (const [path, calls] of Object.entries(scenarios)) {
-		it(nameOf(path), async () => {
+		it(nameOf(path), async () => { // oxlint-disable-line vitest/valid-title -- the title is a string derived from the scenario path
 			const golden = goldenFor(path)
 			if (golden === undefined) throw new Error(`no golden for ${path}; run npm run fixtures`)
 			const { outcomes, tables } = await withStore((db, storage) => {
 				ensureSchema(db)
-				const outcomes = calls.map((call) => {
+				const results = calls.map((call) => {
 					if (call.method === EXEC) return exec(db, call.args)
 					called.add(call.method)
 					const fn = METHODS[call.method]
 					if (fn === 'todo') throw new Error(`${call.method} is not ported`)
 					return invoke(fn, db, call.args)
 				})
-				return { outcomes, tables: dumpTables(storage) }
+				return { outcomes: results, tables: dumpTables(storage) }
 			})
 			expect(outcomes).toHaveLength(golden.results.length)
 			calls.forEach((call, i) => {
@@ -69,7 +69,8 @@ describe('store scenarios against the Go oracle', () => {
 				const got = outcomes[i]
 				const label = `#${i} ${call.method}`
 				expect({ label, error: got?.error ?? null }).toEqual({ label, error: want?.error ?? null })
-				if (want?.error === undefined) expect({ label, returns: got?.returns }).toEqual({ label, returns: want?.returns.map(canonGo) })
+				const compareReturns = want?.error === undefined
+				expect({ label, returns: compareReturns ? got?.returns : undefined }).toEqual({ label, returns: compareReturns ? want?.returns.map(canonGo) : undefined })
 			})
 			expect(maskTsWallClock(tables)).toEqual(maskGoldenWallClock(golden.tables, golden.generatedAt))
 		})

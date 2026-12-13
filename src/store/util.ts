@@ -53,7 +53,7 @@ const QUOTE_ESCAPES: Record<string, string> = { '\x07': '\\a', '\b': '\\b', '\f'
 
 /** Go's %q for a string of printable text and ASCII control characters. */
 export const goQuote = (s: string): string =>
-	`"${[...s]
+	`"${[...s] // oxlint-disable-line typescript/no-misused-spread -- code points on purpose: Go's %q ranges over runes
 		.map((c) => {
 			const escaped = QUOTE_ESCAPES[c]
 			if (escaped !== undefined) return escaped

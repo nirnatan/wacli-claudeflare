@@ -11,7 +11,7 @@ export const SETTLE_MS = 30_000
 export type CloseReason = 'loggedOut' | 'restartRequired' | 'other'
 
 export type ConnectionEvent =
-	| { type: 'qr'; qr: string; requestPairingCode(phone: string): Promise<string> } // answered by the socket that emitted the qr
+	| { type: 'qr'; qr: string; requestPairingCode: (phone: string) => Promise<string> } // answered by the socket that emitted the qr
 	| { type: 'accepted'; jid: string }
 	| { type: 'open' }
 	| { type: 'close'; reason: CloseReason; message: string }
@@ -53,7 +53,7 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout:
 	}
 }
 
-const boomShape = v.object({ output: v.object({ statusCode: v.number() }) })
+const boomShape = v.object({ output: v.object({ statusCode: v.enum(DisconnectReason) }) })
 
 function closeReason(error: unknown): CloseReason {
 	const parsed = v.safeParse(boomShape, error)

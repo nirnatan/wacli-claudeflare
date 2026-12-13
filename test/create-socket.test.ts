@@ -5,7 +5,7 @@ import { createWaSocket, forgetWaVersion } from '../src/wa/socket-options'
 
 const { makeWASocket } = vi.hoisted(() => ({ makeWASocket: vi.fn() }))
 
-vi.mock('baileys', async (importOriginal) => ({ ...(await importOriginal<typeof import('baileys')>()), default: makeWASocket }))
+vi.mock('baileys', async (importOriginal) => ({ ...(await importOriginal<typeof import('baileys')>()), makeWASocket }))
 
 const SW_JS = 'self.x={"client_revision":1012345678}'
 
