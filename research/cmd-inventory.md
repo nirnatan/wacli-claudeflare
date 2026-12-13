@@ -1,3 +1,5 @@
+> This file describes wacli, which this project no longer ports. It stays as background.
+
 # wacli command surface and process model (for a Cloudflare Workers port)
 
 Source: github.com/openclaw/wacli @ 78c5713a5283f366122e1a1aa810e72eb99b05b2, read-only. Scope: `cmd/wacli/*.go` (83 non-test files), `internal/{delegate,lock,out,config,syscontacts,linkpreview,resolve}`. `internal/wa`, `internal/app`, `internal/store` are covered elsewhere; where a claim depends on them it is marked **(app scope)**. Paths below are relative to `cmd/wacli/` unless they start with `internal/`. Version string `0.28.0` (`root.go:19`).
