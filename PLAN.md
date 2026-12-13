@@ -212,7 +212,7 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [x] Change: a Worker and an `Account` Durable Object with one internal route that opens a Baileys socket and returns whether WhatsApp issued a pairing ref. Every route requires a bearer token until Cloudflare Access is set up.
 - [x] Result: `GET /internal/handshake` returns `{"ok":true}`.
 - [x] Unit: the `ws` shim passes open, binary message, close, and error cases against a local WebSocket server. `npm test` runs 10 tests.
-- [ ] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.** Deployed 2026-12-13. The first calls passed. The hour-long run was still in progress when this box was last edited.
+- [x] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.** Result on 2026-12-13: 6 of 6 production calls passed over 34 minutes (366 to 827 ms), and 2 of 2 passed on a CI-built Preview. The operator accepted that result and merged before the last 4 calls ran.
 - [x] Perf: startup time from the deploy output under 400 ms. Bundle under 10 MiB. Measured at deploy: 36 ms startup, 6.2 MiB bundle.
 
 ### PR 2: session and pairing
