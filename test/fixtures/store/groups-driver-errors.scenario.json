@@ -1,8 +1,8 @@
 [
- {"method":"ReplaceGroupParticipants","args":["nogroup@g.us",[{"user_jid":"a@s.whatsapp.net","role":"admin"}]]},
+ {"method":"ReplaceGroupParticipants","args":["nogroup@g.us",[{"UserJID":"a@s.whatsapp.net","Role":"admin"}]]},
  {"method":"ListGroupParticipants","args":["nogroup@g.us"]},
  {"method":"UpsertGroup","args":["g1@g.us","G1","","2024-01-01T00:00:00Z"]},
- {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"user_jid":"a@s.whatsapp.net","role":"admin"}]]},
- {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"user_jid":"dup@s.whatsapp.net","role":"admin"},{"user_jid":"dup@s.whatsapp.net","role":"member"}]]},
+ {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"UserJID":"a@s.whatsapp.net","Role":"admin"}]]},
+ {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"UserJID":"dup@s.whatsapp.net","Role":"admin"},{"UserJID":"dup@s.whatsapp.net","Role":"member"}]]},
  {"method":"ListGroupParticipants","args":["g1@g.us"]}
 ]

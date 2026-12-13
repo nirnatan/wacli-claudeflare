@@ -65,7 +65,7 @@ export function countLeftGroups(db: StoreDb): number {
 	return db.count('SELECT COUNT(1) AS n FROM groups WHERE left_at IS NOT NULL')
 }
 
-export function replaceGroupParticipants(db: StoreDb, groupJID: string, participants: GroupParticipant[]): void {
+export function replaceGroupParticipants(db: StoreDb, groupJID: string, participants: Pick<GroupParticipant, 'userJID' | 'role'>[]): void {
 	db.transaction(() => {
 		db.run(sqlc.DeleteGroupParticipants, groupJID)
 		const now = db.nowUnix()

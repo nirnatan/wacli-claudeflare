@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -104,7 +106,7 @@ func replay(scenarioPath, dbPath string) {
 		in := make([]reflect.Value, t.NumIn())
 		for i := range in {
 			p := reflect.New(t.In(i))
-			check(json.Unmarshal(c.Args[i], p.Interface()))
+			check(unmarshalByFieldName(c.Args[i], p.Interface()))
 			in[i] = p.Elem()
 		}
 		r := result{Method: c.Method, Returns: []any{}}
@@ -229,4 +231,57 @@ func goShape(v reflect.Value) any {
 	default:
 		return v.Interface()
 	}
+}
+
+// unmarshalByFieldName decodes a scenario argument whose struct keys are Go field names in any case, the keys goShape
+// renders; encoding/json alone reads the json tags. A key that names no field passes through unchanged.
+func unmarshalByFieldName(raw json.RawMessage, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return err
+	}
+	b, err := json.Marshal(renameKeys(generic, reflect.TypeOf(into).Elem()))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, into)
+}
+
+// renameKeys rewrites the keys of every object bound to a struct from the Go field name to the key encoding/json reads.
+func renameKeys(v any, t reflect.Type) any {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for key, val := range x {
+			elem := reflect.TypeOf((*any)(nil)).Elem()
+			switch t.Kind() {
+			case reflect.Map:
+				elem = t.Elem()
+			case reflect.Struct:
+				for i := 0; i < t.NumField(); i++ {
+					if f := t.Field(i); f.IsExported() && strings.EqualFold(f.Name, key) {
+						key, elem = f.Name, f.Type
+						if tag, _, _ := strings.Cut(f.Tag.Get("json"), ","); tag != "" && tag != "-" {
+							key = tag
+						}
+						break
+					}
+				}
+			}
+			out[key] = renameKeys(val, elem)
+		}
+		return out
+	case []any:
+		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+			for i := range x {
+				x[i] = renameKeys(x[i], t.Elem())
+			}
+		}
+	}
+	return v
 }

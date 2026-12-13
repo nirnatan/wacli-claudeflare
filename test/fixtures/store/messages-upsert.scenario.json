@@ -12,7 +12,7 @@
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"E","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T04:03:00Z","text":"edit one late","edited":true}]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"E","senderJID":"999@s.whatsapp.net","timestamp":"2026-01-02T04:00:00Z","text":"original replay"}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","E"]},
- {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[{"type":"reply","ID":"b1","description":"<a & b> x"},{"type":"url","URL":"https://x.test/?a=1&b=2","index":2},{"type":"call"}]}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[{"type":"reply","ID":"b1","displayText":"Yes <ok>","responseType":"quick","description":"<a & b> x"},{"type":"url","URL":"https://x.test/?a=1&b=2","index":2},{"type":"call","phoneNumber":"+1 555 0100"}]}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","BT"]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[]}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","BT"]},

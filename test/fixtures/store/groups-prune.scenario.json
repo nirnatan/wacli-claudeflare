@@ -36,7 +36,7 @@
  {"method":"ListLeftGroups","args":[]},
  {"method":"UpsertGroup","args":["g1@g.us","G1","","2024-01-01T00:00:00Z"]},
  {"method":"UpsertGroup","args":["g2@g.us","G2","","2024-01-01T00:00:00Z"]},
- {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"user_jid":"a@s.whatsapp.net","role":"admin"}]]},
+ {"method":"ReplaceGroupParticipants","args":["g1@g.us",[{"UserJID":"a@s.whatsapp.net","Role":"admin"}]]},
  {"method":"UpsertMemberLabel","args":["g1@g.us","a@s.whatsapp.net","Boss",100]},
  {"method":"DeleteGroupLocalData","args":["  g1@g.us "]},
  {"method":"ListGroupParticipants","args":["g1@g.us"]},

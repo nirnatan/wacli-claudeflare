@@ -1,5 +1,4 @@
 import type { StoreDb } from '../../src/store/db'
-import type { GroupParticipant } from '../../src/store/types'
 import * as chats from '../../src/store/chats'
 import * as contacts from '../../src/store/contacts'
 import * as groups from '../../src/store/groups'
@@ -7,16 +6,6 @@ import * as messages from '../../src/store/messages'
 import * as search from '../../src/store/search'
 import * as starred from '../../src/store/starred'
 import * as unread from '../../src/store/unread'
-
-type GroupParticipantJSON = { user_jid: string; role: string }
-const fromJSON = (p: GroupParticipantJSON): GroupParticipant => ({
-	label: null,
-	labelUpdatedAt: null,
-	groupJID: '',
-	userJID: p.user_jid,
-	role: p.role,
-	updatedAt: null,
-})
 
 /** Any ported function: the first argument is the store handle, the rest come from a scenario call. */
 export type StoreFn = (db: StoreDb, ...args: never[]) => unknown
@@ -128,8 +117,7 @@ export const METHODS = {
 	RecordSuccessfulSync: 'todo',
 	RemoveAlias: contacts.removeAlias,
 	RemoveTag: contacts.removeTag,
-	ReplaceGroupParticipants: (db, groupJID: string, participants: GroupParticipantJSON[]) =>
-		groups.replaceGroupParticipants(db, groupJID, participants.map(fromJSON)),
+	ReplaceGroupParticipants: groups.replaceGroupParticipants,
 	ResolveMessageName: 'todo',
 	SearchContacts: contacts.searchContacts,
 	SearchMessages: search.searchMessages,
