@@ -539,6 +539,17 @@ describe('paired account', () => {
 		expect(await text(res)).toContain('WhatsApp accepted the stored session.')
 	})
 
+	it.each([
+		['a device JID', '15550001111:7@s.whatsapp.net', '+15550001111'],
+		['a LID', '123456789012345@lid', '+123456789012345'],
+		['a string that is not a JID', 'nonsense', '+nonsense'],
+	])('shows the linked number for %s', async (_case, jid, shown) => {
+		const name = `ui-number-${shown.length}`
+		await seedPaired(name, jid, PAIRED_AT)
+		const page = await readPage(await ui(`/ui/accounts/${name}`, { cookie: await signIn() }))
+		expect(page.text).toContain(`<strong>${shown}</strong>`)
+	})
+
 	it('reports a session WhatsApp did not accept', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')

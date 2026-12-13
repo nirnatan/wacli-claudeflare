@@ -45,21 +45,7 @@ interface Attempt {
 	ended: boolean
 }
 
-export interface Deferred<T> {
-	promise: Promise<T>
-	resolve: (value: T) => void
-	reject: (reason: unknown) => void
-}
-
-export function deferred<T>(): Deferred<T> {
-	let resolve!: (value: T) => void
-	let reject!: (reason: unknown) => void
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res
-		reject = rej
-	})
-	return { promise, resolve, reject }
-}
+export type Deferred<T> = ReturnType<typeof Promise.withResolvers<T>>
 
 export async function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined
@@ -130,7 +116,7 @@ export class Connection {
 
 	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt {
 		if (this.#current) return this.#current
-		const attempt: Attempt = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: deferred(), opened: deferred(), ended: false }
+		const attempt: Attempt = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt
 		this.#build(creds, attempt).then(attempt.built.resolve, attempt.built.reject)
