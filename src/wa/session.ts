@@ -153,8 +153,7 @@ export class Session {
 		}
 		if (this.#current) this.#end(this.#current)
 		this.#qr = undefined
-		this.#auth.clear()
-		this.#apply({ type: 'logout_completed' })
+		this.#apply({ type: 'logout_completed' }, { wipe: true })
 		return this.#snapshot()
 	}
 
@@ -162,9 +161,11 @@ export class Session {
 		return this.#state.kind === 'pairing' && this.#qr ? { state: this.#state, qr: this.#qr } : { state: this.#state }
 	}
 
-	#apply(event: SessionEvent): void {
-		this.#state = transition(this.#state, event)
-		this.#auth.saveState(this.#state)
+	#apply(event: SessionEvent, { wipe = false } = {}): void {
+		const next = transition(this.#state, event)
+		if (wipe) this.#auth.reset(next)
+		else this.#auth.saveState(next)
+		this.#state = next
 	}
 
 	async #connect(): Promise<boolean> {
@@ -296,9 +297,7 @@ export class Session {
 			this.#apply({ type: 'paired', jid: stored.me.id, at: Date.now() }) // WhatsApp already linked the device; wiping now would orphan it on the phone
 			return
 		}
-		this.#state = transition(this.#state, { type: 'pairing_failed', reason, at: Date.now() })
-		this.#auth.clear()
-		this.#auth.saveState(this.#state)
+		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, { wipe: true })
 	}
 
 	#end(attempt: Attempt): void {

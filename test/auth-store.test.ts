@@ -3,6 +3,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { initAuthCreds, proto } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import { AuthStore } from '../src/wa/auth-store'
+import type { SessionState } from '../src/wa/session-state'
 
 const withStore = <T>(name: string, body: (store: AuthStore, storage: DurableObjectStorage) => T | Promise<T>) =>
 	runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => body(new AuthStore(state.storage), state.storage))
@@ -94,18 +95,29 @@ describe('state and clear', () => {
 			expect(store.loadState()).toEqual({ kind: 'revoked', reason: 'removed', revokedAt: 5 })
 		}))
 
-	it('clear() empties every auth table', () =>
-		withStore('clear-all', async (store, storage) => {
+	it('reset() deletes creds and keys and records the next state', () =>
+		withStore('reset-all', async (store, storage) => {
 			store.saveCreds(initAuthCreds())
 			await store.keys.set({ session: { a: bytes(1) } })
 			store.saveState({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
-			store.clear()
+			store.reset({ kind: 'unpaired' })
 			expect(store.loadCreds()).toBeNull()
-			expect(store.loadState()).toEqual({ kind: 'unpaired' })
 			expect(await store.keys.get('session', ['a'])).toEqual({})
-			for (const table of ['auth_creds', 'signal_keys', 'session_meta']) {
+			expect(store.loadState()).toEqual({ kind: 'unpaired' })
+			for (const table of ['auth_creds', 'signal_keys']) {
 				expect(storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one().n).toBe(0)
 			}
+		}))
+
+	it('reset() changes nothing when writing the next state fails', () =>
+		withStore('reset-atomic', async (store) => {
+			const creds = initAuthCreds()
+			store.saveCreds(creds)
+			await store.keys.set({ session: { a: bytes(1) } })
+			const unencodable = { kind: 'revoked', reason: 'x', revokedAt: 1n } as unknown as SessionState // BigInt cannot be serialised
+			expect(() => store.reset(unencodable)).toThrow()
+			expect(store.loadCreds()).toEqual(creds)
+			expect(await store.keys.get('session', ['a'])).toEqual({ a: bytes(1) })
 		}))
 
 	it('survives constructing a second store over the same storage', () =>

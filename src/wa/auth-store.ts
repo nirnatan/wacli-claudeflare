@@ -78,12 +78,11 @@ export class AuthStore {
 		)
 	}
 
-	clear(): void {
+	reset(next: SessionState): void {
 		this.#storage.transactionSync(() => {
-			const { sql } = this.#storage
-			sql.exec('DELETE FROM auth_creds')
-			sql.exec('DELETE FROM signal_keys')
-			sql.exec('DELETE FROM session_meta')
+			this.#storage.sql.exec('DELETE FROM auth_creds')
+			this.#storage.sql.exec('DELETE FROM signal_keys')
+			this.saveState(next)
 		})
 	}
 
