@@ -215,6 +215,22 @@ describe('status with connect', () => {
 		}, asPaired))
 })
 
+describe('after the phone accepts', () => {
+	it('stops handing out the used QR and says linking is finishing', () =>
+		withSession(async ({ session, wa }) => {
+			const started = session.start({ method: 'qr' })
+			await flush()
+			wa.last.offerQr('QR-1')
+			await started
+			wa.last.accept(JID)
+
+			const status = await session.status({ connect: false })
+			expect(status).not.toHaveProperty('qr')
+			expect(status).toMatchObject({ state: { kind: 'pairing' }, linking: true })
+			expect(await session.start({ method: 'qr' })).toEqual({ method: 'qr', linking: true })
+		}))
+})
+
 describe('loggedOut while pairing', () => {
 	it('returns to unpaired and deletes creds that were never linked', () =>
 		withSession(async ({ session, auth, wa }) => {

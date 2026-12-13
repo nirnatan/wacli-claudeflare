@@ -15,14 +15,15 @@ const REMOTE_LOGOUT_WAIT_MS = 10_000
 
 export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
 type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
-export type StartResult = Offer
+export type StartResult = Offer | { method: StartInput['method']; linking: true }
 export interface StatusResult {
 	state: SessionState
 	qr?: string
+	linking?: true // the phone accepted and WhatsApp is finishing the link
 	connected?: boolean
 }
 
-type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer }
+type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer } | { stage: 'accepted' }
 
 interface Pairing {
 	readonly input: StartInput
@@ -62,6 +63,7 @@ export class Session {
 			if (!sameInput(live.input, input)) {
 				throw new SessionError('conflict', 'a pairing attempt with different parameters is already in progress')
 			}
+			if (live.progress.stage === 'accepted') return { method: live.input.method, linking: true }
 			return live.progress.stage === 'offered' ? live.progress.offer : live.ready.promise
 		}
 
@@ -70,7 +72,7 @@ export class Session {
 		pairing.timers.push(
 			setTimeout(() => this.#failPairing(new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
 			setTimeout(() => {
-				if (pairing.progress.stage !== 'offered') {
+				if (pairing.progress.stage === 'waiting' || pairing.progress.stage === 'requesting') {
 					this.#failPairing(new SessionError('timeout', 'WhatsApp did not offer a way to pair in time'))
 				}
 			}, FIRST_PAIRING_DATA_WAIT_MS),
@@ -105,6 +107,7 @@ export class Session {
 
 	#snapshot(): StatusResult {
 		const progress = this.#pairing?.progress
+		if (progress?.stage === 'accepted') return { state: this.#state, linking: true }
 		if (progress?.stage === 'offered' && progress.offer.method === 'qr') return { state: this.#state, qr: progress.offer.qr }
 		return { state: this.#state }
 	}
@@ -132,6 +135,7 @@ export class Session {
 			case 'qr':
 				return this.#onQr(event.qr)
 			case 'accepted':
+				if (this.#pairing) this.#pairing.progress = { stage: 'accepted' }
 				return
 			case 'open':
 				return this.#onOpen()
@@ -144,6 +148,7 @@ export class Session {
 		const pairing = this.#pairing
 		if (!pairing) return
 		const { input } = pairing
+		if (pairing.progress.stage === 'accepted') return
 		if (input.method === 'qr') {
 			const offer: Offer = { method: 'qr', qr }
 			pairing.progress = { stage: 'offered', offer }
@@ -154,6 +159,7 @@ export class Session {
 		pairing.progress = { stage: 'requesting' }
 		this.#connection.requestPairingCode(input.phone).then(
 			(code) => {
+				if (pairing.progress.stage !== 'requesting') return
 				const offer: Offer = { method: 'code', code }
 				pairing.progress = { stage: 'offered', offer }
 				pairing.ready.resolve(offer)
