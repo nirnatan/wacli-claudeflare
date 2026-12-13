@@ -1,0 +1,2645 @@
+{
+ "generatedAt": 1797168716,
+ "results": [
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "UpsertChat",
+   "returns": []
+  },
+  {
+   "method": "SetChatPinned",
+   "returns": []
+  },
+  {
+   "method": "SetChatPinned",
+   "returns": []
+  },
+  {
+   "method": "SetChatArchived",
+   "returns": []
+  },
+  {
+   "method": "SetChatArchived",
+   "returns": []
+  },
+  {
+   "method": "SetChatMutedUntil",
+   "returns": []
+  },
+  {
+   "method": "SetChatMutedUntil",
+   "returns": []
+  },
+  {
+   "method": "SetChatMutedUntil",
+   "returns": []
+  },
+  {
+   "method": "SetChatMutedUntil",
+   "returns": []
+  },
+  {
+   "method": "SetChatUnreadCount",
+   "returns": []
+  },
+  {
+   "method": "SetChatUnread",
+   "returns": []
+  },
+  {
+   "method": "SetChatUnreadCount",
+   "returns": []
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChats",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListChatsFiltered",
+   "returns": [
+    [
+     {
+      "Archived": false,
+      "JID": "222@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-30T00:00:00Z",
+      "MutedUntil": 1767225600,
+      "Name": "Bob 100%_sure",
+      "Pinned": true,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "333@g.us",
+      "Kind": "group",
+      "LastMessageTS": "2025-12-29T00:00:00Z",
+      "MutedUntil": 1767225601,
+      "Name": "Family \\ Friends",
+      "Pinned": true,
+      "Unread": true,
+      "UnreadCount": 1
+     },
+     {
+      "Archived": true,
+      "JID": "111@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-31T00:00:00Z",
+      "MutedUntil": -1,
+      "Name": "Alice Smith",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 3
+     },
+     {
+      "Archived": true,
+      "JID": "444@newsletter",
+      "Kind": "newsletter",
+      "LastMessageTS": "2025-12-28T00:00:00Z",
+      "MutedUntil": 1700000000,
+      "Name": "Новости дня",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "555@lid",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-27T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "",
+      "Pinned": false,
+      "Unread": true,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "x_y@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Under_score",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-26T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "Same Time A",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "ÉCOLE@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "2025-12-25T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "École Élan",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     },
+     {
+      "Archived": false,
+      "JID": "nots2@s.whatsapp.net",
+      "Kind": "dm",
+      "LastMessageTS": "0001-01-01T00:00:00Z",
+      "MutedUntil": 0,
+      "Name": "No TS",
+      "Pinned": false,
+      "Unread": false,
+      "UnreadCount": 0
+     }
+    ]
+   ]
+  },
+  {
+   "method": "CountChats",
+   "returns": [
+    9
+   ]
+  }
+ ],
+ "tables": {
+  "app_state_full_sync_broken": [],
+  "app_state_recovery_intents": [],
+  "arrival_state": [
+   {
+    "floor": 0,
+    "id": 1
+   }
+  ],
+  "call_events": [],
+  "change_state": [
+   {
+    "floor": 0,
+    "id": 1,
+    "retained_count": 0,
+    "suppress": 0
+   }
+  ],
+  "chat_archive_setting": [],
+  "chats": [
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 1,
+    "jid": "111@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1767139200,
+    "muted_until": -1,
+    "name": "Alice Smith",
+    "pinned": 0,
+    "unread": 1,
+    "unread_count": 3
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "222@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1767052800,
+    "muted_until": 1767225600,
+    "name": "Bob 100%_sure",
+    "pinned": 1,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "333@g.us",
+    "kind": "group",
+    "last_message_ts": 1766966400,
+    "muted_until": 1767225601,
+    "name": "Family \\ Friends",
+    "pinned": 1,
+    "unread": 1,
+    "unread_count": 1
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 1,
+    "jid": "444@newsletter",
+    "kind": "newsletter",
+    "last_message_ts": 1766880000,
+    "muted_until": 1700000000,
+    "name": "Новости дня",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "555@lid",
+    "kind": "dm",
+    "last_message_ts": 1766793600,
+    "muted_until": 0,
+    "name": null,
+    "pinned": 0,
+    "unread": 1,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "nots2@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 0,
+    "muted_until": 0,
+    "name": "No TS",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "nots@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766707200,
+    "muted_until": 0,
+    "name": "Same Time A",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "x_y@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766707200,
+    "muted_until": 0,
+    "name": "Under_score",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   },
+   {
+    "archive_action_ms": 0,
+    "archive_cleared_ms": 0,
+    "archive_incoming_ms": 0,
+    "archive_setting_min_ms": 0,
+    "archived": 0,
+    "jid": "ÉCOLE@s.whatsapp.net",
+    "kind": "dm",
+    "last_message_ts": 1766620800,
+    "muted_until": 0,
+    "name": "École Élan",
+    "pinned": 0,
+    "unread": 0,
+    "unread_count": 0
+   }
+  ],
+  "contact_aliases": [],
+  "contact_tags": [],
+  "contacts": [],
+  "group_member_labels": [],
+  "group_participants": [],
+  "groups": [],
+  "label_associations": [],
+  "labels": [],
+  "local_send_intents": [],
+  "message_arrivals": [],
+  "message_changes": [],
+  "message_diagnostics": [],
+  "message_edit_history": [],
+  "message_local_media_aliases": [],
+  "message_locations": [],
+  "message_mentions": [],
+  "message_origins": [],
+  "message_payload_purges": [],
+  "message_receipts": [],
+  "messages": [],
+  "messages_fts": [],
+  "poll_votes": [],
+  "polls": [],
+  "retrieval_state": [
+   {
+    "id": 1,
+    "last_sync_at": null,
+    "revision": 20,
+    "store_id": "<store_id>"
+   }
+  ],
+  "schema_migrations": [
+   {
+    "applied_at": 1767225600,
+    "name": "core schema",
+    "version": 1
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages display_text column",
+    "version": 2
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages fts",
+    "version": 3
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "groups left_at column",
+    "version": 4
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages forwarded columns",
+    "version": 5
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages reaction columns",
+    "version": 6
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "starred messages",
+    "version": 7
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages revoked column",
+    "version": 8
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages deleted_for_me column",
+    "version": 9
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat state columns",
+    "version": 10
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group hierarchy columns",
+    "version": 11
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "contacts system_name column",
+    "version": 12
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages buttons column",
+    "version": 13
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "polls and poll_votes",
+    "version": 14
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "call events",
+    "version": 15
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages edited columns",
+    "version": 16
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "status messages",
+    "version": 17
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat unread count column",
+    "version": 18
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages quoted columns",
+    "version": 19
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages media_unavailable_at column",
+    "version": 20
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message tombstone metadata",
+    "version": 21
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message local media aliases",
+    "version": 22
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery markers",
+    "version": 23
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery intents",
+    "version": 24
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message locations",
+    "version": 25
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message identity indexes and selective fts updates",
+    "version": 26
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "repair placeholder chat activity",
+    "version": 27
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "unavailable app state keys",
+    "version": 28
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipts",
+    "version": 29
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "retrieval identity, revision and sync state",
+    "version": 30
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "content-free message change journal",
+    "version": 31
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipt retrieval revisions",
+    "version": 32
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered chat auto-unarchive",
+    "version": 33
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message content freshness timestamp",
+    "version": 40
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "observed WhatsApp Lists",
+    "version": 41
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group member labels",
+    "version": 42
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message diagnostics",
+    "version": 43
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered message mentions",
+    "version": 44
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message edit history",
+    "version": 45
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message arrival journal and send provenance",
+    "version": 46
+   }
+  ],
+  "starred": [],
+  "status_messages": [],
+  "unavailable_app_state_keys": []
+ }
+}

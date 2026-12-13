@@ -5,6 +5,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { maskGoldenWallClock } from '../../test/store/normalize.ts' // the same masking the tests use
+
 const ROOT = resolve(import.meta.dirname, '../..')
 const PIN = '78c5713a5283f366122e1a1aa810e72eb99b05b2'
 const REMOTE = 'https://github.com/openclaw/wacli.git'
@@ -79,6 +81,19 @@ function withTempDb(fn) {
 	}
 }
 
+// generatedAt is the wall time of the oracle run; SQLite stamps strftime('%s','now') columns with it (see test/store/normalize.ts).
+// An unchanged golden keeps its old stamp, so a second run leaves no diff.
+function writeScenarioGolden(path, golden) {
+	const render = (stamp) => `${JSON.stringify({ generatedAt: stamp, ...golden }, null, ' ')}\n`
+	if (existsSync(path)) {
+		const old = JSON.parse(readFileSync(path, 'utf8'))
+		const stamp = Math.floor(Date.now() / 1000)
+		const same = (a, at) => JSON.stringify({ results: a.results, tables: maskGoldenWallClock(a.tables, at) })
+		if (typeof old.generatedAt === 'number' && same(old, old.generatedAt) === same(golden, stamp)) return
+	}
+	writeFileSync(path, render(Math.floor(Date.now() / 1000)))
+}
+
 function generate(prefix = '') {
 	mkdirSync(FIXTURES, { recursive: true })
 	if (prefix === '') {
@@ -87,8 +102,8 @@ function generate(prefix = '') {
 	}
 	const scenarios = readdirSync(FIXTURES).filter((f) => f.endsWith('.scenario.json') && f.startsWith(prefix)).sort()
 	for (const file of scenarios) {
-		const golden = withTempDb((db) => run(BIN, [join(FIXTURES, file), db]))
-		writeFileSync(join(FIXTURES, file.replace('.scenario.json', '.golden.json')), golden)
+		const golden = JSON.parse(withTempDb((db) => run(BIN, [join(FIXTURES, file), db])))
+		writeScenarioGolden(join(FIXTURES, file.replace('.scenario.json', '.golden.json')), golden)
 	}
 	console.log(`fixtures: methods, schema, ${scenarios.length} scenario goldens`)
 }

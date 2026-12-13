@@ -1,3 +1,5 @@
+import { classifySqlError } from './errors'
+
 export type SqlBinding = string | number | null | ArrayBuffer | Uint8Array
 type Raw = Record<string, SqlStorageValue>
 
@@ -60,8 +62,16 @@ export class StoreDb {
 		return Math.floor(this.now().getTime() / 1000)
 	}
 
+	private exec(sql: string, bindings: readonly SqlBinding[]): Raw[] {
+		try {
+			return this.storage.sql.exec<Raw>(sql, ...bindings).toArray()
+		} catch (e) {
+			throw classifySqlError(e)
+		}
+	}
+
 	query<T>(sql: string, bindings: readonly SqlBinding[], map: (row: Row) => T): T[] {
-		return this.storage.sql.exec<Raw>(sql, ...bindings).toArray().map((raw) => map(new Row(raw)))
+		return this.exec(sql, bindings).map((raw) => map(new Row(raw)))
 	}
 
 	queryOne<T>(sql: string, bindings: readonly SqlBinding[], map: (row: Row) => T): T | undefined {
@@ -70,7 +80,7 @@ export class StoreDb {
 
 	/** Runs a statement and returns how many rows it changed, as Go's RowsAffected does. */
 	run(sql: string, ...bindings: readonly SqlBinding[]): number {
-		this.storage.sql.exec(sql, ...bindings).toArray()
+		this.exec(sql, bindings)
 		return this.queryOne('SELECT changes() AS n', [], (r) => r.int('n')) ?? 0
 	}
 

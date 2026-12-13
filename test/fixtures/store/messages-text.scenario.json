@@ -1,0 +1,14 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","group","Team","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"T1","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:00:00Z","text":"hi @333","mentionedJIDs":["333@s.whatsapp.net","<444>@lid"],"mediaType":"image","mediaCaption":"c","filename":"x.jpg","mediaKey":"AQID","buttons":[{"type":"t"}]}]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","T1"]},
+ {"method":"UpdateMessageText","args":[" 111@s.whatsapp.net "," T1 ","  edited text  "]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","T1"]},
+ {"method":"UpdateMessageText","args":["111@s.whatsapp.net","T1",""]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","T1"]},
+ {"method":"UpdateMessageText","args":["111@s.whatsapp.net","missing","x"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"T2","timestamp":"2026-01-02T04:00:00Z","text":"gone","revoked":true}]},
+ {"method":"UpdateMessageText","args":["111@s.whatsapp.net","T2","x"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"T3","timestamp":"2026-01-02T05:00:00Z","text":"exact edit path","edited":true}]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","T3"]}
+]

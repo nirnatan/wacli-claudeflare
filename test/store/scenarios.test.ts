@@ -4,10 +4,11 @@ import type { GoMethod, StoreFn } from '../../src/store/methods'
 import { Returns } from '../../src/store/returns'
 import { ensureSchema } from '../../src/store/schema'
 import { dumpTables, withStore } from './harness'
-import { canonGo, canonTs, reviveArg } from './normalize'
+import { canonGo, canonTs, maskGoldenWallClock, maskTsWallClock, reviveArg } from './normalize'
 
 type Call = { method: GoMethod; args: unknown[] }
 type Golden = {
+	generatedAt: number
 	results: { method: string; returns: unknown[]; error?: string }[]
 	tables: Record<string, Record<string, unknown>[]>
 }
@@ -55,7 +56,7 @@ describe('store scenarios against the Go oracle', () => {
 				expect({ label, error: got?.error ?? null }).toEqual({ label, error: want?.error ?? null })
 				if (want?.error === undefined) expect({ label, returns: got?.returns }).toEqual({ label, returns: want?.returns.map(canonGo) })
 			})
-			expect(tables).toEqual(golden.tables)
+			expect(maskTsWallClock(tables)).toEqual(maskGoldenWallClock(golden.tables, golden.generatedAt))
 		})
 	}
 

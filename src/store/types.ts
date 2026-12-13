@@ -130,3 +130,87 @@ export type ChatListFilter = {
 }
 
 // --- messages.go, search.go, starred.go params (owned by the messages port) ---
+// Omitted fields take Go's zero value, as in a Go struct literal.
+
+export type UpsertMessageParams = Partial<{
+	mentionedJIDs: string[] | null
+	archiveIncoming: boolean
+	archiveObservedMS: number
+	archiveSettingObservedMS: number
+	chatJID: string
+	chatName: string
+	msgID: string
+	senderJID: string
+	senderName: string
+	timestamp: Date | null
+	fromMe: boolean
+	text: string
+	displayText: string
+	quotedMsgID: string
+	quotedSenderJID: string
+	buttons: Partial<Button>[] | null
+	isForwarded: boolean
+	forwardingScore: number
+	reactionToID: string
+	reactionEmoji: string
+	mediaType: string
+	mediaCaption: string
+	filename: string
+	mimeType: string
+	directPath: string
+	mediaKey: Uint8Array | null
+	fileSHA256: Uint8Array | null
+	fileEncSHA256: Uint8Array | null
+	fileLength: number
+	edited: boolean
+	revoked: boolean
+	deletedForMe: boolean
+	deletedAt: Date | null
+	deletionReason: string
+	skipOwnReadMark: boolean
+}>
+
+export type ListMessagesParams = Partial<{
+	chatJID: string
+	chatJIDs: string[] | null
+	senderJID: string
+	limit: number
+	before: Date | null
+	after: Date | null
+	fromMe: boolean | null
+	asc: boolean
+	forwarded: boolean
+	starred: boolean
+}>
+
+export type SearchMessagesParams = Partial<{
+	query: string
+	chatJID: string
+	chatJIDs: string[] | null
+	from: string
+	limit: number
+	before: Date | null
+	after: Date | null
+	hasMedia: boolean
+	type: string
+	forwarded: boolean
+	starred: boolean
+}>
+
+export type SetStarredParams = Partial<{
+	chatJID: string
+	msgID: string
+	senderJID: string
+	fromMe: boolean
+	starred: boolean
+	starredAt: Date | null
+}>
+
+export type ListStarredMessagesParams = Partial<{
+	chatJID: string
+	chatJIDs: string[] | null
+	limit: number
+	before: Date | null
+	after: Date | null
+	asc: boolean
+}>

@@ -10,6 +10,9 @@
 //  6. Arguments, the other way: RFC3339 strings in scenario args become Date (zero time becomes null), and the
 //     keys mediaKey, fileSHA256 and fileEncSHA256 hold base64 that becomes a Uint8Array. Scenario text must never
 //     be a bare RFC3339 timestamp.
+//  8. Wall-clock columns: see WALL_CLOCK_COLUMNS. In those columns a golden value within a day of the oracle's
+//     generatedAt, and a TypeScript value within five minutes of Date.now(), both become <now>. Zero and null are
+//     untouched and every other value is compared exactly, so an explicit timestamp still has to match.
 //  7. Tables: retrieval_state.store_id is random per store and is masked as <store_id> in both table dumps.
 
 const ZERO_TIME = '0001-01-01T00:00:00Z'
@@ -66,3 +69,28 @@ export function reviveArg(value: unknown, key = ''): unknown {
 	}
 	return value
 }
+
+/** Columns SQLite stamps with strftime('%s','now'): equal by class, never by value. A column joins this list only after reading the SQL that stamps it. */
+export const WALL_CLOCK_COLUMNS: Record<string, readonly string[]> = {
+	message_changes: ['recorded_at'], // triggers retrieval_messages_insert, retrieval_messages_update, retrieval_messages_delete
+	message_arrivals: ['recorded_at'], // trigger message_arrival_record
+	messages: ['edited_ts'], // sqlc query UpdateMessageText
+	message_edit_history: ['replaced_at', 'version_at'], // trigger message_edit_history_capture copies new.edited_ts and max(old.ts, old.content_ts, old.edited_ts)
+}
+
+const DAY_SECONDS = 86_400
+const FIVE_MINUTES_SECONDS = 300
+
+type Tables = Record<string, Record<string, unknown>[]>
+
+const maskTables = (tables: Tables, isNow: (value: number) => boolean): Tables =>
+	Object.fromEntries(
+		Object.entries(tables).map(([table, rows]) => {
+			const columns = WALL_CLOCK_COLUMNS[table] ?? []
+			return [table, rows.map((row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, columns.includes(c) && typeof v === 'number' && v !== 0 && isNow(v) ? '<now>' : v])))]
+		}),
+	)
+
+export const maskGoldenWallClock = (tables: Tables, generatedAt: number): Tables => maskTables(tables, (v) => Math.abs(v - generatedAt) <= DAY_SECONDS)
+
+export const maskTsWallClock = (tables: Tables): Tables => maskTables(tables, (v) => Math.abs(v - Date.now() / 1000) <= FIVE_MINUTES_SECONDS)

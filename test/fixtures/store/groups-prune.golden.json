@@ -1,0 +1,694 @@
+{
+ "generatedAt": 1797168717,
+ "results": [
+  {
+   "method": "DeleteGroup",
+   "returns": [],
+   "error": "group JID is required"
+  },
+  {
+   "method": "DeleteGroup",
+   "returns": [],
+   "error": "group JID is required"
+  },
+  {
+   "method": "DeleteGroup",
+   "returns": []
+  },
+  {
+   "method": "DeleteGroupLocalData",
+   "returns": [],
+   "error": "group JID is required"
+  },
+  {
+   "method": "DeleteGroupLocalData",
+   "returns": [],
+   "error": "group JID is required"
+  },
+  {
+   "method": "DeleteGroupLocalData",
+   "returns": []
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    null
+   ],
+   "error": "days must not be negative"
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    null
+   ],
+   "error": "days must not be negative"
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    null
+   ],
+   "error": "days must be positive when pruning active groups"
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    0
+   ],
+   "error": "days must be positive"
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    0
+   ],
+   "error": "days must be positive"
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "DeleteLeftGroups",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-05T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-old@g.us",
+      "LeftAt": "2020-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Old",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-02T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-before@g.us",
+      "LeftAt": "2025-12-01T23:59:59Z",
+      "LinkedParentJID": "",
+      "Name": "Before",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-03T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-exact@g.us",
+      "LeftAt": "2025-12-02T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Exact",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-04T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-after@g.us",
+      "LeftAt": "2025-12-02T00:00:01Z",
+      "LinkedParentJID": "",
+      "Name": "After",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-06T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-now@g.us",
+      "LeftAt": "2026-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Now",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-05T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-old@g.us",
+      "LeftAt": "2020-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Old",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-02T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-before@g.us",
+      "LeftAt": "2025-12-01T23:59:59Z",
+      "LinkedParentJID": "",
+      "Name": "Before",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-05T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-old@g.us",
+      "LeftAt": "2020-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Old",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-02T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-before@g.us",
+      "LeftAt": "2025-12-01T23:59:59Z",
+      "LinkedParentJID": "",
+      "Name": "Before",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-05T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-old@g.us",
+      "LeftAt": "2020-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Old",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-02T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-before@g.us",
+      "LeftAt": "2025-12-01T23:59:59Z",
+      "LinkedParentJID": "",
+      "Name": "Before",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-03T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-exact@g.us",
+      "LeftAt": "2025-12-02T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Exact",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-04T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-after@g.us",
+      "LeftAt": "2025-12-02T00:00:01Z",
+      "LinkedParentJID": "",
+      "Name": "After",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "ListPrunableGroups",
+   "returns": [
+    null
+   ]
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "ListLeftGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-06T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-now@g.us",
+      "LeftAt": "2026-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Now",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-04T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-after@g.us",
+      "LeftAt": "2025-12-02T00:00:01Z",
+      "LinkedParentJID": "",
+      "Name": "After",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "CreatedAt": "2024-01-03T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-exact@g.us",
+      "LeftAt": "2025-12-02T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Exact",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "DeleteLeftGroupsOlderThan",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "ListLeftGroups",
+   "returns": [
+    [
+     {
+      "CreatedAt": "2024-01-06T00:00:00Z",
+      "IsParent": false,
+      "JID": "l-now@g.us",
+      "LeftAt": "2026-01-01T00:00:00Z",
+      "LinkedParentJID": "",
+      "Name": "Now",
+      "OwnerJID": "",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "UpsertGroup",
+   "returns": []
+  },
+  {
+   "method": "ReplaceGroupParticipants",
+   "returns": []
+  },
+  {
+   "method": "UpsertMemberLabel",
+   "returns": []
+  },
+  {
+   "method": "DeleteGroupLocalData",
+   "returns": []
+  },
+  {
+   "method": "ListGroupParticipants",
+   "returns": [
+    []
+   ]
+  },
+  {
+   "method": "CountGroups",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "MarkGroupLeft",
+   "returns": []
+  },
+  {
+   "method": "DeleteLeftGroups",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "DeleteLeftGroups",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "CountGroups",
+   "returns": [
+    1
+   ]
+  },
+  {
+   "method": "CountLeftGroups",
+   "returns": [
+    0
+   ]
+  }
+ ],
+ "tables": {
+  "app_state_full_sync_broken": [],
+  "app_state_recovery_intents": [],
+  "arrival_state": [
+   {
+    "floor": 0,
+    "id": 1
+   }
+  ],
+  "call_events": [],
+  "change_state": [
+   {
+    "floor": 0,
+    "id": 1,
+    "retained_count": 0,
+    "suppress": 0
+   }
+  ],
+  "chat_archive_setting": [],
+  "chats": [],
+  "contact_aliases": [],
+  "contact_tags": [],
+  "contacts": [],
+  "group_member_labels": [],
+  "group_participants": [],
+  "groups": [
+   {
+    "created_ts": 1704067200,
+    "is_parent": 0,
+    "jid": "active@g.us",
+    "left_at": null,
+    "linked_parent_jid": null,
+    "name": "Active",
+    "owner_jid": null,
+    "updated_at": 1767225600
+   }
+  ],
+  "label_associations": [],
+  "labels": [],
+  "local_send_intents": [],
+  "message_arrivals": [],
+  "message_changes": [],
+  "message_diagnostics": [],
+  "message_edit_history": [],
+  "message_local_media_aliases": [],
+  "message_locations": [],
+  "message_mentions": [],
+  "message_origins": [],
+  "message_payload_purges": [],
+  "message_receipts": [],
+  "messages": [],
+  "messages_fts": [],
+  "poll_votes": [],
+  "polls": [],
+  "retrieval_state": [
+   {
+    "id": 1,
+    "last_sync_at": null,
+    "revision": 0,
+    "store_id": "<store_id>"
+   }
+  ],
+  "schema_migrations": [
+   {
+    "applied_at": 1767225600,
+    "name": "core schema",
+    "version": 1
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages display_text column",
+    "version": 2
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages fts",
+    "version": 3
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "groups left_at column",
+    "version": 4
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages forwarded columns",
+    "version": 5
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages reaction columns",
+    "version": 6
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "starred messages",
+    "version": 7
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages revoked column",
+    "version": 8
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages deleted_for_me column",
+    "version": 9
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat state columns",
+    "version": 10
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group hierarchy columns",
+    "version": 11
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "contacts system_name column",
+    "version": 12
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages buttons column",
+    "version": 13
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "polls and poll_votes",
+    "version": 14
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "call events",
+    "version": 15
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages edited columns",
+    "version": 16
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "status messages",
+    "version": 17
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat unread count column",
+    "version": 18
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages quoted columns",
+    "version": 19
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages media_unavailable_at column",
+    "version": 20
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message tombstone metadata",
+    "version": 21
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message local media aliases",
+    "version": 22
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery markers",
+    "version": 23
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery intents",
+    "version": 24
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message locations",
+    "version": 25
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message identity indexes and selective fts updates",
+    "version": 26
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "repair placeholder chat activity",
+    "version": 27
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "unavailable app state keys",
+    "version": 28
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipts",
+    "version": 29
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "retrieval identity, revision and sync state",
+    "version": 30
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "content-free message change journal",
+    "version": 31
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipt retrieval revisions",
+    "version": 32
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered chat auto-unarchive",
+    "version": 33
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message content freshness timestamp",
+    "version": 40
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "observed WhatsApp Lists",
+    "version": 41
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group member labels",
+    "version": 42
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message diagnostics",
+    "version": 43
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered message mentions",
+    "version": 44
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message edit history",
+    "version": 45
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message arrival journal and send provenance",
+    "version": 46
+   }
+  ],
+  "starred": [],
+  "status_messages": [],
+  "unavailable_app_state_keys": []
+ }
+}

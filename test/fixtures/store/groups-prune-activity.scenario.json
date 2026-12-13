@@ -1,0 +1,23 @@
+[
+ {"method":"UpsertGroup","args":["quiet@g.us","Quiet","","2024-01-01T00:00:00Z"]},
+ {"method":"UpsertGroup","args":["recent@g.us","Recent","","2024-01-02T00:00:00Z"]},
+ {"method":"UpsertGroup","args":["edge@g.us","Edge","","2024-01-03T00:00:00Z"]},
+ {"method":"UpsertGroup","args":["nochat@g.us","NoChat","","2024-01-04T00:00:00Z"]},
+ {"method":"UpsertGroup","args":["zerochat@g.us","ZeroChat","","2024-01-05T00:00:00Z"]},
+ {"method":"UpsertGroup","args":["left@g.us","Left","","2024-01-06T00:00:00Z"]},
+ {"method":"UpsertChat","args":["quiet@g.us","group","Quiet","2025-01-01T00:00:00Z"]},
+ {"method":"UpsertChat","args":["recent@g.us","group","Recent","2025-12-31T00:00:00Z"]},
+ {"method":"UpsertChat","args":["edge@g.us","group","Edge","2025-12-02T00:00:00Z"]},
+ {"method":"UpsertChat","args":["zerochat@g.us","group","ZeroChat","0001-01-01T00:00:00Z"]},
+ {"method":"UpsertChat","args":["left@g.us","group","Left","2025-11-01T00:00:00Z"]},
+ {"method":"MarkGroupLeft","args":["left@g.us","2025-12-10T00:00:00Z"]},
+ {"method":"ListPrunableGroups","args":[30,false]},
+ {"method":"ListPrunableGroups","args":[30,true]},
+ {"method":"ListPrunableGroups","args":[31,true]},
+ {"method":"ListPrunableGroups","args":[1,true]},
+ {"method":"ListPrunableGroups","args":[0,false]},
+ {"method":"DeleteGroupLocalData","args":["quiet@g.us"]},
+ {"method":"DeleteGroupLocalData","args":["left@g.us"]},
+ {"method":"ListPrunableGroups","args":[30,true]},
+ {"method":"ListGroups","args":["",10]}
+]

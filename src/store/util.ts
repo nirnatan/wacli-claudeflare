@@ -31,3 +31,34 @@ export const likeContains = (s: string): string => `%${escapeLike(s)}%`
 
 /** Go's time.AddDate(0, 0, -days) on a UTC time, in whole seconds. */
 export const daysAgoUnix = (now: Date, days: number): number => Math.floor((now.getTime() - days * 86_400_000) / 1000)
+
+/** Go's t.Unix() without unix()'s zero guard: the zero time (null here) is year 1, not 0. */
+export const goTimeUnix = (t: Date | null): number => (t === null ? -62135596800 : Math.floor(t.getTime() / 1000))
+
+/** Go's strings.Fields: splits on runs of unicode.IsSpace. */
+export const fields = (s: string): string[] => s.split(new RegExp(`[${GO_SPACE}]+`)).filter((f) => f !== '')
+
+/** Go's strings.ToLower where it differs from JS for ASCII results: Go maps U+0130 to a plain i. */
+export const goToLower = (s: string): string => s.replaceAll('İ', 'i').toLowerCase()
+
+const hex4 = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+
+/** A string as Go's encoding/json writes it: HTML characters and U+2028/U+2029 are escaped too. */
+export const goJsonString = (s: string): string => JSON.stringify(s).replace(/[<>&\u2028\u2029]/g, hex4)
+
+/** Go's json.Marshal of a []string. */
+export const goJsonStrings = (values: readonly string[]): string => `[${values.map(goJsonString).join(',')}]`
+
+const QUOTE_ESCAPES: Record<string, string> = { '\x07': '\\a', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\v': '\\v', '\\': '\\\\', '"': '\\"' }
+
+/** Go's %q for a string of printable text and ASCII control characters. */
+export const goQuote = (s: string): string =>
+	`"${[...s]
+		.map((c) => {
+			const escaped = QUOTE_ESCAPES[c]
+			if (escaped !== undefined) return escaped
+			const code = c.codePointAt(0) ?? 0
+			if (code < 0x20 || code === 0x7f) return `\\x${code.toString(16).padStart(2, '0')}`
+			return c
+		})
+		.join('')}"`
