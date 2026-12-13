@@ -272,6 +272,7 @@ Carried from the review of 4a:
 - Table dumps cannot tell REAL from INTEGER.
 - Search with the FTS index forced first is unmeasured at 100,000 messages.
 - `attachMessageDiagnostics` and `attachMessageMentions` run two queries per returned row, as in Go: 101 statements for a page of 50.
+- Rows that only Go or unported methods write are tested by planting them with the `$exec` scenario step. If an import of an existing wacli database is built, add scenarios for the legacy rows that migration code leaves behind.
 - `messageContext` attaches the extras to the target message twice.
 - `deleteChatsOlderThan` recomputes the stale-chat grouping five times, once per statement.
 
