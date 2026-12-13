@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ensureSchema } from '../../src/store/schema'
 import golden from '../fixtures/store/schema.golden.json'
-import { dumpTables, withStore } from './harness'
+import { dumpTables, storeMaster, withStore } from './harness'
 import { maskTsWallClock } from './normalize'
 
 type Master = { type: string; name: string; sql: string | null }
@@ -22,7 +22,7 @@ describe('store schema', () => {
 	it('matches the real wacli store, object for object', async () => {
 		const actual = await withStore((db, storage) => {
 			ensureSchema(db)
-			return sorted(storage.sql.exec<Master>('SELECT type, name, sql FROM sqlite_master').toArray())
+			return sorted(storeMaster(storage))
 		})
 		const expected = sorted(golden.master)
 		expect(actual).toEqual(expected)

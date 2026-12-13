@@ -1,21 +1,13 @@
-import makeWASocket, { fetchLatestWaWebVersion, initAuthCreds } from 'baileys'
-import type { SignalDataTypeMap, SignalKeyStore } from 'baileys'
+import { initAuthCreds } from 'baileys'
+import type { SignalDataTypeMap, SignalKeyStore, WAVersion } from 'baileys'
+import { withTimeout } from './connection'
+import { describeError } from './errors'
+import { endSocket } from './socket-options'
+import type { CreateSocket } from './socket-options'
 
 export type HandshakeResult =
-	| { ok: true; waVersion: [number, number, number]; ms: number }
+	| { ok: true; waVersion: WAVersion; ms: number }
 	| { ok: false; stage: 'version' | 'socket' | 'closed' | 'timeout'; error: string; ms: number }
-
-type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
-
-const silentLogger: BaileysLogger = {
-	level: 'silent',
-	child: () => silentLogger,
-	trace() {},
-	debug() {},
-	info() {},
-	warn() {},
-	error() {},
-}
 
 function memoryKeyStore(): SignalKeyStore {
 	const store = new Map<string, unknown>()
@@ -40,9 +32,7 @@ function memoryKeyStore(): SignalKeyStore {
 	}
 }
 
-const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult> {
+export async function probeHandshake(timeoutMs: number, createSocket: CreateSocket): Promise<HandshakeResult> {
 	const startedAt = Date.now()
 	const fail = (stage: 'version' | 'socket' | 'closed' | 'timeout', error: string): HandshakeResult => ({
 		ok: false,
@@ -51,45 +41,21 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 		ms: Date.now() - startedAt,
 	})
 
-	let version: [number, number, number]
-	try {
-		const latest = await fetchLatestWaWebVersion({})
-		if (latest.error !== undefined) return fail('version', describe(latest.error))
-		version = latest.version
-	} catch (err) {
-		return fail('version', describe(err))
-	}
+	const created = await createSocket({ creds: initAuthCreds(), keys: memoryKeyStore() }, new AbortController().signal)
+	if (!created.ok) return fail(created.stage, created.error)
+	const { socket, version } = created
 
-	let socket: ReturnType<typeof makeWASocket>
-	try {
-		socket = makeWASocket({
-			version,
-			auth: { creds: initAuthCreds(), keys: memoryKeyStore() },
-			logger: silentLogger,
-			syncFullHistory: false,
-			markOnlineOnConnect: false,
+	const outcome = new Promise<HandshakeResult>((resolve) => {
+		socket.ev.on('connection.update', (update) => {
+			if (update.qr) resolve({ ok: true, waVersion: version, ms: Date.now() - startedAt })
+			else if (update.connection === 'close') {
+				resolve(fail('closed', describeError(update.lastDisconnect?.error ?? 'connection closed')))
+			}
 		})
-	} catch (err) {
-		return fail('socket', describe(err))
-	}
-
-	let timer: ReturnType<typeof setTimeout> | undefined
+	})
 	try {
-		return await new Promise<HandshakeResult>((resolve) => {
-			timer = setTimeout(() => resolve(fail('timeout', `no pairing ref within ${timeoutMs} ms`)), timeoutMs)
-			socket.ev.on('connection.update', (update) => {
-				if (update.qr) resolve({ ok: true, waVersion: version, ms: Date.now() - startedAt })
-				else if (update.connection === 'close') {
-					resolve(fail('closed', describe(update.lastDisconnect?.error ?? 'connection closed')))
-				}
-			})
-		})
+		return (await withTimeout(outcome, timeoutMs, undefined)) ?? fail('timeout', `no pairing ref within ${timeoutMs} ms`)
 	} finally {
-		clearTimeout(timer)
-		try {
-			socket.end(undefined)
-		} catch {
-			// socket already torn down
-		}
+		endSocket(socket)
 	}
 }

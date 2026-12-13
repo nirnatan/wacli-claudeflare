@@ -9,6 +9,8 @@ interface ShimOptions {
 
 type RuntimeSocket = NonNullable<Response['webSocket']>
 
+const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
+
 class WsShim extends EventEmitter {
 	static readonly CONNECTING = 0
 	static readonly OPEN = 1
@@ -57,7 +59,7 @@ class WsShim extends EventEmitter {
 
 	private fail(err: unknown): void {
 		this.readyState = WsShim.CLOSED
-		const error = err instanceof Error ? err : new Error(String(err))
+		const error = toError(err)
 		if (this.listenerCount('error') > 0) this.emit('error', error)
 		this.emit('close', 1006, error.message)
 	}
@@ -67,7 +69,7 @@ class WsShim extends EventEmitter {
 			if (!this.socket || this.readyState !== WsShim.OPEN) throw new Error('websocket is not open')
 			this.socket.send(data)
 		} catch (err) {
-			const error = err instanceof Error ? err : new Error(String(err))
+			const error = toError(err)
 			if (!callback) throw error
 			callback(error)
 			return

@@ -1,0 +1,241 @@
+import { initAuthCreds } from 'baileys'
+import type { AuthStore, WipeReason } from './auth-store'
+import { Connection, deferred } from './connection'
+import type { CloseReason, ConnectionEvent, Deferred } from './connection'
+import { describeError, SessionError } from './errors'
+import { transition } from './session-state'
+import type { SessionEvent, SessionState } from './session-state'
+import { createWaSocket } from './socket-options'
+import type { CreateSocket } from './socket-options'
+
+export const PAIRING_DEADLINE_MS = 3 * 60_000
+export const FIRST_PAIRING_DATA_WAIT_MS = 30_000
+export const CONNECT_WAIT_MS = 20_000
+export const REMOTE_LOGOUT_WAIT_MS = 10_000
+
+export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
+type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
+type StartResult = Offer | { method: StartInput['method']; linking: true }
+interface StatusResult {
+	state: SessionState
+	qr?: string
+	linking?: true // the phone accepted and WhatsApp is finishing the link
+	connected?: boolean
+}
+
+type Unlink = 'requested' | 'confirmed' | 'not_linked' | 'forced' // requested: WhatsApp got the request but has not answered it
+const WIPE_REASON: Record<Unlink, WipeReason> = {
+	requested: 'unlink_requested',
+	confirmed: 'unlink_confirmed',
+	not_linked: 'not_linked',
+	forced: 'forced',
+}
+interface LogoutResult {
+	state: SessionState
+	unlink: Unlink
+}
+
+type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offered'; offer: Offer }
+
+interface Pairing {
+	readonly input: StartInput
+	readonly ready: Deferred<StartResult>
+	readonly timers: ReturnType<typeof setTimeout>[]
+	progress: Progress
+	restarted: boolean
+}
+
+const sameInput = (a: StartInput, b: StartInput): boolean =>
+	a.method === 'qr' ? b.method === 'qr' : b.method === 'code' && a.phone === b.phone
+
+export class Session {
+	readonly #auth: AuthStore
+	readonly #connection: Connection
+	#state: SessionState
+	#pairing: Pairing | undefined
+
+	constructor(auth: AuthStore, createSocket: CreateSocket = createWaSocket) {
+		this.#auth = auth
+		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
+		this.#state = auth.loadState()
+		if (this.#state.kind === 'pairing') this.#abandonPairing()
+	}
+
+	get state(): SessionState {
+		return this.#state
+	}
+
+	async start(input: StartInput): Promise<StartResult> {
+		if (this.#state.kind === 'paired') throw new SessionError('conflict', 'already paired; run auth.logout first')
+		if (this.#state.kind === 'revoked') throw new SessionError('conflict', 'session was revoked; run auth.logout first')
+
+		const live = this.#pairing
+		if (live) {
+			if (!sameInput(live.input, input)) {
+				throw new SessionError('conflict', 'a pairing attempt with different parameters is already in progress')
+			}
+			if (this.#acceptedJid()) return { method: live.input.method, linking: true }
+			return live.progress.stage === 'offered' ? live.progress.offer : live.ready.promise
+		}
+
+		const pairing: Pairing = { input, ready: deferred(), timers: [], progress: { stage: 'waiting' }, restarted: false }
+		pairing.ready.promise.catch(() => {})
+		pairing.timers.push(
+			setTimeout(() => this.#failPairing(pairing, new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
+			setTimeout(() => {
+				if (pairing.progress.stage === 'waiting' || pairing.progress.stage === 'requesting') {
+					this.#failPairing(pairing, new SessionError('timeout', 'WhatsApp did not offer a way to pair in time'))
+				}
+			}, FIRST_PAIRING_DATA_WAIT_MS),
+		)
+		this.#pairing = pairing
+		this.#apply({ type: 'pairing_started', method: input.method, at: Date.now() })
+		this.#openForPairing(pairing)
+		return pairing.ready.promise
+	}
+
+	async status({ connect }: { connect: boolean }): Promise<StatusResult> {
+		if (connect && this.#state.kind === 'paired') {
+			const connected = await this.#connect()
+			return { ...this.#snapshot(), connected }
+		}
+		return this.#snapshot()
+	}
+
+	async logout({ force }: { force: boolean }): Promise<LogoutResult> {
+		const pairing = this.#pairing
+		if (pairing) this.#endPairing(pairing, new SessionError('conflict', 'pairing cancelled by logout'))
+		const accepted = this.#acceptedJid()
+		if (accepted) this.#apply({ type: 'paired', jid: accepted, at: Date.now() }) // the phone already lists this device
+		const linked = this.#state.kind === 'paired' || this.#state.kind === 'revoked'
+		const unlink = linked ? await this.#unlink(force) : 'not_linked'
+		this.#connection.end()
+		this.#apply({ type: 'logout_completed' }, WIPE_REASON[unlink])
+		return { state: this.#state, unlink }
+	}
+
+	async #unlink(force: boolean): Promise<Unlink> {
+		const requested = this.#state.kind === 'paired' && (await this.#connect()) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
+		if (this.#state.kind === 'revoked') return 'confirmed' // WhatsApp closed the session with loggedOut
+		if (requested) return 'requested'
+		if (force) return 'forced'
+		throw new SessionError('upstream', 'could not send the unlink request to WhatsApp, so the device stays linked; retry, or pass force to delete it here anyway')
+	}
+
+	#snapshot(): StatusResult {
+		if (this.#acceptedJid()) return { state: this.#state, linking: true }
+		const progress = this.#pairing?.progress
+		if (progress?.stage === 'offered' && progress.offer.method === 'qr') return { state: this.#state, qr: progress.offer.qr }
+		return { state: this.#state }
+	}
+
+	#apply(event: SessionEvent, wipe?: WipeReason): void {
+		const next = transition(this.#state, event)
+		if (wipe) this.#auth.reset(next, wipe)
+		else this.#auth.saveState(next)
+		this.#state = next
+	}
+
+	#connect(): Promise<boolean> {
+		const creds = this.#auth.loadCreds()
+		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS) : Promise.resolve(false)
+	}
+
+	#openForPairing(pairing: Pairing): void {
+		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds()).catch((err: unknown) => {
+			this.#failPairing(pairing, err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
+		})
+	}
+
+	#onConnection(event: ConnectionEvent): void {
+		switch (event.type) {
+			case 'qr':
+				return this.#onQr(event)
+			case 'accepted':
+				return this.#apply({ type: 'accepted', jid: event.jid })
+			case 'open':
+				return this.#onOpen()
+			case 'close':
+				return this.#onClose(event.reason, event.message)
+		}
+	}
+
+	#onQr({ qr, requestPairingCode }: Extract<ConnectionEvent, { type: 'qr' }>): void {
+		const pairing = this.#pairing
+		if (!pairing) return
+		const { input } = pairing
+		if (this.#acceptedJid()) return
+		if (input.method === 'qr') {
+			const offer: Offer = { method: 'qr', qr }
+			pairing.progress = { stage: 'offered', offer }
+			pairing.ready.resolve(offer)
+			return
+		}
+		if (pairing.progress.stage !== 'waiting') return
+		pairing.progress = { stage: 'requesting' }
+		requestPairingCode(input.phone).then(
+			(code) => {
+				const offer: Offer = { method: 'code', code }
+				pairing.progress = { stage: 'offered', offer }
+				pairing.ready.resolve(offer)
+			},
+			(err: unknown) => this.#failPairing(pairing, new SessionError('upstream', describeError(err))),
+		)
+	}
+
+	#onOpen(): void {
+		const pairing = this.#pairing
+		if (!pairing) return
+		const jid = this.#acceptedJid()
+		if (!jid) return this.#failPairing(pairing, new SessionError('upstream', 'connected without an account'))
+		this.#endPairing(pairing)
+		this.#apply({ type: 'paired', jid, at: Date.now() })
+	}
+
+	#onClose(reason: CloseReason, message: string): void {
+		const pairing = this.#pairing
+		if (reason === 'loggedOut') {
+			const error = new SessionError('upstream', message)
+			if (pairing && !this.#acceptedJid()) return this.#failPairing(pairing, error)
+			if (pairing) this.#endPairing(pairing, error)
+			return this.#apply({ type: 'logged_out', reason: message, at: Date.now() })
+		}
+		if (!pairing) return
+		if (reason === 'restartRequired' && !pairing.restarted) {
+			pairing.restarted = true
+			this.#openForPairing(pairing)
+			return
+		}
+		this.#failPairing(pairing, new SessionError('upstream', message))
+	}
+
+	#endPairing(pairing: Pairing, error?: SessionError): void {
+		this.#pairing = undefined
+		pairing.timers.forEach(clearTimeout)
+		if (error) pairing.ready.reject(error)
+	}
+
+	#failPairing(pairing: Pairing, error: SessionError): void {
+		if (this.#pairing !== pairing) return // a newer pairing or a logout replaced it
+		this.#endPairing(pairing, error)
+		this.#connection.end()
+		this.#abandonPairing()
+	}
+
+	#abandonPairing(): void {
+		const jid = this.#linkedJid()
+		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
+		this.#apply({ type: 'pairing_failed' }, 'not_linked')
+	}
+
+	#linkedJid(): string | undefined {
+		const accepted = this.#acceptedJid()
+		if (accepted) return accepted
+		const creds = this.#auth.loadCreds() // rows written before acceptance was recorded in the state hold linked creds without a jid
+		return creds?.account ? creds.me?.id : undefined
+	}
+
+	#acceptedJid(): string | undefined {
+		return this.#state.kind === 'pairing' ? this.#state.jid : undefined
+	}
+}

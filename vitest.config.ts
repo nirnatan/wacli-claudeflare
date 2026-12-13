@@ -24,7 +24,7 @@ export default defineConfig({
 			include: ['src/**/*.ts'],
 			exclude: ['src/gen/**', 'src/**/*.generated.ts'],
 			reporter: ['text'],
-			thresholds: { 'src/store/**': { lines: 100, functions: 100, statements: 100, branches: 100 } },
+			thresholds: { lines: 100, functions: 100, statements: 100, branches: 100 },
 		},
 		projects: [
 			{
@@ -38,7 +38,12 @@ export default defineConfig({
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'], testTimeout: 30_000 }, // the first request cold-starts the Worker
+				test: {
+					name: 'unit-gateway',
+					include: ['test/**/*.test.ts'],
+					exclude: ['test/store/**', 'test/ws-shim.test.ts', 'test/handshake.test.ts'],
+					testTimeout: 30_000, // the first request cold-starts the Worker
+				},
 			},
 			{
 				plugins: [workers()],

@@ -1,0 +1,29 @@
+import * as v from 'valibot'
+import type { StartInput } from '../wa/session'
+import { defineCommand } from './define'
+
+const phone = v.pipe(
+	v.string('phone must be a string'),
+	v.regex(/^[0-9]{7,15}$/, 'phone must be 7 to 15 digits, with no + or spaces'),
+)
+
+const startParams = v.variant(
+	'method',
+	[v.object({ method: v.literal('qr') }), v.object({ method: v.literal('code'), phone })],
+	'method must be "qr" or "code"',
+) satisfies v.GenericSchema<unknown, StartInput>
+
+export const authCommands = {
+	'auth.start': defineCommand({
+		params: startParams,
+		run: ({ session }, input) => session.start(input),
+	}),
+	'auth.status': defineCommand({
+		params: v.object({ connect: v.optional(v.boolean('connect must be a boolean'), false) }),
+		run: ({ session }, { connect }) => session.status({ connect }),
+	}),
+	'auth.logout': defineCommand({
+		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),
+		run: ({ session }, { force }) => session.logout({ force }),
+	}),
+}
