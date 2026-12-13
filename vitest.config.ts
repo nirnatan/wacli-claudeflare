@@ -19,6 +19,13 @@ const gatewayAliases = [
 
 export default defineConfig({
 	test: {
+		coverage: {
+			provider: 'istanbul', // the Workers pool cannot use v8 coverage
+			include: ['src/**/*.ts'],
+			exclude: ['src/gen/**', 'src/**/*.generated.ts'],
+			reporter: ['text'],
+			thresholds: { 'src/store/**': { lines: 100, functions: 100, statements: 100, branches: 100 } },
+		},
 		projects: [
 			{
 				plugins: [workers()],
