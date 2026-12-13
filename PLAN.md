@@ -227,6 +227,14 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [ ] Perf: none. Record `skip: no hot path`.
 - Note: a device paired before PR 5 does not receive WhatsApp's one-time history sync or its LID mappings, because the session sets `shouldSyncHistoryMessage` to skip them (Baileys warns about this in `Socket/socket.js`). Run the live pairing check with a number you can unlink and pair again later.
 
+### PR 2b: pairing UI
+
+- [x] Depends on: PR 2.
+- [x] Files: `src/ui/`, `src/http.ts`, `src/gateway.ts`, `test/ui*.test.ts`.
+- [x] Change: a server-rendered page on the same Worker, with no client JavaScript. The operator signs in with the API token, starts a QR or phone-code pairing, reads a QR (inline SVG) or a code that refreshes by itself with `<meta http-equiv="refresh">`, sees the state, checks the connection and logs the device out. `auth.status` now also returns the code of a waiting code pairing.
+- [x] Unit: sign-in, cookie expiry and tampering, rotated token, CSRF origin check, every page state, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
+- [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
+
 ### PR 3: connection supervisor
 
 - [ ] Depends on: PR 2.
