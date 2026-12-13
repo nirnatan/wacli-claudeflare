@@ -11,7 +11,7 @@ export const SETTLE_MS = 30_000
 export type CloseReason = 'loggedOut' | 'restartRequired' | 'other'
 
 export type ConnectionEvent =
-	| { type: 'qr'; qr: string }
+	| { type: 'qr'; qr: string; requestPairingCode(phone: string): Promise<string> } // answered by the socket that emitted the qr
 	| { type: 'accepted'; jid: string }
 	| { type: 'open' }
 	| { type: 'close'; reason: CloseReason; message: string }
@@ -90,12 +90,6 @@ export class Connection {
 		return connected
 	}
 
-	requestPairingCode(phone: string): Promise<string> {
-		const attempt = this.#current
-		if (!attempt) return Promise.reject(new SessionError('conflict', 'no open socket to request a pairing code on'))
-		return attempt.socket.requestPairingCode(phone)
-	}
-
 	async logout(waitMs: number): Promise<boolean> {
 		const attempt = this.#current
 		if (!attempt || attempt.controller.signal.aborted) return false
@@ -156,7 +150,7 @@ export class Connection {
 
 	#onUpdate(attempt: Attempt, creds: AuthenticationCreds, update: Partial<ConnectionState>): void {
 		if (attempt.controller.signal.aborted) return
-		if (update.qr) this.#emit({ type: 'qr', qr: update.qr })
+		if (update.qr) this.#emit({ type: 'qr', qr: update.qr, requestPairingCode: (phone) => attempt.socket.requestPairingCode(phone) })
 		const jid = creds.me?.id
 		if (update.isNewLogin && jid) this.#emit({ type: 'accepted', jid }) // Baileys saves the linked creds just before this update
 		if (update.connection === 'open') {

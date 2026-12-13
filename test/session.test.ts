@@ -5,6 +5,7 @@ import type { AuthStore } from '../src/wa/auth-store'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS, FIRST_PAIRING_DATA_WAIT_MS, PAIRING_DEADLINE_MS, REMOTE_LOGOUT_WAIT_MS, Session } from '../src/wa/session'
 import { fail, FakeWhatsApp, hang } from './fake-whatsapp'
+import type { FakeSocket } from './fake-whatsapp'
 import { withStore } from './helpers'
 
 const JID = '15550001111:7@s.whatsapp.net'
@@ -384,4 +385,274 @@ describe('loggedOut while pairing', () => {
 			expect(auth.loadState()).toEqual({ kind: 'unpaired' })
 			expect(auth.loadCreds()).toBeNull()
 		}))
+})
+
+describe('start preconditions', () => {
+	it('refuses to pair an account that is already paired', () =>
+		withSession(async ({ session, wa }) => {
+			await expect(session.start({ method: 'qr' })).rejects.toMatchObject({ code: 'conflict', message: 'already paired; run auth.logout first' })
+			expect(wa.sockets).toHaveLength(0)
+		}, asPaired))
+
+	it('refuses to pair a revoked account until it logs out', () =>
+		withSession(
+			async ({ session, wa }) => {
+				await expect(session.start({ method: 'qr' })).rejects.toMatchObject({ code: 'conflict', message: 'session was revoked; run auth.logout first' })
+				expect(wa.sockets).toHaveLength(0)
+			},
+			(auth) => auth.saveState({ kind: 'revoked', reason: 'removed on the phone', revokedAt: 1 }),
+		))
+})
+
+describe('a second start while pairing', () => {
+	it('gives every caller of the same phone the same code and refuses another phone', () =>
+		withSession(async ({ session, wa }) => {
+			const first = session.start({ method: 'code', phone: PHONE })
+			const second = session.start({ method: 'code', phone: PHONE })
+			await flush()
+			wa.last.offerQr('ref-1')
+			expect(await first).toEqual({ method: 'code', code: 'ABCD1234' })
+			expect(await second).toEqual({ method: 'code', code: 'ABCD1234' })
+			await expect(session.start({ method: 'code', phone: '15550002222' })).rejects.toMatchObject({ code: 'conflict' })
+			expect(wa.sockets).toHaveLength(1)
+		}))
+})
+
+describe('a pairing that WhatsApp breaks off', () => {
+	it.each([
+		['with no error', (socket: FakeSocket) => socket.end(undefined), 'connection closed'],
+		['with a plain error', (socket: FakeSocket) => socket.end(new Error('socket hung up')), 'socket hung up'],
+		['with a status that is not a restart or a logout', (socket: FakeSocket) => socket.close(DisconnectReason.connectionClosed, 'Connection Closed'), 'Connection Closed'],
+	])('fails when the connection closes %s', (_case, closeIt, message) =>
+		withSession(async ({ session, auth, wa }) => {
+			const started = outcome(session.start({ method: 'qr' }))
+			await flush()
+			closeIt(wa.last)
+			await flush()
+			expect(started.error).toMatchObject({ code: 'upstream', message })
+			expect(session.state).toEqual({ kind: 'unpaired' })
+			expect(auth.loadCreds()).toBeNull()
+			expect(wa.last.closed).toBe(true)
+		}))
+
+	it('gives up on a second restart request and drops the unlinked creds', () =>
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			await startQr(harness)
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			expect(wa.sockets).toHaveLength(2)
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			expect(wa.sockets).toHaveLength(2)
+			expect(session.state).toEqual({ kind: 'unpaired' })
+			expect(auth.loadCreds()).toBeNull()
+		}))
+
+	it('keeps a device the phone accepted when the second restart request arrives', () =>
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			await startQr(harness)
+			wa.last.accept(JID)
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+			expect(auth.loadCreds()?.account).toBeDefined()
+		}))
+
+	it('fails when the socket opens without an account', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const started = outcome(session.start({ method: 'qr' }))
+			await flush()
+			wa.last.open()
+			await flush()
+			expect(started.error).toMatchObject({ code: 'upstream', message: 'connected without an account' })
+			expect(session.state).toEqual({ kind: 'unpaired' })
+			expect(auth.loadCreds()).toBeNull()
+			expect(wa.last.closed).toBe(true)
+		}))
+})
+
+describe('a QR that arrives when nobody wants it', () => {
+	it('is not turned into a pairing code request for a device the phone already accepted', () =>
+		withSession(async ({ session, wa }) => {
+			const started = outcome(session.start({ method: 'code', phone: PHONE }))
+			await flush()
+			wa.last.accept(JID)
+			wa.last.offerQr('late')
+			await flush()
+			expect(wa.last.calls.filter((call) => call.startsWith('code:'))).toEqual([])
+			expect(started.settled).toBe(false)
+			expect(await session.status({ connect: false })).toMatchObject({ linking: true })
+		}))
+
+	it('is ignored once pairing has finished', () =>
+		withSession(async ({ session, wa }) => {
+			const started = session.start({ method: 'code', phone: PHONE })
+			await flush()
+			wa.last.offerQr('ref-1')
+			await started
+			wa.last.accept(JID)
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			wa.last.open()
+			expect(session.state).toMatchObject({ kind: 'paired' })
+
+			wa.last.offerQr('stale')
+			expect(wa.last.calls.filter((call) => call.startsWith('code:'))).toEqual([])
+			expect(await session.status({ connect: false })).toEqual({ state: expect.objectContaining({ kind: 'paired' }) })
+		}))
+})
+
+describe('a pairing that cannot get a socket', () => {
+	it('reports the version stage when the WhatsApp Web version cannot be fetched', () =>
+		withSession(async ({ session, wa }) => {
+			wa.fetchVersion = fail('sw.js unavailable')
+			await expect(session.start({ method: 'qr' })).rejects.toMatchObject({
+				code: 'upstream',
+				message: 'could not fetch the WhatsApp Web version: sw.js unavailable',
+			})
+			expect(session.state).toEqual({ kind: 'unpaired' })
+		}))
+
+	it.each([
+		['the socket cannot be built', async () => ({ ok: false, stage: 'socket', error: 'bad config' }) as const, 'could not create the socket: bad config'],
+		['the factory throws', () => Promise.reject(new Error('exploded')), 'exploded'],
+	])('reports an upstream failure when %s', (_case, createSocket, message) =>
+		withStore(async (auth) => {
+			const session = new Session(auth, createSocket)
+			await expect(session.start({ method: 'qr' })).rejects.toMatchObject({ code: 'upstream', message })
+			expect(session.state).toEqual({ kind: 'unpaired' })
+			expect(auth.loadCreds()).toBeNull()
+		}))
+
+	it('rejects with the logout when a failed version fetch is the result of the cancel', () =>
+		withSession(async ({ session, wa }) => {
+			wa.fetchVersion = (signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))
+			const started = outcome(session.start({ method: 'qr' }))
+			await flush()
+			await session.logout({ force: false })
+			await flush()
+			expect(started.error).toMatchObject({ code: 'conflict', message: 'pairing cancelled by logout' })
+			expect(wa.sockets).toHaveLength(0)
+		}))
+
+	it('ends a socket that finished building just as the pairing was cancelled', () =>
+		withStore(async (auth) => {
+			const wa = new FakeWhatsApp()
+			const session: Session = new Session(auth, async (given, signal) => {
+				const created = await wa.createSocket(given, signal)
+				void session.logout({ force: false })
+				return created
+			})
+			const started = outcome(session.start({ method: 'qr' }))
+			await flush()
+			expect(started.error).toMatchObject({ code: 'conflict' })
+			expect(wa.last.closed).toBe(true)
+			expect(session.state).toEqual({ kind: 'unpaired' })
+		}))
+
+	it('does not save creds that a cancelled socket reports late', () =>
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			await startQr(harness)
+			const stale = wa.last
+			await session.logout({ force: false })
+			stale.ev.emit('creds.update', { me: { id: JID } })
+			expect(auth.loadCreds()).toBeNull()
+		}))
+})
+
+describe('status with connect on a paired account', () => {
+	it('reports not connected, without opening a socket, when the creds are missing', () =>
+		withSession(
+			async ({ session, wa }) => {
+				expect(await session.status({ connect: true })).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 }, connected: false })
+				expect(wa.sockets).toHaveLength(0)
+			},
+			(auth) => auth.saveState({ kind: 'paired', jid: JID, pairedAt: 1 }),
+		))
+
+	it('reports not connected when the socket closes before it opens, and stays paired', () =>
+		withSession(async ({ session, wa }) => {
+			const status = session.status({ connect: true })
+			await flush()
+			wa.last.close(DisconnectReason.connectionClosed)
+			expect(await status).toMatchObject({ state: { kind: 'paired' }, connected: false })
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+		}, asPaired))
+
+	it('stays paired when the socket closes after it opened', () =>
+		withSession(async ({ session, wa }) => {
+			const status = session.status({ connect: true })
+			await flush()
+			wa.last.open()
+			expect(await status).toMatchObject({ connected: true })
+			wa.last.close(DisconnectReason.connectionClosed)
+			await flush()
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+		}, asPaired))
+})
+
+describe('logout from two callers at once', () => {
+	it('lets a forced logout finish while the first one waits for WhatsApp, which then finds nothing left to do', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const first = outcome(session.logout({ force: false }))
+			await flush()
+			let answer!: () => void
+			wa.last.sendLogout = () => new Promise<void>((resolve) => (answer = resolve))
+			wa.last.open()
+			await flush()
+
+			expect(await session.logout({ force: true })).toEqual({ state: { kind: 'unpaired' }, unlink: 'forced' })
+			answer()
+			await flush()
+			expect(first.value).toEqual({ state: { kind: 'unpaired' }, unlink: 'requested' })
+			expect(auth.loadCreds()).toBeNull()
+		}, asPaired))
+
+	it('keeps the device when the second caller cannot send the unlink either', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const first = outcome(session.logout({ force: false }))
+			await flush()
+			let answer!: () => void
+			wa.last.sendLogout = () => new Promise<void>((resolve) => (answer = resolve))
+			wa.last.open()
+			await flush()
+
+			await expect(session.logout({ force: false })).rejects.toMatchObject({ code: 'upstream' })
+			expect(auth.loadCreds()?.account).toBeDefined()
+			answer()
+			await flush()
+			expect(first.value).toEqual({ state: { kind: 'unpaired' }, unlink: 'requested' })
+		}, asPaired))
+
+	it('refuses the unlink when the socket closed between opening and the request', () =>
+		withSession(async ({ session, auth, wa }) => {
+			const result = outcome(session.logout({ force: false }))
+			await flush()
+			wa.last.open()
+			wa.last.close(DisconnectReason.connectionClosed)
+			await flush()
+			expect(result.error).toMatchObject({ code: 'upstream' })
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+			expect(auth.loadCreds()?.account).toBeDefined()
+		}, asPaired))
+})
+
+describe('a pairing row without a jid next to linked creds', () => {
+	it('recovers to paired with the account in the creds instead of failing the constructor', () =>
+		withSession(
+			async ({ session, auth }) => {
+				expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+				expect(auth.loadState()).toMatchObject({ kind: 'paired', jid: JID })
+				expect(auth.loadCreds()?.account).toBeDefined()
+			},
+			(auth) => {
+				auth.saveCreds(linkedCreds())
+				auth.saveState({ kind: 'pairing', method: 'qr', startedAt: 1 })
+			},
+		))
 })

@@ -150,7 +150,7 @@ export class Session {
 	#onConnection(event: ConnectionEvent): void {
 		switch (event.type) {
 			case 'qr':
-				return this.#onQr(event.qr)
+				return this.#onQr(event)
 			case 'accepted':
 				return this.#apply({ type: 'accepted', jid: event.jid })
 			case 'open':
@@ -160,7 +160,7 @@ export class Session {
 		}
 	}
 
-	#onQr(qr: string): void {
+	#onQr({ qr, requestPairingCode }: Extract<ConnectionEvent, { type: 'qr' }>): void {
 		const pairing = this.#pairing
 		if (!pairing) return
 		const { input } = pairing
@@ -173,9 +173,8 @@ export class Session {
 		}
 		if (pairing.progress.stage !== 'waiting') return
 		pairing.progress = { stage: 'requesting' }
-		this.#connection.requestPairingCode(input.phone).then(
+		requestPairingCode(input.phone).then(
 			(code) => {
-				if (pairing.progress.stage !== 'requesting') return
 				const offer: Offer = { method: 'code', code }
 				pairing.progress = { stage: 'offered', offer }
 				pairing.ready.resolve(offer)
@@ -224,10 +223,16 @@ export class Session {
 	}
 
 	#abandonPairing(): void {
-		if (this.#state.kind !== 'pairing') return
-		const jid = this.#acceptedJid()
+		const jid = this.#linkedJid()
 		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
 		this.#apply({ type: 'pairing_failed' }, 'not_linked')
+	}
+
+	#linkedJid(): string | undefined {
+		const accepted = this.#acceptedJid()
+		if (accepted) return accepted
+		const creds = this.#auth.loadCreds() // rows written before acceptance was recorded in the state hold linked creds without a jid
+		return creds?.account ? creds.me?.id : undefined
 	}
 
 	#acceptedJid(): string | undefined {
