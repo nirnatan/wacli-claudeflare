@@ -119,3 +119,4 @@ patch()
 build()
 generate()
 run('node', [join(import.meta.dirname, 'gen-schema.mjs')]) // schema.golden.json -> src/store/schema.generated.ts
+run('node', [join(import.meta.dirname, 'gen-sqlc.mjs')]) // wacli's sqlc queries -> src/store/sqlc.generated.ts

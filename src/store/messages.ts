@@ -3,6 +3,7 @@ import { recordChatArchiveIncoming } from './chat-archive'
 import { inList, type SqlBinding, type StoreDb } from './db'
 import { NoRowsError } from './errors'
 import { storeMessageMentions } from './mentions'
+import * as sqlc from './sqlc.generated'
 import {
 	appendStringFilter,
 	attachMessageExtras,
@@ -14,7 +15,6 @@ import {
 	scanMessages,
 	uniqueNonEmptyStrings,
 } from './messages-query'
-import * as sql from './messages-sql'
 import {
 	type ListMessagesParams,
 	type Message,
@@ -83,7 +83,7 @@ export function upsertMessage(db: StoreDb, params: Params<UpsertMessageParams, '
 	]
 	let markRead = marksChatRead(p)
 	if (!p.archiveIncoming && !markRead && p.mentionedJIDs === null && !p.edited) {
-		db.run(sql.UPSERT_MESSAGE, ...bindings)
+		db.run(sqlc.UpsertMessage, ...bindings)
 		return
 	}
 	db.transaction(() => {
@@ -93,7 +93,7 @@ export function upsertMessage(db: StoreDb, params: Params<UpsertMessageParams, '
 			db.run(`UPDATE chats SET unread = unread WHERE jid = ?`, p.chatJID) // Go takes the writer lock first
 		}
 		if (markRead) markRead = !ownReplyStored(db, p.chatJID, p.msgID)
-		db.run(sql.UPSERT_MESSAGE, ...bindings)
+		db.run(sqlc.UpsertMessage, ...bindings)
 		storeMessageMentions(db, p)
 		if (markRead) clearUnreadThrough(db, p.chatJID, p.timestamp, [p.msgID], true)
 	})
@@ -126,7 +126,7 @@ function ownReplyStored(db: StoreDb, chatJID: string, msgID: string): boolean {
 }
 
 export function markMessageRevoked(db: StoreDb, chatJID: string, msgID: string): void {
-	const n = db.run(sql.MARK_MESSAGE_REVOKED, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_REVOKE), trimSpace(chatJID), trimSpace(msgID))
+	const n = db.run(sqlc.MarkMessageRevoked, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_REVOKE), trimSpace(chatJID), trimSpace(msgID))
 	if (n === 0) throw new NoRowsError()
 }
 
@@ -148,14 +148,14 @@ export function markMessageDeletedForMe(
 ): void {
 	const { chatJID, msgID } = requireIds(chatJIDArg, msgIDArg)
 	const deletedAt = deletedAtArg ?? db.now()
-	const n = db.run(sql.MARK_MESSAGE_DELETED_FOR_ME, unixOf(deletedAt), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
+	const n = db.run(sqlc.MarkMessageDeletedForMe, unixOf(deletedAt), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
 	if (n > 0) return
 	upsertMessage(db, { chatJID, msgID, senderJID, timestamp: deletedAt, fromMe, deletedForMe: true, deletedAt })
 }
 
 export function markMessageDeletedForMePreserveMedia(db: StoreDb, chatJIDArg: string, msgIDArg: string): void {
 	const { chatJID, msgID } = requireIds(chatJIDArg, msgIDArg)
-	const n = db.run(sql.MARK_MESSAGE_DELETED_FOR_ME_PRESERVE_MEDIA, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
+	const n = db.run(sqlc.MarkMessageDeletedForMePreserveMedia, db.nowUnix(), nullString(MESSAGE_DELETION_REASON_WHATSAPP_DELETE_FOR_ME), chatJID, msgID)
 	if (n === 0) throw new NoRowsError()
 }
 
@@ -188,7 +188,7 @@ export function messageLocalMediaPaths(db: StoreDb, chatJIDArg: string, msgIDArg
 
 export function updateMessageText(db: StoreDb, chatJID: string, msgID: string, text: string): void {
 	db.transaction(() => {
-		const n = db.run(sql.UPDATE_MESSAGE_TEXT, nullStringIfEmpty(text), nullString(text), trimSpace(chatJID), trimSpace(msgID))
+		const n = db.run(sqlc.UpdateMessageText, nullStringIfEmpty(text), nullString(text), trimSpace(chatJID), trimSpace(msgID))
 		if (n === 0) throw new NoRowsError()
 		db.run(`DELETE FROM message_mentions WHERE chat_jid=? AND msg_id=?`, trimSpace(chatJID), trimSpace(msgID))
 	})
@@ -351,7 +351,7 @@ export function getMessage(db: StoreDb, chatJID: string, msgID: string): Message
 }
 
 export function countMessages(db: StoreDb): number {
-	return db.queryOne(sql.COUNT_MESSAGES, [], (r) => r.int('COUNT(1)')) ?? 0
+	return db.queryOne(sqlc.CountMessages, [], (r) => r.int('COUNT(1)')) ?? 0
 }
 
 function messageInfo(db: StoreDb, query: string, args: SqlBinding[]): MessageInfo {
@@ -374,15 +374,15 @@ const requireChat = (chatJIDArg: string): string => {
 }
 
 export function getOldestMessageInfo(db: StoreDb, chatJID: string): MessageInfo {
-	return messageInfo(db, sql.GET_OLDEST_MESSAGE_INFO, [requireChat(chatJID)])
+	return messageInfo(db, sqlc.GetOldestMessageInfo, [requireChat(chatJID)])
 }
 
 export function getLatestMessageInfo(db: StoreDb, chatJID: string): MessageInfo {
-	return messageInfo(db, sql.GET_LATEST_MESSAGE_INFO, [requireChat(chatJID)])
+	return messageInfo(db, sqlc.GetLatestMessageInfo, [requireChat(chatJID)])
 }
 
 export function getNextMessageInfo(db: StoreDb, chatJID: string, msgID: string): MessageInfo {
-	return messageInfo(db, sql.GET_NEXT_MESSAGE_INFO, [requireChat(chatJID), msgID])
+	return messageInfo(db, sqlc.GetNextMessageInfo, [requireChat(chatJID), msgID])
 }
 
 export function messageContext(db: StoreDb, chatJID: string, msgID: string, beforeArg: number, afterArg: number): Message[] {

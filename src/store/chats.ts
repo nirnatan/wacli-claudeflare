@@ -1,5 +1,6 @@
 import type { Row, SqlBinding, StoreDb } from './db'
 import { NoRowsError } from './errors'
+import * as sqlc from './sqlc.generated'
 import { type Chat, type ChatListFilter, type Params, ZERO_CHAT_LIST_FILTER } from './types'
 import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, unixOf, withZero } from './util'
 
@@ -21,12 +22,7 @@ const kindOrUnknown = (kind: string): string => (trimSpace(kind) === '' ? 'unkno
 
 export function upsertChat(db: StoreDb, jid: string, kind: string, name: string, lastTS: Date | null): void {
 	db.run(
-		`INSERT INTO chats(jid, kind, name, last_message_ts)
-VALUES(?, ?, ?, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    kind=excluded.kind,
-    name=CASE WHEN excluded.name IS NOT NULL AND excluded.name != '' THEN excluded.name ELSE chats.name END,
-    last_message_ts=CASE WHEN excluded.last_message_ts > COALESCE(chats.last_message_ts, 0) THEN excluded.last_message_ts ELSE chats.last_message_ts END`,
+		sqlc.UpsertChat,
 		jid,
 		kindOrUnknown(kind),
 		nullString(name),
@@ -36,11 +32,7 @@ ON CONFLICT(jid) DO UPDATE SET
 
 export function upsertChatMetadata(db: StoreDb, jid: string, kind: string, name: string): void {
 	db.run(
-		`INSERT INTO chats(jid, kind, name)
-VALUES(?, ?, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    kind=excluded.kind,
-    name=CASE WHEN excluded.name IS NOT NULL AND excluded.name != '' THEN excluded.name ELSE chats.name END`,
+		sqlc.UpsertChatMetadata,
 		jid,
 		kindOrUnknown(kind),
 		nullString(name),
@@ -139,7 +131,7 @@ export function deleteChat(db: StoreDb, jidArg: string): void {
 		db.run('DELETE FROM polls WHERE chat_jid = ?', jid)
 		db.run('DELETE FROM message_locations WHERE chat_jid = ?', jid)
 		db.run('DELETE FROM starred WHERE chat_jid = ?', jid)
-		db.run('DELETE FROM chats WHERE jid = ?', jid)
+		db.run(sqlc.DeleteChat, jid)
 	})
 }
 

@@ -1,7 +1,7 @@
 // Port of wacli's internal/store/starred.go.
 import type { StoreDb } from './db'
 import { appendStringFilter, messageSelectColumns, type Query, scanMessages } from './messages-query'
-import { SET_STARRED_DELETE, SET_STARRED_UPSERT } from './messages-sql'
+import * as sqlc from './sqlc.generated'
 import {
 	type ListStarredMessagesParams,
 	type Message,
@@ -19,11 +19,11 @@ export function setStarred(db: StoreDb, params: Params<SetStarredParams, 'chatJI
 	if (chatJID === '') throw new Error('chat JID is required')
 	if (msgID === '') throw new Error('message ID is required')
 	if (!p.starred) {
-		db.run(SET_STARRED_DELETE, chatJID, msgID)
+		db.run(sqlc.SetStarredDelete, chatJID, msgID)
 		return
 	}
 	const starredAt = p.starredAt ?? db.now()
-	db.run(SET_STARRED_UPSERT, chatJID, msgID, nullString(p.senderJID), boolToInt(p.fromMe), unixOf(starredAt))
+	db.run(sqlc.SetStarredUpsert, chatJID, msgID, nullString(p.senderJID), boolToInt(p.fromMe), unixOf(starredAt))
 }
 
 export function listStarredMessages(db: StoreDb, params: Params<ListStarredMessagesParams>): Message[] {

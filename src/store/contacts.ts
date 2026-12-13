@@ -1,5 +1,6 @@
 import type { Row, StoreDb } from './db'
 import { NoRowsError } from './errors'
+import * as sqlc from './sqlc.generated'
 import type { Contact, ContactActionName } from './types'
 import { fromUnix, likeContains, nullString, trimSpace } from './util'
 
@@ -60,7 +61,7 @@ export function setSystemName(db: StoreDb, jidArg: string, systemNameArg: string
 	const systemName = trimSpace(systemNameArg)
 	if (jid === '') throw new Error('jid is required')
 	if (systemName === '') throw new Error('system name is required')
-	const changed = db.run('UPDATE contacts SET system_name = ?, updated_at = ? WHERE jid = ?', nullString(systemName), db.nowUnix(), jid)
+	const changed = db.run(sqlc.SetSystemName, nullString(systemName), db.nowUnix(), jid)
 	if (changed === 0) throw new Error(`contact not found: ${jid}`)
 }
 
@@ -73,7 +74,7 @@ export function countSystemNames(db: StoreDb): number {
 }
 
 export function listTags(db: StoreDb, jid: string): string[] {
-	return db.query('SELECT tag FROM contact_tags WHERE jid = ? ORDER BY tag', [jid], (r) => r.string('tag'))
+	return db.query(sqlc.ListTags, [jid], (r) => r.string('tag'))
 }
 
 export function listContactAliases(db: StoreDb): Map<string, string> {
@@ -84,15 +85,7 @@ export function listContactAliases(db: StoreDb): Map<string, string> {
 
 export function upsertContact(db: StoreDb, jid: string, phone: string, pushName: string, fullName: string, firstName: string, businessName: string): void {
 	db.run(
-		`INSERT INTO contacts(jid, phone, push_name, full_name, first_name, business_name, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    phone=COALESCE(NULLIF(excluded.phone,''), contacts.phone),
-    push_name=COALESCE(NULLIF(excluded.push_name,''), contacts.push_name),
-    full_name=COALESCE(NULLIF(excluded.full_name,''), contacts.full_name),
-    first_name=COALESCE(NULLIF(excluded.first_name,''), contacts.first_name),
-    business_name=COALESCE(NULLIF(excluded.business_name,''), contacts.business_name),
-    updated_at=excluded.updated_at`,
+		sqlc.UpsertContact,
 		jid,
 		nullString(phone),
 		nullString(pushName),
@@ -105,17 +98,11 @@ ON CONFLICT(jid) DO UPDATE SET
 
 function setContactActionName(db: StoreDb, name: ContactActionName, now: number): void {
 	if (name.fullName === '' && name.firstName === '') {
-		db.run('UPDATE contacts SET full_name = NULL, first_name = NULL, updated_at = ? WHERE jid = ?', now, name.jid)
+		db.run(sqlc.ClearContactActionName, now, name.jid)
 		return
 	}
 	db.run(
-		`INSERT INTO contacts(jid, phone, full_name, first_name, updated_at)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    phone=COALESCE(NULLIF(excluded.phone,''), contacts.phone),
-    full_name=excluded.full_name,
-    first_name=excluded.first_name,
-    updated_at=excluded.updated_at`,
+		sqlc.SetContactActionName,
 		name.jid,
 		nullString(name.phone),
 		nullString(name.fullName),
@@ -144,9 +131,7 @@ export function setAlias(db: StoreDb, jids: string[] | null, aliasArg: string): 
 	if (alias === '') throw new Error('alias is required')
 	updateContactMetadata(db, jids, (jid) =>
 		db.run(
-			`INSERT INTO contact_aliases(jid, alias, notes, updated_at)
-VALUES (?, ?, NULL, ?)
-ON CONFLICT(jid) DO UPDATE SET alias=excluded.alias, updated_at=excluded.updated_at`,
+			sqlc.SetAlias,
 			jid,
 			alias,
 			db.nowUnix(),
@@ -155,7 +140,7 @@ ON CONFLICT(jid) DO UPDATE SET alias=excluded.alias, updated_at=excluded.updated
 }
 
 export function removeAlias(db: StoreDb, jids: string[] | null): void {
-	updateContactMetadata(db, jids, (jid) => db.run('DELETE FROM contact_aliases WHERE jid = ?', jid))
+	updateContactMetadata(db, jids, (jid) => db.run(sqlc.RemoveAlias, jid))
 }
 
 export function addTag(db: StoreDb, jids: string[] | null, tagArg: string): void {
@@ -163,9 +148,7 @@ export function addTag(db: StoreDb, jids: string[] | null, tagArg: string): void
 	if (tag === '') throw new Error('tag is required')
 	updateContactMetadata(db, jids, (jid) =>
 		db.run(
-			`INSERT INTO contact_tags(jid, tag, updated_at)
-VALUES(?, ?, ?)
-ON CONFLICT(jid, tag) DO UPDATE SET updated_at=excluded.updated_at`,
+			sqlc.AddTag,
 			jid,
 			tag,
 			db.nowUnix(),
@@ -174,5 +157,5 @@ ON CONFLICT(jid, tag) DO UPDATE SET updated_at=excluded.updated_at`,
 }
 
 export function removeTag(db: StoreDb, jids: string[] | null, tag: string): void {
-	updateContactMetadata(db, jids, (jid) => db.run('DELETE FROM contact_tags WHERE jid = ? AND tag = ?', jid, tag))
+	updateContactMetadata(db, jids, (jid) => db.run(sqlc.RemoveTag, jid, tag))
 }

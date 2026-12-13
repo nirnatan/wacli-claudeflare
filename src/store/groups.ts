@@ -1,28 +1,9 @@
 import type { Row, StoreDb } from './db'
+import * as sqlc from './sqlc.generated'
 import type { Group, GroupParticipant } from './types'
 import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, unixOf } from './util'
 
 const GROUP_REQUIRED = 'group JID is required'
-
-const UPSERT_GROUP = `INSERT INTO groups(jid, name, owner_jid, created_ts, left_at, updated_at)
-VALUES (?, ?, ?, ?, NULL, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    name=COALESCE(NULLIF(excluded.name,''), groups.name),
-    owner_jid=COALESCE(NULLIF(excluded.owner_jid,''), groups.owner_jid),
-    created_ts=COALESCE(NULLIF(excluded.created_ts,0), groups.created_ts),
-    left_at=NULL,
-    updated_at=excluded.updated_at`
-
-const UPSERT_GROUP_WITH_HIERARCHY = `INSERT INTO groups(jid, name, owner_jid, created_ts, is_parent, linked_parent_jid, left_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
-ON CONFLICT(jid) DO UPDATE SET
-    name=COALESCE(NULLIF(excluded.name,''), groups.name),
-    owner_jid=COALESCE(NULLIF(excluded.owner_jid,''), groups.owner_jid),
-    created_ts=COALESCE(NULLIF(excluded.created_ts,0), groups.created_ts),
-    is_parent=excluded.is_parent,
-    linked_parent_jid=excluded.linked_parent_jid,
-    left_at=NULL,
-    updated_at=excluded.updated_at`
 
 const GROUP_SELECT = `SELECT jid, COALESCE(name,'') AS name, COALESCE(owner_jid,'') AS owner_jid, is_parent, COALESCE(linked_parent_jid,'') AS linked_parent_jid, COALESCE(created_ts,0) AS created_ts, COALESCE(left_at,0) AS left_at, updated_at`
 
@@ -38,7 +19,7 @@ const toGroup = (r: Row): Group => ({
 })
 
 export const upsertGroup = (db: StoreDb, jid: string, name: string, ownerJID: string, created: Date | null): void => {
-	db.run(UPSERT_GROUP, jid, nullString(name), nullString(ownerJID), unixOf(created), db.nowUnix())
+	db.run(sqlc.UpsertGroup, jid, nullString(name), nullString(ownerJID), unixOf(created), db.nowUnix())
 }
 
 export const upsertGroupWithHierarchy = (
@@ -52,7 +33,7 @@ export const upsertGroupWithHierarchy = (
 ): void => {
 	const linked = isParent ? '' : trimSpace(linkedParentJID)
 	db.run(
-		UPSERT_GROUP_WITH_HIERARCHY,
+		sqlc.UpsertGroupWithHierarchy,
 		jid,
 		nullString(name),
 		nullString(ownerJID),
@@ -65,12 +46,12 @@ export const upsertGroupWithHierarchy = (
 
 export const markGroupLeft = (db: StoreDb, jid: string, leftAt: Date | null): void => {
 	const at = leftAt ?? db.now()
-	db.run('UPDATE groups SET left_at = ?, updated_at = ? WHERE jid = ?', unixOf(at), db.nowUnix(), jid)
+	db.run(sqlc.MarkGroupLeft, unixOf(at), db.nowUnix(), jid)
 }
 
 export const markGroupsMissingFrom = (db: StoreDb, joined: Record<string, boolean>, leftAt: Date | null): void => {
 	const at = leftAt ?? db.now()
-	const joinedJIDs = db.query('SELECT jid FROM groups WHERE left_at IS NULL', [], (r) => r.string('jid'))
+	const joinedJIDs = db.query(sqlc.ListJoinedGroupJIDs, [], (r) => r.string('jid'))
 	const missing = joinedJIDs.filter((jid) => !(Object.hasOwn(joined, jid) && joined[jid]))
 	for (const jid of missing) markGroupLeft(db, jid, at)
 }
@@ -83,7 +64,7 @@ export const countLeftGroups = (db: StoreDb): number => count(db, 'SELECT COUNT(
 
 export const replaceGroupParticipants = (db: StoreDb, groupJID: string, participants: GroupParticipant[]): void => {
 	db.transaction(() => {
-		db.run('DELETE FROM group_participants WHERE group_jid = ?', groupJID)
+		db.run(sqlc.DeleteGroupParticipants, groupJID)
 		const now = db.nowUnix()
 		for (const participant of participants) {
 			const trimmed = trimSpace(participant.role)
@@ -114,14 +95,7 @@ export const listGroupParticipants = (db: StoreDb, groupJID: string): GroupParti
 	const jid = trimSpace(groupJID)
 	if (jid === '') throw new Error(GROUP_REQUIRED)
 	const out = db.query(
-		`SELECT group_jid, user_jid, COALESCE(role, 'member') AS role, updated_at
-FROM group_participants
-WHERE group_jid = ?
-ORDER BY CASE role
-    WHEN 'superadmin' THEN 1
-    WHEN 'admin' THEN 2
-    ELSE 3
-END, user_jid ASC`,
+		sqlc.ListGroupParticipants,
 		[jid],
 		(r): GroupParticipant => ({
 			label: null,
@@ -153,19 +127,19 @@ export const listGroups = (db: StoreDb, query: string, limit: number): Group[] =
 export const deleteGroup = (db: StoreDb, jid: string): void => {
 	const trimmed = trimSpace(jid)
 	if (trimmed === '') throw new Error(GROUP_REQUIRED)
-	db.run('DELETE FROM groups WHERE jid = ?', trimmed)
+	db.run(sqlc.DeleteGroup, trimmed)
 }
 
 export const deleteGroupLocalData = (db: StoreDb, jid: string): void => {
 	const trimmed = trimSpace(jid)
 	if (trimmed === '') throw new Error(GROUP_REQUIRED)
 	db.transaction(() => {
-		db.run('DELETE FROM groups WHERE jid = ?', trimmed)
+		db.run(sqlc.DeleteGroup, trimmed)
 		db.run('DELETE FROM poll_votes WHERE chat_jid = ?', trimmed)
 		db.run('DELETE FROM polls WHERE chat_jid = ?', trimmed)
 		db.run('DELETE FROM message_locations WHERE chat_jid = ?', trimmed)
 		db.run('DELETE FROM starred WHERE chat_jid = ?', trimmed)
-		db.run('DELETE FROM chats WHERE jid = ?', trimmed)
+		db.run(sqlc.DeleteChat, trimmed)
 	})
 }
 
@@ -208,11 +182,11 @@ export const listPrunableGroups = (db: StoreDb, days: number, includeActive: boo
 	)
 }
 
-export const deleteLeftGroups = (db: StoreDb): number => db.run('DELETE FROM groups WHERE left_at IS NOT NULL')
+export const deleteLeftGroups = (db: StoreDb): number => db.run(sqlc.DeleteLeftGroups)
 
 export const deleteLeftGroupsOlderThan = (db: StoreDb, days: number): number => {
 	if (days <= 0) throw new Error('days must be positive')
-	return db.run('DELETE FROM groups WHERE left_at IS NOT NULL AND left_at < ?', daysAgoUnix(db.now(), days))
+	return db.run(sqlc.DeleteLeftGroupsOlderThan, daysAgoUnix(db.now(), days))
 }
 
 export const upsertMemberLabel = (db: StoreDb, group: string, user: string, label: string, timestamp: number): void => {
