@@ -2,7 +2,7 @@ import { env, exports } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandName, CommandResult } from '../src/commands/registry'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
 
 const PHONE = '15550001111'
@@ -220,10 +220,11 @@ describe('routing', () => {
 describe('when the account object fails', () => {
 	it('turns a rejected command into an error page that keeps the security headers and hides the cause', async () => {
 		const cookie = await signIn()
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const lines = captureLogs()
 		const res = await ui('/ui/accounts/ui-reset', { cookie }, withAccount(() => Promise.reject(new Error('Durable Object reset because its code was updated'))))
-		expect(logged).toHaveBeenCalledWith('ui request failed', 'Durable Object reset because its code was updated')
-		logged.mockRestore()
+		expect(lines).toEqual([{ kind: 'page', outcome: 'error', error: { code: 'internal', message: 'Durable Object reset because its code was updated' } }])
+		expect(lines.methods).toEqual(['error'])
+		vi.restoreAllMocks()
 		expect(res.status).toBe(500)
 		const page = await readPage(res)
 		expect(page.title).toBe('Something went wrong')
