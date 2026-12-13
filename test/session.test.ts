@@ -215,6 +215,53 @@ describe('status with connect', () => {
 		}, asPaired))
 })
 
+describe('a stale pairing', () => {
+	it('cannot end a newer pairing when its code request fails late', () =>
+		withSession(async ({ session, auth, wa }) => {
+			void session.start({ method: 'code', phone: PHONE }).catch(() => {})
+			await flush()
+			let failCodeRequest!: (error: Error) => void
+			wa.last.sendPairingRequest = () => new Promise((_resolve, reject) => (failCodeRequest = reject))
+			wa.last.offerQr('ref-1')
+			await session.logout()
+
+			const second = session.start({ method: 'qr' })
+			await flush()
+			wa.last.offerQr('QR-B')
+			await second
+			failCodeRequest(new Error('Connection Closed'))
+			await flush()
+
+			expect(session.state).toMatchObject({ kind: 'pairing', method: 'qr' })
+			expect(await session.status({ connect: false })).toMatchObject({ qr: 'QR-B' })
+			expect(auth.loadState()).toMatchObject({ kind: 'pairing' })
+			expect(wa.last.closed).toBe(false)
+		}))
+
+	it('discards a socket that finishes opening after its pairing was cancelled', () =>
+		withSession(async ({ session, wa }) => {
+			let releaseFirst!: () => void
+			wa.fetchVersion = () => new Promise<void>((resolve) => (releaseFirst = resolve))
+			void session.start({ method: 'qr' }).catch(() => {})
+			await flush()
+			await session.logout()
+
+			wa.fetchVersion = async () => {}
+			const second = session.start({ method: 'qr' })
+			await flush()
+			const current = wa.last
+			current.offerQr('QR-B')
+			await second
+			releaseFirst()
+			await flush()
+
+			expect(wa.sockets).toHaveLength(2)
+			expect(wa.last.closed).toBe(true)
+			expect(current.closed).toBe(false)
+			expect(await session.status({ connect: false })).toMatchObject({ qr: 'QR-B' })
+		}))
+})
+
 describe('after the phone accepts', () => {
 	it('stops handing out the used QR and says linking is finishing', () =>
 		withSession(async ({ session, wa }) => {

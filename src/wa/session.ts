@@ -70,16 +70,16 @@ export class Session {
 		const pairing: Pairing = { input, ready: deferred(), timers: [], progress: { stage: 'waiting' }, restarted: false }
 		pairing.ready.promise.catch(() => {})
 		pairing.timers.push(
-			setTimeout(() => this.#failPairing(new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
+			setTimeout(() => this.#failPairing(pairing, new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),
 			setTimeout(() => {
 				if (pairing.progress.stage === 'waiting' || pairing.progress.stage === 'requesting') {
-					this.#failPairing(new SessionError('timeout', 'WhatsApp did not offer a way to pair in time'))
+					this.#failPairing(pairing, new SessionError('timeout', 'WhatsApp did not offer a way to pair in time'))
 				}
 			}, FIRST_PAIRING_DATA_WAIT_MS),
 		)
 		this.#pairing = pairing
 		this.#apply({ type: 'pairing_started', method: input.method, at: Date.now() })
-		this.#openForPairing()
+		this.#openForPairing(pairing)
 		return pairing.ready.promise
 	}
 
@@ -124,9 +124,9 @@ export class Session {
 		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS) : Promise.resolve(false)
 	}
 
-	#openForPairing(): void {
+	#openForPairing(pairing: Pairing): void {
 		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds()).catch((err: unknown) => {
-			this.#failPairing(err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
+			this.#failPairing(pairing, err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 		})
 	}
 
@@ -164,22 +164,23 @@ export class Session {
 				pairing.progress = { stage: 'offered', offer }
 				pairing.ready.resolve(offer)
 			},
-			(err: unknown) => this.#failPairing(new SessionError('upstream', describeError(err))),
+			(err: unknown) => this.#failPairing(pairing, new SessionError('upstream', describeError(err))),
 		)
 	}
 
 	#onOpen(): void {
-		if (this.#state.kind !== 'pairing') return
+		const pairing = this.#pairing
+		if (!pairing) return
 		const jid = this.#auth.loadCreds()?.me?.id
-		if (!jid) return this.#failPairing(new SessionError('upstream', 'connected without an account'))
-		if (this.#pairing) this.#endPairing(this.#pairing)
+		if (!jid) return this.#failPairing(pairing, new SessionError('upstream', 'connected without an account'))
+		this.#endPairing(pairing)
 		this.#apply({ type: 'paired', jid, at: Date.now() })
 	}
 
 	#onClose(reason: CloseReason, message: string): void {
+		const pairing = this.#pairing
 		if (reason === 'loggedOut') {
-			const pairing = this.#pairing
-			if (pairing && !this.#linkedJid()) return this.#failPairing(new SessionError('upstream', message))
+			if (pairing && !this.#linkedJid()) return this.#failPairing(pairing, new SessionError('upstream', message))
 			if (pairing) {
 				this.#endPairing(pairing)
 				pairing.ready.reject(new SessionError('upstream', message))
@@ -187,27 +188,24 @@ export class Session {
 			this.#apply({ type: 'logged_out', reason: message, at: Date.now() })
 			return
 		}
-		const pairing = this.#pairing
 		if (!pairing) return
 		if (reason === 'restartRequired' && !pairing.restarted) {
 			pairing.restarted = true
-			this.#openForPairing()
+			this.#openForPairing(pairing)
 			return
 		}
-		this.#failPairing(new SessionError('upstream', message))
+		this.#failPairing(pairing, new SessionError('upstream', message))
 	}
 
 	#endPairing(pairing: Pairing): void {
-		if (this.#pairing === pairing) this.#pairing = undefined
+		this.#pairing = undefined
 		pairing.timers.forEach(clearTimeout)
 	}
 
-	#failPairing(error: SessionError): void {
-		const pairing = this.#pairing
-		if (pairing) {
-			this.#endPairing(pairing)
-			pairing.ready.reject(error)
-		}
+	#failPairing(pairing: Pairing, error: SessionError): void {
+		if (this.#pairing !== pairing) return // a newer pairing or a logout replaced it
+		this.#endPairing(pairing)
+		pairing.ready.reject(error)
 		this.#connection.end()
 		this.#abandonPairing(error.message)
 	}
