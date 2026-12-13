@@ -8,9 +8,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
   "secrets": { "required": ["API_TOKEN"] },
+  "vars": { "SERVICE_MODE": "read-only" },
   "build": { "command": "node scripts/extract-wasm.mjs" },
   "preview_urls": true,
   "previews": {
+    "vars": { "SERVICE_MODE": "read-only" },
     "durable_objects": {
       "bindings": [{ "name": "ACCOUNT", "class_name": "Account" }]
     }

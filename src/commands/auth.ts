@@ -16,14 +16,17 @@ const startParams = v.variant(
 
 export const authCommands = {
 	'auth.start': defineCommand({
+		effect: 'session',
 		params: startParams,
 		run: ({ session }, input) => session.start(input),
 	}),
 	'auth.status': defineCommand({
+		effect: 'session',
 		params: v.object({ connect: v.optional(v.boolean('connect must be a boolean'), false) }),
 		run: ({ session }, { connect }) => session.status({ connect }),
 	}),
 	'auth.logout': defineCommand({
+		effect: 'session',
 		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),
 		run: ({ session }, { force }) => session.logout({ force }),
 	}),

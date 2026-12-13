@@ -26,7 +26,7 @@ A port of [wacli](https://github.com/openclaw/wacli) (Go, pinned at commit `78c5
 | `tools/fixtures/` | The Go oracle that produces the store's golden files. |
 | `scripts/` | Build scripts and their `node:test` tests. |
 
-Command calls use one route shape: `POST /v1/accounts/:account/commands/:name`. The plan is one named command per wacli command. Today the registry holds `auth.start`, `auth.status`, and `auth.logout`. The gateway also serves `GET /v1/version` and `GET /internal/handshake`. Store methods are never exposed directly.
+Command calls use one route shape: `POST /v1/accounts/:account/commands/:name`. The plan is one named command per wacli command. Today the registry holds `auth.start`, `auth.status`, and `auth.logout`. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`. Store methods are never exposed directly.
 
 ## The gate
 
@@ -78,6 +78,8 @@ node --test "scripts/*.test.mjs" "tools/fixtures/*.test.mjs"
 - `npm test` can print "Network connection lost" from the shim test that dials a closed port. That is expected.
 
 **Deploys.** Cloudflare Workers Builds deploys `main` to production on every merge and builds a preview for every pull request. The Worker requires the `API_TOKEN` secret and fails closed without it. Before the first deploy of any Worker name, run `wrangler deployments list` to check that the name is not already in use.
+
+**Right after a merge, two versions answer.** Cloudflare served the old and the new version side by side for about a minute. A smoke test in that window gave mixed results: a correct sign-in got 401 from the old version. Repeat a failing check after a minute before you investigate. Observed on 2026-12-13.
 
 ## Baileys on workerd
 
@@ -144,6 +146,25 @@ The store is checked against wacli's real Go code, not against a description of 
 **The form-post check, and why it reads two headers.** A `POST` must come from the page's own origin. Browsers do not always send a usable `Origin` on a same-origin form post: under `Referrer-Policy: no-referrer` they send `Origin: null`. That rejected every form in the first version. `sameOrigin` in `handler.ts` therefore trusts `Sec-Fetch-Site` when the browser sends it, because a page cannot set that header, and falls back to an exact `Origin` match when it is absent. The pages send `Referrer-Policy: same-origin`.
 
 **To check a page in a browser,** create `.dev.vars` with a throwaway `API_TOKEN`, run `npm run dev`, and open `http://localhost:8788/ui`. Starting a QR pairing there contacts WhatsApp for real, but nothing links until a phone scans the code. Do not submit a real phone number for a pairing code. Safari may drop the `Secure` cookie on plain `http://localhost`. Chrome and Firefox keep it.
+
+## Service mode
+
+`SERVICE_MODE` in `wrangler.jsonc` is `read-only` or `read-send`. It is a deploy setting: a caller holding only the API token cannot change it. The checked-in value is `read-only`. Anything but exactly `read-send` means read-only. `readServiceMode` in `src/service-mode.ts` is the only code that reads `env.SERVICE_MODE`. When the value is set but is neither mode, it also returns the raw value: `GET /v1/version` reports it as `unrecognizedMode` and the account page shows a warning.
+
+- **Read only:** the service connects to WhatsApp, receives and stores messages, and answers queries. It sends no messages and changes nothing on WhatsApp. It is not silent on the wire, see below.
+- **Read and send:** the same, and it may also send.
+- **Every command declares an `effect`.** The rule for choosing one is the documentation of `CommandEffect` in `src/commands/define.ts`. Read it there. A test in `test/service-mode.test.ts` pins every command's effect, so a new command or a changed effect has to be written there too.
+- **The check is inside `execute`.** The `execute` that `defineCommand` returns reads `context.mode` and refuses any effect outside the read-only allow-list before it parses parameters, with `CommandError` code `forbidden` (HTTP 403). Every caller goes through it, including a future alarm or a command that calls another. `commandNamed` in `src/commands/registry.ts` refuses a name that is not the registry's own key.
+- **Tests pin the mode.** `vitest.config.ts` sets `SERVICE_MODE` to `read-only` for the test Worker, so switching the deploy's value does not change the tests. A test that needs `read-send` passes its own env.
+
+**To switch the mode,** edit `SERVICE_MODE` in `wrangler.jsonc`, in both the top-level `vars` (production) and `previews.vars` (previews), and merge to `main`. Workers Builds deploys it. Do not set it in the dashboard. Whether a deploy overwrites a dashboard edit is not yet checked on a deployment (see the PR 2c live check in `PLAN.md`).
+
+**What Baileys sends on its own.** Read-only mode refuses commands. It does not stop Baileys, which sends these without any command (read in `node_modules/baileys`, version `7.0.0-rc14`):
+
+- On every socket open, presence `unavailable`: `lib/Socket/chats.js` line 1065 sends `markOnlineOnConnect ? 'available' : 'unavailable'`, and `src/wa/socket-options.ts` sets `markOnlineOnConnect: false`. `sendPresenceUpdate` (line 603) skips it when the account has no name yet (line 607).
+- For every incoming message except a newsletter's, a receipt of type `inactive`: `lib/Socket/messages-recv.js` lines 1413 to 1417. `sendActiveReceipts` starts `false` (line 39) and follows the service's own presence (`isOnline`, emitted at `chats.js` line 611 and read at line 1664), so with presence `unavailable` it stays `false`. A message from the owner's other devices gets type `sender`, and a history message also gets `hist_sync` (line 1422).
+
+So while it is connected, WhatsApp is told that incoming messages were delivered to this device, and senders may see them as delivered. The page says so. Whether those receipts can be withheld in read-only mode without breaking delivery is an open question for the ingest pull request in `PLAN.md`. A misclassified command can still reach a socket that sends, because commands get the same session in both modes. `PLAN.md` carries that to the send pull request.
 
 ## Testing lessons
 
