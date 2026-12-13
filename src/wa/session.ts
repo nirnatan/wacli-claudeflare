@@ -1,7 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
-import { Connection, deferred } from './connection'
-import type { CloseReason, ConnectionEnded, ConnectionEvent, ConnectName, Deferred } from './connection'
+import { Connection } from './connection'
+import type { CloseReason, ConnectionEnded, ConnectionEvent, ConnectName } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
@@ -48,7 +48,7 @@ type Progress = { stage: 'waiting' } | { stage: 'requesting' } | { stage: 'offer
 
 interface Pairing {
 	readonly input: StartInput
-	readonly ready: Deferred<StartResult>
+	readonly ready: PromiseWithResolvers<StartResult>
 	readonly timers: ReturnType<typeof setTimeout>[]
 	readonly startedAt: number
 	progress: Progress
@@ -90,7 +90,7 @@ export class Session {
 			return live.progress.stage === 'offered' ? live.progress.offer : live.ready.promise
 		}
 
-		const pairing: Pairing = { input, ready: deferred(), timers: [], startedAt: Date.now(), progress: { stage: 'waiting' }, restarted: false }
+		const pairing: Pairing = { input, ready: Promise.withResolvers(), timers: [], startedAt: Date.now(), progress: { stage: 'waiting' }, restarted: false }
 		pairing.ready.promise.catch(() => {})
 		pairing.timers.push(
 			setTimeout(() => this.#failPairing(pairing, new SessionError('timeout', 'pairing timed out')), PAIRING_DEADLINE_MS),

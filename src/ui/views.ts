@@ -1,3 +1,4 @@
+import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailureCode } from '../commands/define'
 import type { Offer, PairingStage, StatusResult, Unlink } from '../wa/session'
@@ -119,7 +120,7 @@ const cancelForm = (account: string): Markup =>
 
 const formatCode = (code: string): string => `${code.slice(0, 4)} ${code.slice(4)}`
 
-const linkedNumber = (jid: string): string => `+${jid.split(/[:@]/)[0]}`
+const linkedNumber = (jid: string): string => `+${jidDecode(jid)?.user ?? jid}`
 
 const pairedBody = (account: string, jid: string, pairedAt: number): Markup => html`<p>Linked to <strong>${linkedNumber(jid)}</strong> since ${new Date(pairedAt).toISOString()}.</p>
 <form method="post" action="${accountPath(account, 'connect')}"><button>Check connection</button></form>

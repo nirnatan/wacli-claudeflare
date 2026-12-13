@@ -37,28 +37,12 @@ interface Attempt {
 	readonly controller: AbortController // aborted once the attempt ends, by any path, which also cancels the socket build
 	readonly openedBy: ConnectName
 	readonly startedAt: number
-	readonly built: Deferred<void> // rejects when the socket cannot be built
-	readonly opened: Deferred<boolean>
+	readonly built: PromiseWithResolvers<void> // rejects when the socket cannot be built
+	readonly opened: PromiseWithResolvers<boolean>
 	socket?: WaSocket
 	openMs?: number
 	settleTimer?: ReturnType<typeof setTimeout>
 	ended: boolean
-}
-
-export interface Deferred<T> {
-	promise: Promise<T>
-	resolve: (value: T) => void
-	reject: (reason: unknown) => void
-}
-
-export function deferred<T>(): Deferred<T> {
-	let resolve!: (value: T) => void
-	let reject!: (reason: unknown) => void
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res
-		reject = rej
-	})
-	return { promise, resolve, reject }
 }
 
 export async function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
@@ -130,7 +114,7 @@ export class Connection {
 
 	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt {
 		if (this.#current) return this.#current
-		const attempt: Attempt = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: deferred(), opened: deferred(), ended: false }
+		const attempt: Attempt = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt
 		this.#build(creds, attempt).then(attempt.built.resolve, attempt.built.reject)
