@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import gateway from '../src/gateway'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, later, useFake } from './helpers'
+import { api, captureLogs, later, useFake } from './helpers'
 
 describe('gateway auth', () => {
 	it('rejects a request without a token', async () => {
@@ -37,6 +37,11 @@ describe('gateway without a configured token', () => {
 })
 
 describe('/internal/handshake', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+
 	it('answers 200 with the version once WhatsApp offers a pairing ref', async () => {
 		const wa = new FakeWhatsApp()
 		await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
@@ -53,6 +58,19 @@ describe('/internal/handshake', () => {
 		const res = await api('/internal/handshake')
 		expect(res.status).toBe(502)
 		expect(await res.json()).toMatchObject({ ok: false, stage: 'version', error: 'sw.js unavailable' })
+	})
+
+	it('answers 502 when the handshake succeeds and the pairing-key self-test fails', async () => {
+		const wa = new FakeWhatsApp()
+		await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const runtime = Object.getPrototypeOf(crypto.subtle) as SubtleCrypto
+		vi.spyOn(runtime, 'deriveBits').mockRejectedValueOnce(new Error('refused code ABCD1234'))
+		const lines = captureLogs()
+		const res = await api('/internal/handshake')
+		expect(res.status).toBe(502)
+		expect(await res.json()).toMatchObject({ ok: true, pairingKey: { ok: false, error: 'refused code ABCD1234' } })
+		expect(lines.at(-1)).toEqual({ kind: 'pairingKey', account: 'default', outcome: 'error', error: { code: 'failed', message: 'refused code <code>' } })
+		expect(lines.methods.at(-1)).toBe('error')
 	})
 
 	it('answers 401 without a token', async () => {

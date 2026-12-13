@@ -10,11 +10,7 @@ export const hang = <T>(): Promise<T> => new Promise<T>(() => {})
 
 export const fail = (message: string) => (): Promise<never> => Promise.reject(new Error(message))
 
-/**
- * Copies what Baileys' socket does that the session relies on; the test plays WhatsApp's side.
- * It runs none of Baileys' own code: `requestPairingCode` returns a fixed code without deriving the pairing key,
- * so a runtime limit such as Cloudflare's PBKDF2 cap never shows here. `test/pairing-key.test.ts` runs the real function.
- */
+/** Copies what Baileys' socket does that the session relies on; the test plays WhatsApp's side. */
 export class FakeSocket implements WaSocket {
 	readonly ev = new EventEmitter()
 	readonly calls: string[] = []

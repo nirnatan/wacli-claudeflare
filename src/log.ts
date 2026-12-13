@@ -28,7 +28,7 @@ interface Fields {
 	command: { name: string; account: string; durationMs: number }
 	connect: { openedBy: ConnectName; ending: ConnectEnding; account: string; openMs?: number; durationMs: number }
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
-	pairingKey: { account: string; capped: boolean; durationMs: number }
+	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	page: object
 }
 
@@ -87,8 +87,8 @@ export const pairingLine = (account: string, { method, durationMs, failure }: Pa
 export const pairingKeyLine = (account: string, check: PairingKeyCheck): LogLine => ({
 	kind: 'pairingKey',
 	account,
-	capped: check.capped,
-	durationMs: check.ms,
+	...(check.capped === undefined ? {} : { capped: check.capped }),
+	...(check.ms === undefined ? {} : { durationMs: check.ms }),
 	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
 })
 

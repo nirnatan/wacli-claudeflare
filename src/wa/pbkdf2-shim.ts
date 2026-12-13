@@ -16,7 +16,7 @@ interface Pbkdf2Request {
 
 const nameOf = (value: unknown): string | undefined => {
 	const name = typeof value === 'object' && value !== null ? (value as { name?: unknown }).name : value
-	return typeof name === 'string' ? name.toUpperCase() : undefined
+	return typeof name === 'string' ? name.replace(/[a-z]+/g, (letters) => letters.toUpperCase()) : undefined // ASCII only, as Web Crypto folds names
 }
 
 /** A copy of a non-empty `BufferSource`. A detached buffer reads as empty. */

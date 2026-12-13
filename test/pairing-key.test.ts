@@ -112,6 +112,7 @@ describe('the PBKDF2 shim', () => {
 		{ case: 'another hash', algorithm: baileysAlgorithm({ hash: 'SHA-1' }) },
 		{ case: 'another hash as an object', algorithm: baileysAlgorithm({ hash: { name: 'SHA-512' } }) },
 		{ case: 'no hash', algorithm: baileysAlgorithm({ hash: undefined }) },
+		{ case: 'a hash spelled with a long s', algorithm: baileysAlgorithm({ hash: 'ſha-256' }) },
 		{ case: 'another length', algorithm: baileysAlgorithm(), bits: 512 },
 		{ case: 'no length', algorithm: baileysAlgorithm(), bits: null },
 		{ case: 'a string salt', algorithm: baileysAlgorithm({ salt: 'salt' }) },

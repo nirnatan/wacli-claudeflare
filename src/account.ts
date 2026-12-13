@@ -36,11 +36,11 @@ export class Account extends DurableObject<Env> implements CommandContext {
 	}
 
 	async handshake(): Promise<HandshakeReport> {
-		const pairingKey = await checkPairingKey() // before the socket opens, so its CPU stalls no live connection
-		log(pairingKeyLine(this.#account, pairingKey))
 		const result = await probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
 		const ending = result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage] // the probe ends its own socket
 		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
+		const pairingKey = await checkPairingKey()
+		log(pairingKeyLine(this.#account, pairingKey))
 		return { ...result, pairingKey }
 	}
 
