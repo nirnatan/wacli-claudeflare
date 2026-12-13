@@ -8,11 +8,14 @@ import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
 import { SessionError } from './wa/errors'
 import { Session } from './wa/session'
+import { createWaSocket } from './wa/socket-options'
+import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
 
 export class Account extends DurableObject<Env> implements CommandContext {
 	readonly session: Session
+	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
@@ -20,7 +23,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 	}
 
 	handshake(): Promise<HandshakeResult> {
-		return probeHandshake(HANDSHAKE_TIMEOUT_MS)
+		return probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
 	}
 
 	async execute(name: CommandName, params: unknown): Promise<CommandResult> {

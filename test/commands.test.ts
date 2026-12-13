@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { api } from './helpers'
+import { initAuthCreds } from 'baileys'
+import { describe, expect, it, vi } from 'vitest'
+import { api, seedAccount } from './helpers'
 
 const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
@@ -91,5 +92,37 @@ describe('auth commands on a fresh account', () => {
 			expect(res.status).toBe(200)
 			expect(await res.json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
 		}
+	})
+})
+
+const JID = '15550001111:7@s.whatsapp.net'
+const linkedCreds = () => ({ ...initAuthCreds(), me: { id: JID }, account: { details: new Uint8Array([1]) } })
+
+describe('auth commands on a paired account', () => {
+	const seedPaired = (name: string) =>
+		seedAccount(name, (store) => {
+			store.saveCreds(linkedCreds())
+			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
+		})
+
+	it('refuses auth.start with 409 and leaves the pairing alone', async () => {
+		await seedPaired('paired-start')
+		const res = await command('auth.start', { method: 'qr' }, 'paired-start')
+		expect(res.status).toBe(409)
+		expect(await res.json()).toEqual({ error: 'already paired; run auth.logout first' })
+		expect(await (await command('auth.status', {}, 'paired-start')).json()).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 } })
+	})
+
+	it('answers 500 without leaking the cause when the stored creds are unreadable', async () => {
+		await seedAccount('broken-creds', (store, storage) => {
+			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
+			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
+		})
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const res = await command('auth.status', { connect: true }, 'broken-creds')
+		expect(res.status).toBe(500)
+		expect(await res.json()).toEqual({ error: 'internal error' })
+		expect(logged).toHaveBeenCalledWith('command failed', 'auth.status', expect.any(String))
+		logged.mockRestore()
 	})
 })

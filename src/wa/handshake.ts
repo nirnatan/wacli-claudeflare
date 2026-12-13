@@ -3,6 +3,7 @@ import type { SignalDataTypeMap, SignalKeyStore, WAVersion } from 'baileys'
 import { withTimeout } from './connection'
 import { describeError } from './errors'
 import { createWaSocket, endSocket } from './socket-options'
+import type { CreateSocket } from './socket-options'
 
 export type HandshakeResult =
 	| { ok: true; waVersion: WAVersion; ms: number }
@@ -31,7 +32,7 @@ function memoryKeyStore(): SignalKeyStore {
 	}
 }
 
-export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult> {
+export async function probeHandshake(timeoutMs: number, createSocket: CreateSocket = createWaSocket): Promise<HandshakeResult> {
 	const startedAt = Date.now()
 	const fail = (stage: 'version' | 'socket' | 'closed' | 'timeout', error: string): HandshakeResult => ({
 		ok: false,
@@ -40,7 +41,7 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 		ms: Date.now() - startedAt,
 	})
 
-	const created = await createWaSocket({ creds: initAuthCreds(), keys: memoryKeyStore() }, new AbortController().signal)
+	const created = await createSocket({ creds: initAuthCreds(), keys: memoryKeyStore() }, new AbortController().signal)
 	if (!created.ok) return fail(created.stage, created.error)
 	const { socket, version } = created
 
