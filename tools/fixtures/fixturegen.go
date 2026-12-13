@@ -1,0 +1,181 @@
+// Oracle for the store port. Copied into wacli's tree as cmd/fixturegen/main.go by tools/fixtures/run.mjs.
+//
+//	fixturegen --list-methods                  exported method names of *store.DB, one per line
+//	fixturegen --schema <db-path>              fresh schema (sqlite_master rows) and table contents
+//	fixturegen <scenario.json> <db-path>       replay {method,args} calls and dump return values and tables
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"sort"
+
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/openclaw/wacli/internal/store"
+)
+
+type call struct {
+	Method string            `json:"method"`
+	Args   []json.RawMessage `json:"args"`
+}
+
+type result struct {
+	Method  string `json:"method"`
+	Returns []any  `json:"returns"`
+	Error   string `json:"error,omitempty"`
+}
+
+type masterRow struct {
+	Type    string  `json:"type"`
+	Name    string  `json:"name"`
+	TblName string  `json:"tbl_name"`
+	SQL     *string `json:"sql"`
+}
+
+func main() {
+	switch {
+	case len(os.Args) == 2 && os.Args[1] == "--list-methods":
+		listMethods()
+	case len(os.Args) == 3 && os.Args[1] == "--schema":
+		schema(os.Args[2])
+	case len(os.Args) == 3:
+		replay(os.Args[1], os.Args[2])
+	default:
+		fmt.Fprintln(os.Stderr, "usage: fixturegen --list-methods | --schema <db-path> | <scenario.json> <db-path>")
+		os.Exit(2)
+	}
+}
+
+func listMethods() {
+	t := reflect.TypeOf(&store.DB{})
+	names := make([]string, 0, t.NumMethod())
+	for i := 0; i < t.NumMethod(); i++ {
+		names = append(names, t.Method(i).Name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Println(n)
+	}
+}
+
+func schema(path string) {
+	db, err := store.Open(path)
+	check(err)
+	check(db.Close())
+	raw, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	check(err)
+	defer raw.Close()
+	rows, err := raw.Query(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY rowid`)
+	check(err)
+	master := []masterRow{}
+	for rows.Next() {
+		var m masterRow
+		check(rows.Scan(&m.Type, &m.Name, &m.TblName, &m.SQL))
+		master = append(master, m)
+	}
+	check(rows.Err())
+	rows.Close()
+	emit(map[string]any{"master": master, "tables": dump(path)})
+}
+
+func replay(scenarioPath, dbPath string) {
+	raw, err := os.ReadFile(scenarioPath)
+	check(err)
+	var calls []call
+	check(json.Unmarshal(raw, &calls))
+	db, err := store.Open(dbPath)
+	check(err)
+	var results []result
+	errType := reflect.TypeOf((*error)(nil)).Elem()
+	for _, c := range calls {
+		m := reflect.ValueOf(db).MethodByName(c.Method)
+		if !m.IsValid() {
+			check(fmt.Errorf("no such method %s", c.Method))
+		}
+		t := m.Type()
+		if t.NumIn() != len(c.Args) {
+			check(fmt.Errorf("%s wants %d args, got %d", c.Method, t.NumIn(), len(c.Args)))
+		}
+		in := make([]reflect.Value, t.NumIn())
+		for i := range in {
+			p := reflect.New(t.In(i))
+			check(json.Unmarshal(c.Args[i], p.Interface()))
+			in[i] = p.Elem()
+		}
+		r := result{Method: c.Method, Returns: []any{}}
+		for _, v := range m.Call(in) {
+			if v.Type().Implements(errType) {
+				if !v.IsNil() {
+					r.Error = v.Interface().(error).Error()
+				}
+				continue
+			}
+			r.Returns = append(r.Returns, v.Interface())
+		}
+		results = append(results, r)
+	}
+	check(db.Close())
+	emit(map[string]any{"results": results, "tables": dump(dbPath)})
+}
+
+func emit(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", " ")
+	enc.SetEscapeHTML(false)
+	check(enc.Encode(v))
+}
+
+func dump(path string) map[string][]map[string]any {
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	check(err)
+	defer db.Close()
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts_%' ORDER BY name`)
+	check(err)
+	var names []string
+	for rows.Next() {
+		var n string
+		check(rows.Scan(&n))
+		names = append(names, n)
+	}
+	check(rows.Err())
+	rows.Close()
+	sort.Strings(names)
+	tables := map[string][]map[string]any{}
+	for _, n := range names {
+		r, err := db.Query(`SELECT * FROM "` + n + `" ORDER BY 1, 2`)
+		if err != nil {
+			r, err = db.Query(`SELECT * FROM "` + n + `"`)
+		}
+		check(err)
+		cols, err := r.Columns()
+		check(err)
+		list := []map[string]any{}
+		for r.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			check(r.Scan(ptrs...))
+			row := map[string]any{}
+			for i, c := range cols {
+				row[c] = vals[i]
+			}
+			list = append(list, row)
+		}
+		check(r.Err())
+		r.Close()
+		tables[n] = list
+	}
+	return tables
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fixturegen:", err)
+		os.Exit(1)
+	}
+}

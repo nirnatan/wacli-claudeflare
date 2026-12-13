@@ -1,0 +1,1023 @@
+{
+ "master": [
+  {
+   "type": "table",
+   "name": "schema_migrations",
+   "tbl_name": "schema_migrations",
+   "sql": "CREATE TABLE schema_migrations (\n\t\t\tversion INTEGER PRIMARY KEY,\n\t\t\tname TEXT NOT NULL,\n\t\t\tapplied_at INTEGER NOT NULL\n\t\t)"
+  },
+  {
+   "type": "table",
+   "name": "chats",
+   "tbl_name": "chats",
+   "sql": "CREATE TABLE chats (\n    jid TEXT PRIMARY KEY,\n    kind TEXT NOT NULL, -- dm|group|broadcast|newsletter|unknown\n    name TEXT,\n    last_message_ts INTEGER,\n    archived INTEGER NOT NULL DEFAULT 0,\n    pinned INTEGER NOT NULL DEFAULT 0,\n    muted_until INTEGER NOT NULL DEFAULT 0,\n    unread INTEGER NOT NULL DEFAULT 0,\n    unread_count INTEGER NOT NULL DEFAULT 0\n, archive_action_ms INTEGER NOT NULL DEFAULT 0, archive_incoming_ms INTEGER NOT NULL DEFAULT 0, archive_cleared_ms INTEGER NOT NULL DEFAULT 0, archive_setting_min_ms INTEGER NOT NULL DEFAULT 0)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_chats_1",
+   "tbl_name": "chats",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "contacts",
+   "tbl_name": "contacts",
+   "sql": "CREATE TABLE contacts (\n    jid TEXT PRIMARY KEY,\n    phone TEXT,\n    push_name TEXT,\n    full_name TEXT,\n    first_name TEXT,\n    business_name TEXT,\n    system_name TEXT,\n    updated_at INTEGER NOT NULL\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_contacts_1",
+   "tbl_name": "contacts",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "groups",
+   "tbl_name": "groups",
+   "sql": "CREATE TABLE groups (\n    jid TEXT PRIMARY KEY,\n    name TEXT,\n    owner_jid TEXT,\n    created_ts INTEGER,\n    is_parent INTEGER NOT NULL DEFAULT 0,\n    linked_parent_jid TEXT,\n    left_at INTEGER,\n    updated_at INTEGER NOT NULL\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_groups_1",
+   "tbl_name": "groups",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "group_participants",
+   "tbl_name": "group_participants",
+   "sql": "CREATE TABLE group_participants (\n    group_jid TEXT NOT NULL,\n    user_jid TEXT NOT NULL,\n    role TEXT,\n    updated_at INTEGER NOT NULL,\n    PRIMARY KEY (group_jid, user_jid),\n    FOREIGN KEY (group_jid) REFERENCES groups(jid) ON DELETE CASCADE\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_group_participants_1",
+   "tbl_name": "group_participants",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "contact_aliases",
+   "tbl_name": "contact_aliases",
+   "sql": "CREATE TABLE contact_aliases (\n    jid TEXT PRIMARY KEY,\n    alias TEXT NOT NULL,\n    notes TEXT,\n    updated_at INTEGER NOT NULL\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_contact_aliases_1",
+   "tbl_name": "contact_aliases",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "contact_tags",
+   "tbl_name": "contact_tags",
+   "sql": "CREATE TABLE contact_tags (\n    jid TEXT NOT NULL,\n    tag TEXT NOT NULL,\n    updated_at INTEGER NOT NULL,\n    PRIMARY KEY (jid, tag)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_contact_tags_1",
+   "tbl_name": "contact_tags",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "messages",
+   "tbl_name": "messages",
+   "sql": "CREATE TABLE messages (\n    rowid INTEGER PRIMARY KEY AUTOINCREMENT,\n    chat_jid TEXT NOT NULL,\n    chat_name TEXT,\n    msg_id TEXT NOT NULL,\n    sender_jid TEXT,\n    sender_name TEXT,\n    ts INTEGER NOT NULL,\n    content_ts INTEGER NOT NULL DEFAULT 0,\n    from_me INTEGER NOT NULL,\n    text TEXT,\n    display_text TEXT,\n    quoted_msg_id TEXT,\n    quoted_sender_jid TEXT,\n    is_forwarded INTEGER NOT NULL DEFAULT 0,\n    forwarding_score INTEGER NOT NULL DEFAULT 0,\n    reaction_to_id TEXT,\n    reaction_emoji TEXT,\n    media_type TEXT,\n    media_caption TEXT,\n    filename TEXT,\n    mime_type TEXT,\n    direct_path TEXT,\n    media_key BLOB,\n    file_sha256 BLOB,\n    file_enc_sha256 BLOB,\n    file_length INTEGER,\n    local_path TEXT,\n    downloaded_at INTEGER,\n    media_unavailable_at INTEGER,\n    revoked INTEGER NOT NULL DEFAULT 0,\n    deleted_for_me INTEGER NOT NULL DEFAULT 0,\n    deleted_at INTEGER,\n    deletion_reason TEXT,\n    payload_purged_at INTEGER,\n    edited INTEGER NOT NULL DEFAULT 0,\n    edited_ts INTEGER NOT NULL DEFAULT 0,\n    buttons TEXT,\n    UNIQUE(chat_jid, msg_id),\n    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_messages_1",
+   "tbl_name": "messages",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "sqlite_sequence",
+   "tbl_name": "sqlite_sequence",
+   "sql": "CREATE TABLE sqlite_sequence(name,seq)"
+  },
+  {
+   "type": "index",
+   "name": "idx_messages_chat_ts",
+   "tbl_name": "messages",
+   "sql": "CREATE INDEX idx_messages_chat_ts ON messages(chat_jid, ts)"
+  },
+  {
+   "type": "index",
+   "name": "idx_messages_ts",
+   "tbl_name": "messages",
+   "sql": "CREATE INDEX idx_messages_ts ON messages(ts)"
+  },
+  {
+   "type": "table",
+   "name": "message_receipts",
+   "tbl_name": "message_receipts",
+   "sql": "CREATE TABLE message_receipts (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    recipient_jid TEXT NOT NULL,\n    status TEXT NOT NULL, -- delivered|read|played\n    ts INTEGER NOT NULL,\n    PRIMARY KEY (chat_jid, msg_id, recipient_jid),\n    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_receipts_1",
+   "tbl_name": "message_receipts",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_message_receipts_msg",
+   "tbl_name": "message_receipts",
+   "sql": "CREATE INDEX idx_message_receipts_msg ON message_receipts(chat_jid, msg_id)"
+  },
+  {
+   "type": "table",
+   "name": "message_payload_purges",
+   "tbl_name": "message_payload_purges",
+   "sql": "CREATE TABLE message_payload_purges (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    purged_at INTEGER NOT NULL,\n    deleted_at INTEGER NOT NULL,\n    deletion_reason TEXT NOT NULL,\n    PRIMARY KEY (chat_jid, msg_id)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_payload_purges_1",
+   "tbl_name": "message_payload_purges",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "message_local_media_aliases",
+   "tbl_name": "message_local_media_aliases",
+   "sql": "CREATE TABLE message_local_media_aliases (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    local_path TEXT NOT NULL,\n    downloaded_at INTEGER,\n    PRIMARY KEY (chat_jid, msg_id, local_path),\n    FOREIGN KEY (chat_jid, msg_id) REFERENCES messages(chat_jid, msg_id) ON DELETE CASCADE\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_local_media_aliases_1",
+   "tbl_name": "message_local_media_aliases",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "status_messages",
+   "tbl_name": "status_messages",
+   "sql": "CREATE TABLE status_messages (\n    rowid INTEGER PRIMARY KEY AUTOINCREMENT,\n    msg_id TEXT NOT NULL UNIQUE,\n    ts INTEGER NOT NULL,\n    from_me INTEGER NOT NULL,\n    sender_jid TEXT,\n    sender_name TEXT,\n    text TEXT,\n    media_type TEXT,\n    media_caption TEXT,\n    filename TEXT,\n    mime_type TEXT,\n    direct_path TEXT,\n    media_key BLOB,\n    file_sha256 BLOB,\n    file_enc_sha256 BLOB,\n    file_length INTEGER,\n    background_color TEXT,\n    font INTEGER\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_status_messages_1",
+   "tbl_name": "status_messages",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_status_messages_ts",
+   "tbl_name": "status_messages",
+   "sql": "CREATE INDEX idx_status_messages_ts ON status_messages(ts)"
+  },
+  {
+   "type": "table",
+   "name": "call_events",
+   "tbl_name": "call_events",
+   "sql": "CREATE TABLE call_events (\n    rowid INTEGER PRIMARY KEY AUTOINCREMENT,\n    chat_jid TEXT NOT NULL,\n    chat_name TEXT,\n    sender_jid TEXT,\n    sender_name TEXT,\n    call_id TEXT NOT NULL,\n    msg_id TEXT,\n    event_type TEXT NOT NULL,\n    direction TEXT,\n    media TEXT,\n    outcome TEXT,\n    reason TEXT,\n    call_type TEXT,\n    duration_secs INTEGER NOT NULL DEFAULT 0,\n    ts INTEGER NOT NULL,\n    participants TEXT,\n    UNIQUE(chat_jid, call_id, event_type, ts),\n    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_call_events_1",
+   "tbl_name": "call_events",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_call_events_chat_ts",
+   "tbl_name": "call_events",
+   "sql": "CREATE INDEX idx_call_events_chat_ts ON call_events(chat_jid, ts)"
+  },
+  {
+   "type": "index",
+   "name": "idx_call_events_ts",
+   "tbl_name": "call_events",
+   "sql": "CREATE INDEX idx_call_events_ts ON call_events(ts)"
+  },
+  {
+   "type": "table",
+   "name": "starred",
+   "tbl_name": "starred",
+   "sql": "CREATE TABLE starred (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    sender_jid TEXT,\n    from_me INTEGER NOT NULL DEFAULT 0,\n    starred_at INTEGER NOT NULL,\n    PRIMARY KEY (chat_jid, msg_id)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_starred_1",
+   "tbl_name": "starred",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_starred_starred_at",
+   "tbl_name": "starred",
+   "sql": "CREATE INDEX idx_starred_starred_at ON starred(starred_at)"
+  },
+  {
+   "type": "table",
+   "name": "polls",
+   "tbl_name": "polls",
+   "sql": "CREATE TABLE polls (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    sender_jid TEXT,\n    question TEXT NOT NULL,\n    options_json TEXT NOT NULL,\n    selectable_count INTEGER NOT NULL DEFAULT 1,\n    created_ts INTEGER NOT NULL,\n    PRIMARY KEY (chat_jid, msg_id)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_polls_1",
+   "tbl_name": "polls",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_polls_chat_ts",
+   "tbl_name": "polls",
+   "sql": "CREATE INDEX idx_polls_chat_ts ON polls(chat_jid, created_ts)"
+  },
+  {
+   "type": "table",
+   "name": "message_locations",
+   "tbl_name": "message_locations",
+   "sql": "CREATE TABLE message_locations (\n    chat_jid TEXT NOT NULL,\n    msg_id TEXT NOT NULL,\n    latitude REAL NOT NULL,\n    longitude REAL NOT NULL,\n    name TEXT,\n    address TEXT,\n    is_live INTEGER NOT NULL DEFAULT 0,\n    PRIMARY KEY (chat_jid, msg_id)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_locations_1",
+   "tbl_name": "message_locations",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "poll_votes",
+   "tbl_name": "poll_votes",
+   "sql": "CREATE TABLE poll_votes (\n    chat_jid TEXT NOT NULL,\n    poll_msg_id TEXT NOT NULL,\n    voter_jid TEXT NOT NULL,\n    vote_msg_id TEXT NOT NULL,\n    selected_options_json TEXT NOT NULL,\n    ts INTEGER NOT NULL,\n    PRIMARY KEY (chat_jid, poll_msg_id, voter_jid)\n)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_poll_votes_1",
+   "tbl_name": "poll_votes",
+   "sql": null
+  },
+  {
+   "type": "index",
+   "name": "idx_poll_votes_poll",
+   "tbl_name": "poll_votes",
+   "sql": "CREATE INDEX idx_poll_votes_poll ON poll_votes(chat_jid, poll_msg_id)"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts",
+   "tbl_name": "messages_fts",
+   "sql": "CREATE VIRTUAL TABLE messages_fts USING fts5(\n\t\t\t\ttext,\n\t\t\t\tmedia_caption,\n\t\t\t\tfilename,\n\t\t\t\tchat_name,\n\t\t\t\tsender_name,\n\t\t\t\tdisplay_text\n\t\t\t)"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts_data",
+   "tbl_name": "messages_fts_data",
+   "sql": "CREATE TABLE 'messages_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts_idx",
+   "tbl_name": "messages_fts_idx",
+   "sql": "CREATE TABLE 'messages_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts_content",
+   "tbl_name": "messages_fts_content",
+   "sql": "CREATE TABLE 'messages_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3, c4, c5)"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts_docsize",
+   "tbl_name": "messages_fts_docsize",
+   "sql": "CREATE TABLE 'messages_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+  },
+  {
+   "type": "table",
+   "name": "messages_fts_config",
+   "tbl_name": "messages_fts_config",
+   "sql": "CREATE TABLE 'messages_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+  },
+  {
+   "type": "index",
+   "name": "idx_groups_linked_parent_jid",
+   "tbl_name": "groups",
+   "sql": "CREATE INDEX idx_groups_linked_parent_jid ON groups(linked_parent_jid)"
+  },
+  {
+   "type": "table",
+   "name": "app_state_recovery_intents",
+   "tbl_name": "app_state_recovery_intents",
+   "sql": "CREATE TABLE app_state_recovery_intents (\n\t\t\tid INTEGER PRIMARY KEY AUTOINCREMENT,\n\t\t\tcollection TEXT NOT NULL\n\t\t)"
+  },
+  {
+   "type": "index",
+   "name": "idx_app_state_recovery_intents_collection",
+   "tbl_name": "app_state_recovery_intents",
+   "sql": "CREATE INDEX idx_app_state_recovery_intents_collection\n\t\tON app_state_recovery_intents(collection)"
+  },
+  {
+   "type": "index",
+   "name": "idx_messages_sender_jid",
+   "tbl_name": "messages",
+   "sql": "CREATE INDEX idx_messages_sender_jid ON messages(sender_jid)"
+  },
+  {
+   "type": "index",
+   "name": "idx_messages_quoted_sender_jid",
+   "tbl_name": "messages",
+   "sql": "CREATE INDEX idx_messages_quoted_sender_jid ON messages(quoted_sender_jid)"
+  },
+  {
+   "type": "trigger",
+   "name": "messages_ai",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER messages_ai AFTER INSERT ON messages WHEN new.deleted_at IS NULL BEGIN\n\t\t\tINSERT INTO messages_fts(rowid, text, media_caption, filename, chat_name, sender_name, display_text)\n\t\t\tVALUES (new.rowid, COALESCE(new.text,''), COALESCE(new.media_caption,''), COALESCE(new.filename,''), COALESCE(new.chat_name,''), COALESCE(new.sender_name,''), COALESCE(new.display_text,''));\n\t\tEND"
+  },
+  {
+   "type": "trigger",
+   "name": "messages_ad",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN\n\t\t\tDELETE FROM messages_fts WHERE rowid = old.rowid;\n\t\tEND"
+  },
+  {
+   "type": "trigger",
+   "name": "messages_au",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER messages_au AFTER UPDATE ON messages\n\t\tWHEN old.rowid IS NOT new.rowid\n\t\t\tOR old.deleted_at IS NOT new.deleted_at\n\t\t\tOR old.text IS NOT new.text\n\t\t\tOR old.media_caption IS NOT new.media_caption\n\t\t\tOR old.filename IS NOT new.filename\n\t\t\tOR old.chat_name IS NOT new.chat_name\n\t\t\tOR old.sender_name IS NOT new.sender_name\n\t\t\tOR old.display_text IS NOT new.display_text\n\t\tBEGIN\n\t\t\tDELETE FROM messages_fts WHERE rowid = old.rowid;\n\t\t\tINSERT INTO messages_fts(rowid, text, media_caption, filename, chat_name, sender_name, display_text)\n\t\t\tSELECT new.rowid, COALESCE(new.text,''), COALESCE(new.media_caption,''), COALESCE(new.filename,''), COALESCE(new.chat_name,''), COALESCE(new.sender_name,''), COALESCE(new.display_text,'')\n\t\t\tWHERE new.deleted_at IS NULL;\n\t\tEND"
+  },
+  {
+   "type": "table",
+   "name": "unavailable_app_state_keys",
+   "tbl_name": "unavailable_app_state_keys",
+   "sql": "CREATE TABLE unavailable_app_state_keys (\n  account_jid TEXT NOT NULL,\n  key_id BLOB NOT NULL,\n  PRIMARY KEY(account_jid,key_id)\n )"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_unavailable_app_state_keys_1",
+   "tbl_name": "unavailable_app_state_keys",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "retrieval_state",
+   "tbl_name": "retrieval_state",
+   "sql": "CREATE TABLE retrieval_state (\n id INTEGER PRIMARY KEY CHECK(id=1), store_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,\n last_sync_at INTEGER\n )"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_chats_insert",
+   "tbl_name": "chats",
+   "sql": "CREATE TRIGGER retrieval_chats_insert AFTER INSERT ON chats BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_chats_update",
+   "tbl_name": "chats",
+   "sql": "CREATE TRIGGER retrieval_chats_update AFTER UPDATE ON chats BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_chats_delete",
+   "tbl_name": "chats",
+   "sql": "CREATE TRIGGER retrieval_chats_delete AFTER DELETE ON chats BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contacts_insert",
+   "tbl_name": "contacts",
+   "sql": "CREATE TRIGGER retrieval_contacts_insert AFTER INSERT ON contacts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contacts_update",
+   "tbl_name": "contacts",
+   "sql": "CREATE TRIGGER retrieval_contacts_update AFTER UPDATE ON contacts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contacts_delete",
+   "tbl_name": "contacts",
+   "sql": "CREATE TRIGGER retrieval_contacts_delete AFTER DELETE ON contacts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contact_aliases_insert",
+   "tbl_name": "contact_aliases",
+   "sql": "CREATE TRIGGER retrieval_contact_aliases_insert AFTER INSERT ON contact_aliases BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contact_aliases_update",
+   "tbl_name": "contact_aliases",
+   "sql": "CREATE TRIGGER retrieval_contact_aliases_update AFTER UPDATE ON contact_aliases BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_contact_aliases_delete",
+   "tbl_name": "contact_aliases",
+   "sql": "CREATE TRIGGER retrieval_contact_aliases_delete AFTER DELETE ON contact_aliases BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_starred_insert",
+   "tbl_name": "starred",
+   "sql": "CREATE TRIGGER retrieval_starred_insert AFTER INSERT ON starred BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_starred_update",
+   "tbl_name": "starred",
+   "sql": "CREATE TRIGGER retrieval_starred_update AFTER UPDATE ON starred BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_starred_delete",
+   "tbl_name": "starred",
+   "sql": "CREATE TRIGGER retrieval_starred_delete AFTER DELETE ON starred BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_locations_insert",
+   "tbl_name": "message_locations",
+   "sql": "CREATE TRIGGER retrieval_message_locations_insert AFTER INSERT ON message_locations BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_locations_update",
+   "tbl_name": "message_locations",
+   "sql": "CREATE TRIGGER retrieval_message_locations_update AFTER UPDATE ON message_locations BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_locations_delete",
+   "tbl_name": "message_locations",
+   "sql": "CREATE TRIGGER retrieval_message_locations_delete AFTER DELETE ON message_locations BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "table",
+   "name": "change_state",
+   "tbl_name": "change_state",
+   "sql": "CREATE TABLE change_state(id INTEGER PRIMARY KEY CHECK(id=1), floor INTEGER NOT NULL DEFAULT 0, retained_count INTEGER NOT NULL DEFAULT 0, suppress INTEGER NOT NULL DEFAULT 0)"
+  },
+  {
+   "type": "table",
+   "name": "message_changes",
+   "tbl_name": "message_changes",
+   "sql": "CREATE TABLE message_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT,recorded_at INTEGER NOT NULL,operation TEXT NOT NULL,chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,new_chat_jid TEXT,new_msg_id TEXT,reason TEXT NOT NULL DEFAULT '',message_ts INTEGER NOT NULL)"
+  },
+  {
+   "type": "index",
+   "name": "message_changes_recorded",
+   "tbl_name": "message_changes",
+   "sql": "CREATE INDEX message_changes_recorded ON message_changes(recorded_at)"
+  },
+  {
+   "type": "trigger",
+   "name": "changes_removed",
+   "tbl_name": "message_changes",
+   "sql": "CREATE TRIGGER changes_removed AFTER DELETE ON message_changes BEGIN\n UPDATE change_state SET floor=max(floor,old.sequence),retained_count=retained_count-1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "changes_added",
+   "tbl_name": "message_changes",
+   "sql": "CREATE TRIGGER changes_added AFTER INSERT ON message_changes BEGIN\n UPDATE change_state SET retained_count=retained_count+1 WHERE id=1;DELETE FROM message_changes WHERE recorded_at <= CAST(strftime('%s','now') AS INTEGER)-2592000;\n DELETE FROM message_changes WHERE sequence IN (\n SELECT sequence FROM message_changes ORDER BY sequence LIMIT max(0,(SELECT retained_count-100000 FROM change_state WHERE id=1))\n );END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_messages_insert",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER retrieval_messages_insert AFTER INSERT ON messages BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1;\n   INSERT INTO message_changes(recorded_at,operation,chat_jid,msg_id,reason,message_ts)\n   SELECT CAST(strftime('%s','now') AS INTEGER),CASE WHEN new.deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,new.chat_jid,new.msg_id,COALESCE(new.deletion_reason,''),new.ts WHERE (SELECT suppress FROM change_state WHERE id=1)=0; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_messages_update",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER retrieval_messages_update AFTER UPDATE ON messages WHEN old.rowid IS NOT new.rowid OR old.chat_jid IS NOT new.chat_jid OR old.chat_name IS NOT new.chat_name OR old.msg_id IS NOT new.msg_id OR old.sender_jid IS NOT new.sender_jid OR old.sender_name IS NOT new.sender_name OR old.ts IS NOT new.ts OR old.from_me IS NOT new.from_me OR old.text IS NOT new.text OR old.display_text IS NOT new.display_text OR old.quoted_msg_id IS NOT new.quoted_msg_id OR old.quoted_sender_jid IS NOT new.quoted_sender_jid OR old.is_forwarded IS NOT new.is_forwarded OR old.forwarding_score IS NOT new.forwarding_score OR old.reaction_to_id IS NOT new.reaction_to_id OR old.reaction_emoji IS NOT new.reaction_emoji OR old.media_type IS NOT new.media_type OR old.media_caption IS NOT new.media_caption OR old.filename IS NOT new.filename OR old.mime_type IS NOT new.mime_type OR old.direct_path IS NOT new.direct_path OR old.media_key IS NOT new.media_key OR old.file_sha256 IS NOT new.file_sha256 OR old.file_enc_sha256 IS NOT new.file_enc_sha256 OR old.file_length IS NOT new.file_length OR old.local_path IS NOT new.local_path OR old.downloaded_at IS NOT new.downloaded_at OR old.media_unavailable_at IS NOT new.media_unavailable_at OR old.revoked IS NOT new.revoked OR old.deleted_for_me IS NOT new.deleted_for_me OR old.deletion_reason IS NOT new.deletion_reason OR old.payload_purged_at IS NOT new.payload_purged_at OR old.edited IS NOT new.edited OR old.buttons IS NOT new.buttons OR (old.deleted_at IS NULL) != (new.deleted_at IS NULL) BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1;\n   INSERT INTO message_changes(recorded_at,operation,chat_jid,msg_id,new_chat_jid,new_msg_id,reason,message_ts)\n   SELECT CAST(strftime('%s','now') AS INTEGER),'identity_move',old.chat_jid,old.msg_id,new.chat_jid,new.msg_id,'identity_normalization',new.ts\n   WHERE (old.chat_jid IS NOT new.chat_jid OR old.msg_id IS NOT new.msg_id) AND (SELECT suppress FROM change_state WHERE id=1)=0;\n   INSERT INTO message_changes(recorded_at,operation,chat_jid,msg_id,reason,message_ts)\n   SELECT CAST(strftime('%s','now') AS INTEGER),CASE WHEN new.deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,new.chat_jid,new.msg_id,CASE WHEN new.payload_purged_at IS NOT NULL THEN 'hard_purge' ELSE COALESCE(new.deletion_reason,'') END,new.ts WHERE (SELECT suppress FROM change_state WHERE id=1)=0 AND old.chat_jid IS new.chat_jid AND old.msg_id IS new.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_messages_delete",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER retrieval_messages_delete AFTER DELETE ON messages BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1;\n   INSERT INTO message_changes(recorded_at,operation,chat_jid,msg_id,reason,message_ts)\n   SELECT CAST(strftime('%s','now') AS INTEGER),'delete',old.chat_jid,old.msg_id,COALESCE(NULLIF(old.deletion_reason,''),'local_removal'),old.ts WHERE (SELECT suppress FROM change_state WHERE id=1)=0; END"
+  },
+  {
+   "type": "trigger",
+   "name": "changes_payload_purge",
+   "tbl_name": "message_payload_purges",
+   "sql": "CREATE TRIGGER changes_payload_purge AFTER INSERT ON message_payload_purges BEGIN\n DELETE FROM message_changes WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id;\n END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_receipts_insert",
+   "tbl_name": "message_receipts",
+   "sql": "CREATE TRIGGER retrieval_message_receipts_insert AFTER INSERT ON message_receipts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_receipts_update",
+   "tbl_name": "message_receipts",
+   "sql": "CREATE TRIGGER retrieval_message_receipts_update AFTER UPDATE ON message_receipts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "retrieval_message_receipts_delete",
+   "tbl_name": "message_receipts",
+   "sql": "CREATE TRIGGER retrieval_message_receipts_delete AFTER DELETE ON message_receipts BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "table",
+   "name": "chat_archive_setting",
+   "tbl_name": "chat_archive_setting",
+   "sql": "CREATE TABLE chat_archive_setting (\n id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, timestamp_ms INTEGER NOT NULL\n)"
+  },
+  {
+   "type": "table",
+   "name": "labels",
+   "tbl_name": "labels",
+   "sql": "CREATE TABLE labels (\n id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, type TEXT NOT NULL,\n order_index INTEGER NOT NULL, active INTEGER NOT NULL, deleted INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_labels_1",
+   "tbl_name": "labels",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "label_associations",
+   "tbl_name": "label_associations",
+   "sql": "CREATE TABLE label_associations (\n label_id TEXT NOT NULL, chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL DEFAULT '',\n labeled INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n PRIMARY KEY(label_id,chat_jid,msg_id))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_label_associations_1",
+   "tbl_name": "label_associations",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "group_member_labels",
+   "tbl_name": "group_member_labels",
+   "sql": "CREATE TABLE group_member_labels (\n group_jid TEXT NOT NULL, user_jid TEXT NOT NULL, label TEXT NOT NULL, label_timestamp INTEGER NOT NULL,\n PRIMARY KEY(group_jid,user_jid))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_group_member_labels_1",
+   "tbl_name": "group_member_labels",
+   "sql": null
+  },
+  {
+   "type": "trigger",
+   "name": "group_member_labels_groups_delete",
+   "tbl_name": "groups",
+   "sql": "CREATE TRIGGER group_member_labels_groups_delete AFTER DELETE ON groups BEGIN\n DELETE FROM group_member_labels WHERE group_jid=old.jid; END"
+  },
+  {
+   "type": "trigger",
+   "name": "group_member_labels_chats_delete",
+   "tbl_name": "chats",
+   "sql": "CREATE TRIGGER group_member_labels_chats_delete AFTER DELETE ON chats BEGIN\n DELETE FROM group_member_labels WHERE group_jid=old.jid; END"
+  },
+  {
+   "type": "table",
+   "name": "message_diagnostics",
+   "tbl_name": "message_diagnostics",
+   "sql": "CREATE TABLE message_diagnostics (\n chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL,observed_at INTEGER NOT NULL,\n PRIMARY KEY(chat_jid,msg_id))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_diagnostics_1",
+   "tbl_name": "message_diagnostics",
+   "sql": null
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_delete",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_diagnostics_delete AFTER DELETE ON messages BEGIN\n DELETE FROM message_diagnostics WHERE chat_jid=old.chat_jid AND msg_id=old.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_resolved_INSERT",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_diagnostics_resolved_INSERT AFTER INSERT ON messages\n WHEN new.deleted_at IS NOT NULL OR new.payload_purged_at IS NOT NULL OR new.revoked!=0 OR new.deleted_for_me!=0\n OR COALESCE(new.text,'')!='' OR COALESCE(new.media_type,'')!=''\n OR COALESCE(new.display_text,'') NOT IN ('','(message)')\n BEGIN DELETE FROM message_diagnostics WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_resolved_UPDATE",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_diagnostics_resolved_UPDATE AFTER UPDATE ON messages\n WHEN new.deleted_at IS NOT NULL OR new.payload_purged_at IS NOT NULL OR new.revoked!=0 OR new.deleted_for_me!=0\n OR COALESCE(new.text,'')!='' OR COALESCE(new.media_type,'')!=''\n OR COALESCE(new.display_text,'') NOT IN ('','(message)')\n BEGIN DELETE FROM message_diagnostics WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_revision_INSERT",
+   "tbl_name": "message_diagnostics",
+   "sql": "CREATE TRIGGER message_diagnostics_revision_INSERT AFTER INSERT ON message_diagnostics BEGIN\n UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_revision_UPDATE",
+   "tbl_name": "message_diagnostics",
+   "sql": "CREATE TRIGGER message_diagnostics_revision_UPDATE AFTER UPDATE ON message_diagnostics BEGIN\n UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_diagnostics_revision_DELETE",
+   "tbl_name": "message_diagnostics",
+   "sql": "CREATE TRIGGER message_diagnostics_revision_DELETE AFTER DELETE ON message_diagnostics BEGIN\n UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "table",
+   "name": "message_mentions",
+   "tbl_name": "message_mentions",
+   "sql": "CREATE TABLE message_mentions (\n chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,jids TEXT NOT NULL,PRIMARY KEY(chat_jid,msg_id))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_mentions_1",
+   "tbl_name": "message_mentions",
+   "sql": null
+  },
+  {
+   "type": "trigger",
+   "name": "message_mentions_delete",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_mentions_delete AFTER DELETE ON messages BEGIN\n DELETE FROM message_mentions WHERE chat_jid=old.chat_jid AND msg_id=old.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_mentions_clear",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_mentions_clear AFTER UPDATE ON messages\n WHEN new.deleted_at IS NOT NULL OR new.payload_purged_at IS NOT NULL OR new.revoked!=0 OR new.deleted_for_me!=0\n OR old.text IS NOT new.text OR old.media_caption IS NOT new.media_caption OR old.display_text IS NOT new.display_text\n BEGIN DELETE FROM message_mentions WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_mentions_revision_INSERT",
+   "tbl_name": "message_mentions",
+   "sql": "CREATE TRIGGER message_mentions_revision_INSERT AFTER INSERT ON message_mentions BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_mentions_revision_UPDATE",
+   "tbl_name": "message_mentions",
+   "sql": "CREATE TRIGGER message_mentions_revision_UPDATE AFTER UPDATE ON message_mentions BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_mentions_revision_DELETE",
+   "tbl_name": "message_mentions",
+   "sql": "CREATE TRIGGER message_mentions_revision_DELETE AFTER DELETE ON message_mentions BEGIN UPDATE retrieval_state SET revision=revision+1 WHERE id=1; END"
+  },
+  {
+   "type": "table",
+   "name": "message_edit_history",
+   "tbl_name": "message_edit_history",
+   "sql": "CREATE TABLE message_edit_history (\n id INTEGER PRIMARY KEY AUTOINCREMENT,chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,\n version_at INTEGER NOT NULL,replaced_at INTEGER NOT NULL,text TEXT NOT NULL,media_caption TEXT NOT NULL,truncated INTEGER NOT NULL)"
+  },
+  {
+   "type": "index",
+   "name": "message_edit_history_key",
+   "tbl_name": "message_edit_history",
+   "sql": "CREATE INDEX message_edit_history_key ON message_edit_history(chat_jid,msg_id,id)"
+  },
+  {
+   "type": "trigger",
+   "name": "message_edit_history_capture",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_edit_history_capture AFTER UPDATE ON messages\n WHEN new.edited!=0 AND old.deleted_at IS NULL AND new.deleted_at IS NULL\n AND old.payload_purged_at IS NULL AND new.payload_purged_at IS NULL\n AND old.revoked=0 AND new.revoked=0 AND old.deleted_for_me=0 AND new.deleted_for_me=0\n AND (old.text IS NOT new.text OR old.media_caption IS NOT new.media_caption)\n AND (SELECT suppress FROM change_state WHERE id=1)=0\n BEGIN\n INSERT INTO message_edit_history(chat_jid,msg_id,version_at,replaced_at,text,media_caption,truncated)\n VALUES(old.chat_jid,old.msg_id,max(old.ts,old.content_ts,old.edited_ts),new.edited_ts,\n substr(COALESCE(old.text,''),1,16384),substr(COALESCE(old.media_caption,''),1,16384),\n length(COALESCE(old.text,''))>16384 OR length(COALESCE(old.media_caption,''))>16384);\n DELETE FROM message_edit_history WHERE chat_jid=old.chat_jid AND msg_id=old.msg_id AND id NOT IN\n (SELECT id FROM message_edit_history WHERE chat_jid=old.chat_jid AND msg_id=old.msg_id ORDER BY id DESC LIMIT 20);\n END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_edit_history_delete",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_edit_history_delete AFTER DELETE ON messages BEGIN\n DELETE FROM message_edit_history WHERE chat_jid=old.chat_jid AND msg_id=old.msg_id; END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_edit_history_purge",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_edit_history_purge AFTER UPDATE ON messages\n WHEN new.deleted_at IS NOT NULL OR new.payload_purged_at IS NOT NULL OR new.revoked!=0 OR new.deleted_for_me!=0\n BEGIN DELETE FROM message_edit_history WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id; END"
+  },
+  {
+   "type": "table",
+   "name": "local_send_intents",
+   "tbl_name": "local_send_intents",
+   "sql": "CREATE TABLE local_send_intents(chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_jid,msg_id))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_local_send_intents_1",
+   "tbl_name": "local_send_intents",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "message_origins",
+   "tbl_name": "message_origins",
+   "sql": "CREATE TABLE message_origins(chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,local_send INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(chat_jid,msg_id))"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_message_origins_1",
+   "tbl_name": "message_origins",
+   "sql": null
+  },
+  {
+   "type": "table",
+   "name": "message_arrivals",
+   "tbl_name": "message_arrivals",
+   "sql": "CREATE TABLE message_arrivals(sequence INTEGER PRIMARY KEY AUTOINCREMENT,chat_jid TEXT NOT NULL,msg_id TEXT NOT NULL,local_send INTEGER NOT NULL,recorded_at INTEGER NOT NULL)"
+  },
+  {
+   "type": "index",
+   "name": "message_arrivals_recorded_at",
+   "tbl_name": "message_arrivals",
+   "sql": "CREATE INDEX message_arrivals_recorded_at ON message_arrivals(recorded_at)"
+  },
+  {
+   "type": "table",
+   "name": "arrival_state",
+   "tbl_name": "arrival_state",
+   "sql": "CREATE TABLE arrival_state(id INTEGER PRIMARY KEY CHECK(id=1),floor INTEGER NOT NULL DEFAULT 0)"
+  },
+  {
+   "type": "trigger",
+   "name": "message_arrival_record",
+   "tbl_name": "messages",
+   "sql": "CREATE TRIGGER message_arrival_record AFTER INSERT ON messages\n WHEN (SELECT suppress FROM change_state WHERE id=1)=0 AND NOT EXISTS(SELECT 1 FROM message_origins WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id)\n BEGIN\n INSERT INTO message_origins VALUES(new.chat_jid,new.msg_id,new.from_me!=0 AND EXISTS(SELECT 1 FROM local_send_intents WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id));\n INSERT INTO message_arrivals(chat_jid,msg_id,local_send,recorded_at) SELECT chat_jid,msg_id,local_send,strftime('%s','now') FROM message_origins WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id;\n DELETE FROM local_send_intents WHERE chat_jid=new.chat_jid AND msg_id=new.msg_id;\n DELETE FROM message_arrivals WHERE recorded_at<=strftime('%s','now')-2592000 OR sequence<=(SELECT max(sequence) FROM message_arrivals)-100000;\n END"
+  },
+  {
+   "type": "trigger",
+   "name": "message_arrival_removed",
+   "tbl_name": "message_arrivals",
+   "sql": "CREATE TRIGGER message_arrival_removed AFTER DELETE ON message_arrivals WHEN (SELECT suppress FROM change_state WHERE id=1)=0 BEGIN UPDATE arrival_state SET floor=max(floor,old.sequence) WHERE id=1; END"
+  },
+  {
+   "type": "table",
+   "name": "app_state_full_sync_broken",
+   "tbl_name": "app_state_full_sync_broken",
+   "sql": "CREATE TABLE app_state_full_sync_broken (\n\t\t\tcollection TEXT PRIMARY KEY,\n\t\t\tmarked_at INTEGER NOT NULL\n\t\t)"
+  },
+  {
+   "type": "index",
+   "name": "sqlite_autoindex_app_state_full_sync_broken_1",
+   "tbl_name": "app_state_full_sync_broken",
+   "sql": null
+  }
+ ],
+ "tables": {
+  "app_state_full_sync_broken": [],
+  "app_state_recovery_intents": [],
+  "arrival_state": [
+   {
+    "floor": 0,
+    "id": 1
+   }
+  ],
+  "call_events": [],
+  "change_state": [
+   {
+    "floor": 0,
+    "id": 1,
+    "retained_count": 0,
+    "suppress": 0
+   }
+  ],
+  "chat_archive_setting": [],
+  "chats": [],
+  "contact_aliases": [],
+  "contact_tags": [],
+  "contacts": [],
+  "group_member_labels": [],
+  "group_participants": [],
+  "groups": [],
+  "label_associations": [],
+  "labels": [],
+  "local_send_intents": [],
+  "message_arrivals": [],
+  "message_changes": [],
+  "message_diagnostics": [],
+  "message_edit_history": [],
+  "message_local_media_aliases": [],
+  "message_locations": [],
+  "message_mentions": [],
+  "message_origins": [],
+  "message_payload_purges": [],
+  "message_receipts": [],
+  "messages": [],
+  "messages_fts": [],
+  "poll_votes": [],
+  "polls": [],
+  "retrieval_state": [
+   {
+    "id": 1,
+    "last_sync_at": null,
+    "revision": 0,
+    "store_id": "33e24c61cdba87d3121dc18f4b790e22"
+   }
+  ],
+  "schema_migrations": [
+   {
+    "applied_at": 1767225600,
+    "name": "core schema",
+    "version": 1
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages display_text column",
+    "version": 2
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages fts",
+    "version": 3
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "groups left_at column",
+    "version": 4
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages forwarded columns",
+    "version": 5
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages reaction columns",
+    "version": 6
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "starred messages",
+    "version": 7
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages revoked column",
+    "version": 8
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages deleted_for_me column",
+    "version": 9
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat state columns",
+    "version": 10
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group hierarchy columns",
+    "version": 11
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "contacts system_name column",
+    "version": 12
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages buttons column",
+    "version": 13
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "polls and poll_votes",
+    "version": 14
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "call events",
+    "version": 15
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages edited columns",
+    "version": 16
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "status messages",
+    "version": 17
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat unread count column",
+    "version": 18
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages quoted columns",
+    "version": 19
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages media_unavailable_at column",
+    "version": 20
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message tombstone metadata",
+    "version": 21
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message local media aliases",
+    "version": 22
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery markers",
+    "version": 23
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery intents",
+    "version": 24
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message locations",
+    "version": 25
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message identity indexes and selective fts updates",
+    "version": 26
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "repair placeholder chat activity",
+    "version": 27
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "unavailable app state keys",
+    "version": 28
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipts",
+    "version": 29
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "retrieval identity, revision and sync state",
+    "version": 30
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "content-free message change journal",
+    "version": 31
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipt retrieval revisions",
+    "version": 32
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered chat auto-unarchive",
+    "version": 33
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message content freshness timestamp",
+    "version": 40
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "observed WhatsApp Lists",
+    "version": 41
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group member labels",
+    "version": 42
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message diagnostics",
+    "version": 43
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered message mentions",
+    "version": 44
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message edit history",
+    "version": 45
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message arrival journal and send provenance",
+    "version": 46
+   }
+  ],
+  "starred": [],
+  "status_messages": [],
+  "unavailable_app_state_keys": []
+ }
+}

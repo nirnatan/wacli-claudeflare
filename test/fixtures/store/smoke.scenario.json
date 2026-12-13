@@ -1,0 +1,8 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","Alice","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"ChatJID":"111@s.whatsapp.net","ChatName":"Alice","MsgID":"M1","SenderJID":"111@s.whatsapp.net","SenderName":"Alice","Timestamp":"2026-01-02T03:04:05Z","FromMe":false,"Text":"hello invoice café"}]},
+ {"method":"UpsertMessage","args":[{"ChatJID":"111@s.whatsapp.net","MsgID":"M2","Timestamp":"2026-01-02T03:05:05Z","FromMe":true,"Text":"second message"}]},
+ {"method":"SearchMessages","args":[{"Query":"cafe invoice","Limit":10}]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","nope"]},
+ {"method":"CountMessages","args":[]}
+]

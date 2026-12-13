@@ -38,6 +38,11 @@ export default defineConfig({
 				resolve: { alias: gatewayAliases },
 				test: { name: 'canary', include: ['test/handshake.test.ts'], testTimeout: 60_000 },
 			},
+			{
+				plugins: [workers()],
+				resolve: { alias: gatewayAliases },
+				test: { name: 'unit-store', include: ['test/store/*.test.ts'], testTimeout: 60_000 },
+			},
 		],
 	},
 })
