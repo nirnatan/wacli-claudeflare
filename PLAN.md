@@ -246,11 +246,11 @@ The schema is one generated creation step, not wacli's 46 historical migrations.
 - [x] Depends on: PR 1.
 - [x] Files: `tools/fixtures/**`, `src/store/**`, `test/store/**`, `test/fixtures/store/**`.
 - [x] Change: the oracle tooling, the generated schema, and the methods from `chats.go`, `contacts.go`, `groups.go`, `messages.go`, `search.go`, `starred.go`, and `unread.go`. Search forces FTS-first.
-- [x] Result: 65 of 135 methods ported. `test/store/methods.ts` lists all 135, with the rest marked `'todo'`.
-- [x] Unit: 32 scenarios with 1,234 oracle calls pass. A parity test fails if the method table drifts from the Go method list. Planted bugs in the upsert rules and in the default page size are caught.
+- [x] Result: 67 of 135 methods ported. `test/store/methods.ts` lists all 135, with the rest marked `'todo'`.
+- [x] Unit: 35 scenarios with 1,370 oracle calls pass. A parity test fails if the method table drifts from the Go method list. Planted bugs in the upsert rules and in the default page size are caught.
 - [ ] Live and perf: not in this slice. The store is not wired into the `Account` object yet.
 
-#### PR 4b: the remaining 70 methods
+#### PR 4b: the remaining 68 methods
 
 - [ ] Depends on: PR 4a.
 - [ ] Change: polls, calls, receipts, read receipts, locations, status messages, media, labels, member labels, mentions, edit history, the change journal, arrivals, retrieval, app state, history coverage, and diagnostics.
@@ -258,6 +258,19 @@ The schema is one generated creation step, not wacli's 46 historical migrations.
 - [ ] Unit: scenarios for every method, including the cases 4a could not reach: receipt counts, diagnostics, local media paths, and the poll and location cascades in `DeleteChat` and `PurgeMessage`.
 - [ ] Live: load a 100,000-message seed into a deployed object. Pass: search returns the fixture's rows.
 - [ ] Perf: metric is search time with a chat filter at 100,000 messages. Baseline measured locally: 0.6 to 1.8 s with wacli's plan. Fails above 100 ms.
+
+Carried from the review of 4a:
+
+- Decide how rows of verbatim SQL are read: by position, like Go's `Scan`, or always through aliases. Then remove keys that are expression text, such as `r.int('COUNT(1)')`.
+- Split `messages-query.ts`, and reuse its query builder in `chats.ts` and `groups.ts`.
+- Name the repeated SQL fragments.
+- Move the params types into their domain files.
+- Mask wall-clock columns when goldens are written, so goldens are deterministic and `tools/` stops importing `test/`.
+- The comparison cannot tell a Go nil slice from an empty one. This matters when JSON output is ported.
+- `ensureSchema` returns as soon as `schema_migrations` exists, so a later schema change needs a version check.
+- `goQuote` escapes less than Go's `%q` for non-printable Unicode.
+- Table dumps cannot tell REAL from INTEGER.
+- Search with the FTS index forced first is unmeasured at 100,000 messages.
 
 ### PR 5: ingest
 
