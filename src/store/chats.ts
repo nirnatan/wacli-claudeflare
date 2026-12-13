@@ -6,7 +6,7 @@ import { boolToInt, daysAgoUnix, fromUnix, likeContains, nullString, trimSpace, 
 const CHAT_COLUMNS = `jid, kind, COALESCE(name,'') AS name, COALESCE(last_message_ts,0) AS last_message_ts, COALESCE(archived,0) AS archived, COALESCE(pinned,0) AS pinned, COALESCE(muted_until,0) AS muted_until, COALESCE(unread,0) AS unread, COALESCE(unread_count,0) AS unread_count`
 
 const chatFromRow = (r: Row): Chat => ({
-	jID: r.string('jid'),
+	jid: r.string('jid'),
 	kind: r.string('kind'),
 	name: r.string('name'),
 	lastMessageTS: fromUnix(r.int('last_message_ts')),

@@ -10,7 +10,7 @@ const ORDER_NAME = `COALESCE(NULLIF(a.alias,''), NULLIF(c.system_name,''), NULLI
 const CONTACT_COLUMNS = `c.jid, COALESCE(c.phone,'') AS phone, ${ALIAS} AS alias, ${SYSTEM} AS system_name, ${BEST_NAME} AS name, c.updated_at`
 
 const contactFromRow = (r: Row): Contact => ({
-	jID: r.string('jid'),
+	jid: r.string('jid'),
 	phone: r.string('phone'),
 	name: r.string('name'),
 	alias: r.string('alias'),
@@ -105,7 +105,7 @@ ON CONFLICT(jid) DO UPDATE SET
 
 function setContactActionName(db: StoreDb, name: ContactActionName, now: number): void {
 	if (name.fullName === '' && name.firstName === '') {
-		db.run('UPDATE contacts SET full_name = NULL, first_name = NULL, updated_at = ? WHERE jid = ?', now, name.jID)
+		db.run('UPDATE contacts SET full_name = NULL, first_name = NULL, updated_at = ? WHERE jid = ?', now, name.jid)
 		return
 	}
 	db.run(
@@ -116,7 +116,7 @@ ON CONFLICT(jid) DO UPDATE SET
     full_name=excluded.full_name,
     first_name=excluded.first_name,
     updated_at=excluded.updated_at`,
-		name.jID,
+		name.jid,
 		nullString(name.phone),
 		nullString(name.fullName),
 		nullString(name.firstName),

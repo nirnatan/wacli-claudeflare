@@ -1,9 +1,9 @@
 // Mirrors wacli's internal/store/types.go and the params structs of the ported files.
-// Property names are Go's field names with the first letter lowercased. time.Time is Date, null for Go's zero
-// time; *time.Time is Date | null; []byte is Uint8Array | null.
+// Property names are tsName (test/store/normalize.ts) of Go's field names: ChatJID is chatJID, JID is jid.
+// time.Time is Date, null for Go's zero time; *time.Time is Date | null; []byte is Uint8Array | null.
 
 export type Chat = {
-	jID: string
+	jid: string
 	kind: string
 	name: string
 	lastMessageTS: Date | null
@@ -15,7 +15,7 @@ export type Chat = {
 }
 
 export type Group = {
-	jID: string
+	jid: string
 	name: string
 	ownerJID: string
 	isParent: boolean
@@ -37,8 +37,8 @@ export type GroupParticipant = {
 export type Button = {
 	type: string
 	displayText: string
-	iD: string
-	uRL: string
+	id: string
+	url: string
 	phoneNumber: string
 	description: string
 	responseType: string
@@ -102,7 +102,7 @@ export type MessageInfo = {
 }
 
 export type Contact = {
-	jID: string
+	jid: string
 	phone: string
 	name: string
 	alias: string
@@ -112,7 +112,7 @@ export type Contact = {
 }
 
 export type ContactActionName = {
-	jID: string
+	jid: string
 	phone: string
 	fullName: string
 	firstName: string

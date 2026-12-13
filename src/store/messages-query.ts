@@ -30,8 +30,8 @@ const timePointer = (sec: number): Date | null => (sec <= 0 ? null : fromUnix(se
 const BUTTON_FIELDS = [
 	['type', 'type'],
 	['display_text', 'displayText'],
-	['id', 'iD'],
-	['url', 'uRL'],
+	['id', 'id'],
+	['url', 'url'],
 	['phone_number', 'phoneNumber'],
 	['description', 'description'],
 	['response_type', 'responseType'],
@@ -71,8 +71,8 @@ function parseButtons(text: string): Button[] | null {
 		return {
 			type: str('type'),
 			displayText: str('display_text'),
-			iD: str('id'),
-			uRL: str('url'),
+			id: str('id'),
+			url: str('url'),
 			phoneNumber: str('phone_number'),
 			description: str('description'),
 			responseType: str('response_type'),

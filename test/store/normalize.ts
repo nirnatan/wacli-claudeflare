@@ -1,14 +1,14 @@
 // The differential runner's normalization rules. This list is the whole of it; add to it only after reading the
 // Go code and confirming the two values mean the same thing.
 //
-//  1. Keys: the oracle emits Go field names; TypeScript lowercases the first letter (ChatJID -> chatJID).
+//  1. Keys: the oracle emits Go field names and TypeScript uses tsName of each (ChatJID -> chatJID, JID -> jid).
 //  2. Time: Go time.Time arrives as RFC3339 text and TypeScript has Date | null. Go's zero time
 //     (0001-01-01T00:00:00Z) equals null; every other time is compared as whole-second UTC text.
 //  3. Slices: a Go nil slice (null) equals an empty array, so empty arrays collapse to null on both sides.
 //  4. Bytes: Go []byte arrives as base64 text; Uint8Array is encoded the same way.
 //  5. Maps: a TypeScript Map equals a Go map, compared as an object.
-//  6. Arguments, the other way: object keys get a lowercase first letter (Go's decoder matches field names
-//     case-insensitively, so scenarios may use either); RFC3339 strings in scenario args become Date (zero time becomes null), and the
+//  6. Arguments, the other way: object keys become tsName of the key (Go's decoder matches field names
+//     case-insensitively, so scenarios may use Go's name or the TypeScript one); RFC3339 strings in scenario args become Date (zero time becomes null), and the
 //     keys mediaKey, fileSHA256 and fileEncSHA256 hold base64 that becomes a Uint8Array. Scenario text must never
 //     be a bare RFC3339 timestamp.
 //  8. Wall-clock columns: see WALL_CLOCK_COLUMNS. In those columns a golden value within a day of the oracle's
@@ -20,7 +20,12 @@ const ZERO_TIME = '0001-01-01T00:00:00Z'
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 const BYTE_KEYS = new Set(['mediaKey', 'fileSHA256', 'fileEncSHA256'])
 
-const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
+/** A Go field name as a TypeScript property: a leading initialism lowercases as a unit (JID -> jid, JIDType -> jidType), otherwise the first letter does (ChatJID -> chatJID). */
+export function tsName(goName: string): string {
+	const capitals = /^[A-Z]+/.exec(goName)?.[0].length ?? 0
+	const head = capitals === goName.length || capitals <= 1 ? Math.max(capitals, 1) : capitals - 1 // in JIDType the T starts the next word
+	return goName.slice(0, head).toLowerCase() + goName.slice(head)
+}
 
 const toBase64 = (bytes: Uint8Array): string => {
 	let s = ''
@@ -40,7 +45,7 @@ export function canonGo(value: unknown): unknown {
 	}
 	if (Array.isArray(value)) return value.length === 0 ? null : value.map(canonGo)
 	if (value !== null && typeof value === 'object') {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [lowerFirst(k), canonGo(v)]))
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [tsName(k), canonGo(v)]))
 	}
 	return value
 }
@@ -66,7 +71,7 @@ export function reviveArg(value: unknown, key = ''): unknown {
 	}
 	if (Array.isArray(value)) return value.map((v) => reviveArg(v, key))
 	if (value !== null && typeof value === 'object') {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [lowerFirst(k), reviveArg(v, lowerFirst(k))]))
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [tsName(k), reviveArg(v, tsName(k))]))
 	}
 	return value
 }

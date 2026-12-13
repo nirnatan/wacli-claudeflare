@@ -12,7 +12,7 @@
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"E","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T04:03:00Z","text":"edit one late","edited":true}]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"E","senderJID":"999@s.whatsapp.net","timestamp":"2026-01-02T04:00:00Z","text":"original replay"}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","E"]},
- {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[{"type":"reply","iD":"b1","description":"<a & b> x"},{"type":"url","uRL":"https://x.test/?a=1&b=2","index":2},{"type":"call"}]}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[{"type":"reply","ID":"b1","description":"<a & b> x"},{"type":"url","URL":"https://x.test/?a=1&b=2","index":2},{"type":"call"}]}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","BT"]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT","timestamp":"2026-01-02T05:00:00Z","text":"pick","buttons":[]}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","BT"]},
@@ -26,7 +26,7 @@
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"U","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T08:30:00Z","text":"same"}]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"U2","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T08:00:00Z","text":"same"}]},
  {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"U2","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T08:30:00Z","text":"changed"}]},
- {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT2","timestamp":"2026-01-02T05:00:00Z","text":"keep","buttons":[{"type":"reply","iD":"<id>","description":"tab\there \"q\" \\ \u2029 é 😀","index":-1}]}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"BT2","timestamp":"2026-01-02T05:00:00Z","text":"keep","buttons":[{"type":"reply","ID":"<id>","description":"tab\there \"q\" \\ \u2029 é 😀","index":-1}]}]},
  {"method":"GetMessage","args":["111@s.whatsapp.net","BT2"]},
  {"method":"ListMessages","args":[{"chatJID":"111@s.whatsapp.net","limit":100,"asc":true}]},
  {"method":"UpsertMessage","args":[{"chatJID":"222@s.whatsapp.net","msgID":"NOCHAT","timestamp":"2026-01-02T09:00:00Z","text":"no chat row"}]},

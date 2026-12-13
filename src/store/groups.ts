@@ -27,7 +27,7 @@ ON CONFLICT(jid) DO UPDATE SET
 const GROUP_SELECT = `SELECT jid, COALESCE(name,'') AS name, COALESCE(owner_jid,'') AS owner_jid, is_parent, COALESCE(linked_parent_jid,'') AS linked_parent_jid, COALESCE(created_ts,0) AS created_ts, COALESCE(left_at,0) AS left_at, updated_at`
 
 const toGroup = (r: Row): Group => ({
-	jID: r.string('jid'),
+	jid: r.string('jid'),
 	name: r.string('name'),
 	ownerJID: r.string('owner_jid'),
 	isParent: r.int('is_parent') !== 0,

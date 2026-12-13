@@ -186,7 +186,7 @@ func check(err error) {
 }
 
 // goShape renders a return value keyed by Go field names, ignoring json tags, so the TypeScript side
-// only has to lowercase the first letter of each key. Unexported fields are dropped.
+// only has to map each key through tsName in test/store/normalize.ts. Unexported fields are dropped.
 func goShape(v reflect.Value) any {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
