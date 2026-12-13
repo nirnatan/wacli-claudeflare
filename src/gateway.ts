@@ -40,7 +40,7 @@ export default {
 		}
 		if (request.method === 'GET' && pathname === '/internal/handshake') {
 			const result = await env.ACCOUNT.getByName(DEFAULT_ACCOUNT).handshake()
-			return Response.json(result, { status: result.ok ? 200 : 502 })
+			return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })
 		}
 		const route = request.method === 'POST' ? COMMAND_ROUTE.exec(pathname) : null
 		const [, account, name] = route ?? []

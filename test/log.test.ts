@@ -5,7 +5,7 @@ import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineCommand } from '../src/commands/define'
 import type { Account } from '../src/gateway'
-import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pageLine, pairingLine, redact, sessionLog } from '../src/log'
+import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pageLine, pairingKeyLine, pairingLine, redact, sessionLog } from '../src/log'
 import type { LogLine } from '../src/log'
 import { SETTLE_MS } from '../src/wa/connection'
 import type { ConnectionEnded } from '../src/wa/connection'
@@ -100,6 +100,9 @@ describe('log', () => {
 		['a linked pairing', pairingLine('a', { type: 'pairing', method: 'code', durationMs: 1 }), 'log'],
 		['a failed connection', connectLine('a', { type: 'ended', openedBy: 'status', ending: 'failed', durationMs: 1, message: 'm' }), 'error'],
 		['a page error', pageLine('m'), 'error'],
+		['a pairing key that matched', pairingKeyLine('a', { ok: true, ms: 1, capped: true }), 'log'],
+		['a pairing key that failed', pairingKeyLine('a', { ok: false, ms: 1, capped: true, error: 'm' }), 'error'],
+		['a pairing key check that failed before it ran', pairingKeyLine('a', { ok: false, error: 'm' }), 'error'],
 	] as const)('writes %s at level %s', (_case, line, method) => {
 		const lines = captureLogs()
 		log(line)
@@ -262,13 +265,15 @@ describe('the account name', () => {
 	})
 })
 
-describe('handshake line', () => {
+describe('handshake lines', () => {
+	const pairingKeyOk = (account: string) => ({ kind: 'pairingKey', account, capped: true, durationMs: expect.any(Number), outcome: 'ok' })
+
 	it('logs an ok connect line opened by handshake when a pairing ref arrives', async () => {
 		const wa = new FakeWhatsApp()
 		await useFake('hs-ok', wa, (socket) => later(() => socket.offerQr('ref-1')))
 		const lines = captureLogs()
 		expect((await env.ACCOUNT.getByName('hs-ok').handshake()).ok).toBe(true)
-		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'cancelled', account: 'hs-ok', outcome: 'ok', durationMs: expect.any(Number) }])
+		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'cancelled', account: 'hs-ok', outcome: 'ok', durationMs: expect.any(Number) }, pairingKeyOk('hs-ok')])
 	})
 
 	it('logs a failed line when the version cannot be fetched', async () => {
@@ -277,8 +282,8 @@ describe('handshake line', () => {
 		await useFake('hs-fail', wa)
 		const lines = captureLogs()
 		expect((await env.ACCOUNT.getByName('hs-fail').handshake()).ok).toBe(false)
-		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'failed', account: 'hs-fail', outcome: 'error', durationMs: expect.any(Number), error: { code: 'failed', message: 'sw.js unavailable' } }])
-		expect(lines.methods).toEqual(['error'])
+		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'failed', account: 'hs-fail', outcome: 'error', durationMs: expect.any(Number), error: { code: 'failed', message: 'sw.js unavailable' } }, pairingKeyOk('hs-fail')])
+		expect(lines.methods).toEqual(['error', 'log'])
 	})
 
 	it('logs a timeout when no pairing ref comes in time', () =>
@@ -291,7 +296,7 @@ describe('handshake line', () => {
 				await flush()
 				await vi.advanceTimersByTimeAsync(25_000)
 				await probe
-				expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'timeout', account: 'hs-slow', outcome: 'error', durationMs: 25_000, error: { code: 'timeout', message: 'no pairing ref within 25000 ms' } }])
+				expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'timeout', account: 'hs-slow', outcome: 'error', durationMs: 25_000, error: { code: 'timeout', message: 'no pairing ref within 25000 ms' } }, pairingKeyOk('hs-slow')])
 			} finally {
 				vi.useRealTimers()
 			}

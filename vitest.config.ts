@@ -42,13 +42,14 @@ export default defineConfig({
 					name: 'unit-gateway',
 					include: ['test/**/*.test.ts'],
 					exclude: ['test/store/**', 'test/ws-shim.test.ts', 'test/handshake.test.ts'],
+					setupFiles: ['./test/production-limits.ts'],
 					testTimeout: 30_000, // the first request cold-starts the Worker
 				},
 			},
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'canary', include: ['test/handshake.test.ts'], testTimeout: 60_000 },
+				test: { name: 'canary', include: ['test/handshake.test.ts'], setupFiles: ['./test/production-limits.ts'], testTimeout: 60_000 },
 			},
 			{
 				plugins: [workers()],

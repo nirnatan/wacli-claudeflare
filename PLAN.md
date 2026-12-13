@@ -555,6 +555,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [x] API changes: `auth.status` reports a pairing in progress as `pairing: { stage: 'requesting', method } | { stage: 'offered', offer } | { stage: 'linking' }`. `auth.start` strips spaces, parentheses, dots, hyphens and a leading `+` from `phone`, then requires 7 to 15 digits. `Account.execute` returns a result typed by the command name.
 - [x] Unit: sign-in, cookie expiry and tampering, rotated token, the CSRF matrix with the headers browsers send, every page state, cancel at each waiting stage and not after acceptance, a rejected command call, a QR too long to draw, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation in the schema, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
 - [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
+- [x] Fix: the code flow failed in production on 2026-12-13 with `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).` (HTTP 502, `upstream`). Cloudflare's edge caps PBKDF2 at 100,000 iterations and Baileys' pairing-code key needs 131,072. `src/wa/pbkdf2-shim.ts` fixes it, see "Baileys on workerd" in `AGENTS.md`. The live check with a real phone is still open.
 
 ### PR 2c: service mode
 
@@ -570,9 +571,9 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [x] Depends on: PR 2c.
 - [x] Files: `src/log.ts`, `src/account.ts`, `src/account-name.ts`, `src/wa/connection.ts`, `src/wa/session.ts`, `src/ui/handler.ts`, `.oxlintrc.json`, `scripts/lint-config.test.mjs`, `test/log.test.ts`, `test/helpers.ts`.
 - [x] Change: the shared log helper from [Logging](#logging). `Account.execute` logs every command. `Connection` reports every connection attempt and `Session` every pairing, and the `Account` logs both. Only `src/log.ts` writes to the console.
-- [ ] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration. Not shown until the live check below.
+- [x] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration. Shown on production on 2026-12-13, see the live check below.
 - [x] Unit: the exact fields and level of every kind and ending, durations on the fake clock, a command that throws still logs once, a line that cannot be written leaves the command's result unchanged, the redaction table, 100,000 characters redacted under 20 ms, and planted secrets kept out of every line on success and failure paths. Three leaks were planted one at a time, and tests failed for each: parameters appended to an error message, `redact` skipped, the result attached to ok lines.
-- [ ] Live: deploy, call `auth.status` with and without `connect: true`, and call it with a bad parameter. Pass: three lines in Workers Logs with the right outcomes and durations.
+- [x] Live: deploy, call `auth.status` with and without `connect: true`, and call it with a bad parameter. Pass: three lines in Workers Logs with the right outcomes and durations. Result on production on 2026-12-13: `command`, `connect` and `pairing` lines appeared in `wrangler tail`, successes at log level and an upstream failure at error level. That failure was `auth.start` with `method: code`: `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).`. PR 2b records its fix.
 - [x] Perf: none. `skip: one console call per run`. `redact` reads at most 1,000 characters: 100,000 characters took about 0.02 ms in Node 22 on 2026-12-13, where the first version took 1.6 s for 64,000.
 
 ### PR 3: remove the wacli port
