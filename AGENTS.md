@@ -98,6 +98,13 @@ A bump of Baileys reruns all three. The canary test catches a broken patch or a 
 - `logout()` only waits for the unlink request to be sent. It does not wait for WhatsApp to confirm. The session reports that as `unlink: 'requested'`, not `'confirmed'`.
 - `shouldSyncHistoryMessage` returns `false` for now. A device paired today gets no message history and no LID mappings. It must be unlinked and paired again after the ingest pull request lands.
 
+**Connection facts the sync depends on.** The service does not hold a socket open. It connects on a schedule and on demand, drains what WhatsApp queued, and disconnects (`PLAN.md`, PR 3). These were read from Baileys' source by two independent readers on 2026-12-13.
+
+- `connection.update` with `receivedPendingNotifications` means the server finished sending the offline queue. It does not mean Baileys finished processing it. Queued nodes are processed afterwards, ten at a time, and processing stops when the socket closes (`lib/Utils/offline-node-processor.js`).
+- Baileys sends the receipt for an incoming message before it emits the message event, and it emits through a buffer. `end()` destroys that buffer without flushing it. Inferred: a close or a deploy in that window drops a message that WhatsApp already counts as delivered. Do not close a connection right after the flag.
+- Baileys asks for one offline batch of 100. Whether the server sends the rest of a longer queue unprompted is unverified.
+- A pending timer keeps a Durable Object in memory and billed. Check that no timer outlives `end()`.
+
 **Session rules that came from review findings.** Each one was a real defect with a test that now guards it.
 
 - Never wipe linked credentials because an unlink failed. `AuthStore.reset(next, reason)` takes the reason for the wipe. For `'not_linked'` it throws, inside the same transaction, if the stored credentials belong to a linked device.
