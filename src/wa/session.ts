@@ -299,6 +299,11 @@ export class Session {
 	// Never-paired credentials are useless, and a leftover `me` would make the next attempt log in instead of pairing.
 	#abandonPairing(reason: string): void {
 		if (this.#state.kind !== 'pairing') return
+		const stored = this.#auth.loadCreds()
+		if (stored?.account && stored.me?.id) {
+			this.#apply({ type: 'paired', jid: stored.me.id, at: Date.now() }) // WhatsApp already linked the device; wiping now would orphan it on the phone
+			return
+		}
 		this.#state = transition(this.#state, { type: 'pairing_failed', reason, at: Date.now() })
 		this.#auth.clear()
 		this.#auth.saveState(this.#state)
