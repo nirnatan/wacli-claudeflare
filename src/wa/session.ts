@@ -103,7 +103,7 @@ export class Session {
 			pairing.ready.reject(new SessionError('conflict', 'pairing cancelled by logout'))
 		}
 		const jid = this.#linkedJid()
-		if (jid && this.#state.kind === 'pairing') this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device
+		if (jid && pairing) this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device
 		const unlink = jid ? await this.#unlink(force) : 'not_linked'
 		this.#connection.end()
 		this.#apply({ type: 'logout_completed' }, { wipe: true })

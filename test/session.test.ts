@@ -280,6 +280,19 @@ describe('logout of a linked device', () => {
 			expect(auth.loadCreds()).toBeNull()
 		}, asPaired))
 
+	it('unlinks a device the phone accepted while the connection restarts', () =>
+		withSession(async (harness) => {
+			await pairByQr(harness)
+			const { session, auth, wa } = harness
+			const result = session.logout({ force: false })
+			await flush()
+			wa.last.open()
+			expect(await result).toEqual({ state: { kind: 'unpaired' }, unlink: 'confirmed' })
+			expect(wa.sockets).toHaveLength(2)
+			expect(wa.last.calls).toContain('logout')
+			expect(auth.loadCreds()).toBeNull()
+		}))
+
 	it('keeps a device the phone accepted while the connection restarts', () =>
 		withSession(async (harness) => {
 			const { session, auth, wa } = harness
