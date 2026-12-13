@@ -7,7 +7,7 @@ const path = (relative: string) => resolve(import.meta.dirname, relative)
 const workers = () =>
 	cloudflareTest({
 		wrangler: { configPath: './wrangler.jsonc' },
-		miniflare: { bindings: { API_TOKEN: 'test-token' } },
+		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only' } }, // pinned, so switching the deploy's mode in wrangler.jsonc leaves the tests as they are
 	})
 
 // The pool ignores wrangler's `alias`, so projects that load the gateway repeat it here.
