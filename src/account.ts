@@ -6,7 +6,7 @@ import type { CommandName } from './commands/registry'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
-import { SessionError } from './wa/errors'
+import { describeError, SessionError } from './wa/errors'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
 import type { CreateSocket } from './wa/socket-options'
@@ -32,7 +32,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		} catch (err) {
 			if (err instanceof ParamsError) return { ok: false, code: 'params', error: err.message }
 			if (err instanceof SessionError) return { ok: false, code: err.code, error: err.message }
-			console.error('command failed', name, err instanceof Error ? err.message : 'unknown error')
+			console.error('command failed', name, describeError(err))
 			return { ok: false, code: 'internal', error: 'internal error' }
 		}
 	}

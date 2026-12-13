@@ -2,7 +2,7 @@ import { initAuthCreds } from 'baileys'
 import type { SignalDataTypeMap, SignalKeyStore, WAVersion } from 'baileys'
 import { withTimeout } from './connection'
 import { describeError } from './errors'
-import { createWaSocket, endSocket } from './socket-options'
+import { endSocket } from './socket-options'
 import type { CreateSocket } from './socket-options'
 
 export type HandshakeResult =
@@ -32,7 +32,7 @@ function memoryKeyStore(): SignalKeyStore {
 	}
 }
 
-export async function probeHandshake(timeoutMs: number, createSocket: CreateSocket = createWaSocket): Promise<HandshakeResult> {
+export async function probeHandshake(timeoutMs: number, createSocket: CreateSocket): Promise<HandshakeResult> {
 	const startedAt = Date.now()
 	const fail = (stage: 'version' | 'socket' | 'closed' | 'timeout', error: string): HandshakeResult => ({
 		ok: false,

@@ -33,7 +33,7 @@ describe('gateway auth', () => {
 
 describe('gateway without a configured token', () => {
 	it('refuses every request rather than accepting an empty token', async () => {
-		const res = await gateway.fetch(new Request('https://example.test/v1/version', { headers: { Authorization: 'Bearer ' } }), { ...env, API_TOKEN: '' }, {} as ExecutionContext)
+		const res = await gateway.fetch(new Request('https://example.test/v1/version', { headers: { Authorization: 'Bearer ' } }), { ...env, API_TOKEN: '' })
 		expect(res.status).toBe(500)
 		expect(await res.json()).toEqual({ error: 'server misconfigured' })
 	})
