@@ -1,8 +1,7 @@
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailureCode } from '../commands/define'
 import type { Offer, PairingStage, StatusResult, Unlink } from '../wa/session'
-import { SERVICE_MODE_LABEL, SERVICE_MODE_MEANING } from '../service-mode'
-import type { ServiceMode } from '../service-mode'
+import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
@@ -186,9 +185,21 @@ const accountBody = (account: string, status: StatusResult, retry?: StartRetry):
 	}
 }
 
-const modeNote = (mode: ServiceMode): Markup => html`<p class="muted"><strong>${SERVICE_MODE_LABEL[mode]}.</strong> ${SERVICE_MODE_MEANING[mode]}</p>`
+const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
+	'read-only': {
+		label: 'Read only',
+		meaning: 'This service receives and stores messages and answers queries. It sends no messages and changes nothing on WhatsApp. While it is connected, WhatsApp is told that incoming messages were delivered to this device, so senders may see them as delivered.',
+	},
+	'read-send': {
+		label: 'Read and send',
+		meaning: 'This service receives and stores messages, answers queries, and may also send on WhatsApp.',
+	},
+}
 
-export const accountPage = (account: string, status: StatusResult, mode: ServiceMode, retry?: StartRetry): Markup => {
+const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
+<p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
+
+export const accountPage = (account: string, status: StatusResult, mode: ServiceModeSetting, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
 	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${body}${switchForm(account)}`, refresh }, true)
 }

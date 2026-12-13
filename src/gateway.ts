@@ -1,7 +1,7 @@
 import { Account } from './account'
 import { isCommandName } from './commands/registry'
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
-import { parseServiceMode } from './service-mode'
+import { readServiceMode } from './service-mode'
 import { HTTP_STATUS, tokenMatches } from './http'
 import { handleUi } from './ui/handler'
 
@@ -35,7 +35,8 @@ export default {
 		}
 
 		if (request.method === 'GET' && pathname === '/v1/version') {
-			return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode: parseServiceMode(env.SERVICE_MODE) })
+			const { mode, unrecognized } = readServiceMode(env)
+			return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized })
 		}
 		if (request.method === 'GET' && pathname === '/internal/handshake') {
 			const result = await env.ACCOUNT.getByName(DEFAULT_ACCOUNT).handshake()

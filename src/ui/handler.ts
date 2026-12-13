@@ -1,7 +1,8 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput, CommandResult } from '../commands/registry'
-import { parseServiceMode } from '../service-mode'
+import { readServiceMode } from '../service-mode'
+import type { ServiceModeSetting } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
 import { describeError } from '../wa/errors'
 import type { StatusResult } from '../wa/session'
@@ -20,6 +21,7 @@ const SECURITY_HEADERS = {
 
 interface Context {
 	readonly env: Env
+	readonly mode: ServiceModeSetting
 	readonly account: string // the validated name from the path; empty on routes without one
 	readonly form: URLSearchParams
 	readonly query: URLSearchParams
@@ -70,7 +72,7 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 	if (failure.code !== 'params') return commandFailed(context.account, failure)
 	const status = await runCommand(context.env, context.account, 'auth.status', {})
 	if (!status.ok) return commandFailed(context.account, status)
-	return reply(400, accountPage(context.account, status.value, parseServiceMode(context.env.SERVICE_MODE), { error: failure.error, phone: context.form.get('phone') ?? '' }))
+	return reply(400, accountPage(context.account, status.value, context.mode, { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
@@ -105,7 +107,7 @@ const ROUTES: Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ({}), ({ account, env }, status) => reply(200, accountPage(account, status, parseServiceMode(env.SERVICE_MODE)))),
+		handle: onCommand('auth.status', () => ({}), ({ account, mode }, status) => reply(200, accountPage(account, status, mode))),
 	},
 	{
 		method: 'POST',
@@ -155,7 +157,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	const account = route.pattern.exec(url.pathname)?.[1] ?? ''
 	if (account !== '' && !ACCOUNT_NAME.test(account)) return reply(400, invalidAccountPage(account))
 	const form = new URLSearchParams(posting ? await request.text() : '')
-	return route.handle({ env, account, form, query: url.searchParams, signedIn, now })
+	return route.handle({ env, mode: readServiceMode(env), account, form, query: url.searchParams, signedIn, now })
 }
 
 /** Every /ui response passes here, so each one carries the security headers and no error escapes as a bare 500. */

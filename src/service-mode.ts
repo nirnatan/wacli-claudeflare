@@ -1,11 +1,17 @@
-export type ServiceMode = 'read-only' | 'read-send'
+export const SERVICE_MODES = ['read-only', 'read-send'] as const
 
-/** The one place a raw deploy setting becomes a mode. Anything that is not exactly "read-send" is read-only, so a typo cannot switch sending on. */
-export const parseServiceMode = (raw: unknown): ServiceMode => (raw === 'read-send' ? 'read-send' : 'read-only')
+export type ServiceMode = (typeof SERVICE_MODES)[number]
 
-export const SERVICE_MODE_LABEL: Record<ServiceMode, string> = { 'read-only': 'Read only', 'read-send': 'Read and send' }
+export interface ServiceModeSetting {
+	readonly mode: ServiceMode
+	readonly unrecognized?: string // the raw value, when one is set and it is neither mode
+}
 
-export const SERVICE_MODE_MEANING: Record<ServiceMode, string> = {
-	'read-only': 'This service receives and stores messages and answers queries. It sends nothing to WhatsApp.',
-	'read-send': 'This service receives and stores messages, answers queries, and may also send on WhatsApp.',
+const isServiceMode = (raw: unknown): raw is ServiceMode => SERVICE_MODES.some((mode) => mode === raw)
+
+/** The only reader of `env.SERVICE_MODE`. Anything but exactly "read-send" is read-only, so a typo cannot switch sending on. */
+export function readServiceMode(env: Env): ServiceModeSetting {
+	const raw: unknown = env.SERVICE_MODE
+	if (isServiceMode(raw)) return { mode: raw }
+	return raw === undefined ? { mode: 'read-only' } : { mode: 'read-only', unrecognized: typeof raw === 'string' ? raw : JSON.stringify(raw) }
 }

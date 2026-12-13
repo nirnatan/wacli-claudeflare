@@ -1,4 +1,5 @@
 import { authCommands } from './auth'
+import { CommandError } from './define'
 import type { Command, CommandFailure } from './define'
 
 const defined = { ...authCommands } satisfies Record<string, Command>
@@ -12,4 +13,7 @@ const commands: { [N in CommandName]: Command<Defined[N]['params'], CommandOutpu
 
 export const isCommandName = (name: string): name is CommandName => Object.hasOwn(commands, name)
 
-export const commandNamed = <N extends CommandName>(name: N): Command<Defined[N]['params'], CommandOutput<N>> => commands[name]
+export function commandNamed<N extends CommandName>(name: N): Command<Defined[N]['params'], CommandOutput<N>> {
+	if (!isCommandName(name)) throw new CommandError('params', `there is no command named ${JSON.stringify(name)}`) // RPC does not check the type: a caller can send "constructor"
+	return commands[name]
+}
