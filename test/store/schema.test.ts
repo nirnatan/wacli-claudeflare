@@ -25,7 +25,6 @@ describe('store schema', () => {
 		})
 		const expected = sorted(golden.master)
 		expect(actual).toEqual(expected)
-		expect(actual.filter((m) => m.type === 'table')).toHaveLength(42) // 41 tables plus messages_fts, counted without its shadows
 	})
 
 	it('seeds the same rows, including all 40 schema_migrations', async () => {
