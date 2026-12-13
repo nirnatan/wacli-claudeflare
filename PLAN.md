@@ -595,7 +595,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 	- Not adopted: `useMultiFileAuthState` for the handshake's key store, because its module-level `fileLocks` map grows with every call.
 - [x] Kept, with the reason: the table is now in `AGENTS.md`, "Baileys first".
 - [x] Unit: the existing tests pass unchanged. New tests render the page for a device JID, an agent JID (`user_agent:device`), a LID and a string that is not a JID. Only the agent form differs from the old split, so that case is the one that guards the change. Coverage is 100%.
-- [ ] Live: none. Record `skip: two local helpers`. The Preview build passes.
+- [x] Live: on the pull request's Preview (Free plan, 2026-12-13), `auth.start` with `method: 'qr'` returned a QR through the changed `Connection`, `auth.logout` cancelled it (`unlink: 'not_linked'`), and `GET /internal/handshake` passed with `pairingKey.ok: true`. No phone scanned the code.
 - [x] Perf: none. Record `skip: same calls, same paths`.
 
 ### PR 4: REST routes, auth commands moved
