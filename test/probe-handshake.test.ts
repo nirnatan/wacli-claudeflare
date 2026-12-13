@@ -4,12 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { probeHandshake } from '../src/wa/handshake'
 import type { CreateSocket } from '../src/wa/socket-options'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
+import { flush } from './helpers'
 
 const TIMEOUT_MS = 5_000
-
-const flush = async () => {
-	for (let i = 0; i < 20; i++) await Promise.resolve()
-}
 
 beforeEach(() => {
 	vi.useFakeTimers()

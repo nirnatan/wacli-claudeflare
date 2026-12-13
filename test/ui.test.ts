@@ -1,23 +1,16 @@
 import { env, exports } from 'cloudflare:workers'
-import { initAuthCreds } from 'baileys'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandName, CommandResult } from '../src/commands/registry'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, later, seedAccount, useFake } from './helpers'
+import { api, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
 
-const JID = '15550001111:7@s.whatsapp.net'
 const PHONE = '15550001111'
+const PAIRED_AT = Date.UTC(2026, 11, 13, 10, 30)
 const text = async (res: Response) => res.text()
 
 // the shape of a real WhatsApp QR: a ref, then three base64 keys, about 280 characters
 const REAL_QR = `2@${'r'.repeat(140)},${'n'.repeat(43)}=,${'i'.repeat(43)}=,${'a'.repeat(43)}=`
-
-const seedPaired = (name: string, jid = JID) =>
-	seedAccount(name, (store) => {
-		store.saveCreds({ ...initAuthCreds(), me: { id: jid }, account: { details: new Uint8Array([1]) } })
-		store.saveState({ kind: 'paired', jid, pairedAt: Date.UTC(2026, 11, 13, 10, 30) })
-	})
 
 /** An env whose account object answers every command with `answer`, as a Durable Object that was reset or is overloaded would. */
 const withAccount = (answer: (name: CommandName) => Promise<CommandResult<CommandName>>): Env => ({
@@ -323,7 +316,7 @@ describe('QR pairing', () => {
 describe('cancel', () => {
 	it('leaves a device that already linked alone, as a stale page would ask', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-cancel-paired')
+		await seedPaired('ui-cancel-paired', JID, PAIRED_AT)
 		await useFake('ui-cancel-paired', wa)
 		const cookie = await signIn()
 		const res = await post('/ui/accounts/ui-cancel-paired/cancel', cookie)
@@ -502,7 +495,7 @@ describe('pairing by code', () => {
 
 describe('command failures render as pages', () => {
 	it('answers 409 when the account is already paired', async () => {
-		await seedPaired('ui-conflict')
+		await seedPaired('ui-conflict', JID, PAIRED_AT)
 		const res = await post('/ui/accounts/ui-conflict/start', await signIn(), { method: 'qr' })
 		expect(res.status).toBe(409)
 		const page = await readPage(res)
@@ -538,7 +531,7 @@ describe('command failures render as pages', () => {
 describe('paired account', () => {
 	it('checks the connection', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-connect')
+		await seedPaired('ui-connect', JID, PAIRED_AT)
 		await useFake('ui-connect', wa, (socket) => later(() => socket.open()))
 		const res = await post('/ui/accounts/ui-connect/connect', await signIn())
 		expect(res.status).toBe(200)
@@ -548,7 +541,7 @@ describe('paired account', () => {
 	it('reports a session WhatsApp did not accept', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-refused')
+		await seedPaired('ui-refused', JID, PAIRED_AT)
 		await useFake('ui-refused', wa)
 		expect(await text(await post('/ui/accounts/ui-refused/connect', await signIn()))).toContain('did not accept the stored session')
 	})
@@ -559,7 +552,7 @@ describe('paired account', () => {
 
 	it('says an unlink was requested', async () => {
 		const wa = new FakeWhatsApp()
-		await seedPaired('ui-requested')
+		await seedPaired('ui-requested', JID, PAIRED_AT)
 		await useFake('ui-requested', wa, (socket) => later(() => socket.open()))
 		const res = await post('/ui/accounts/ui-requested/logout', await signIn())
 		expect(res.status).toBe(200)
@@ -570,7 +563,7 @@ describe('paired account', () => {
 	it('keeps the device and says what to do when WhatsApp cannot be reached', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-keep')
+		await seedPaired('ui-keep', JID, PAIRED_AT)
 		await useFake('ui-keep', wa)
 		const cookie = await signIn()
 		const res = await post('/ui/accounts/ui-keep/logout', cookie)
@@ -582,7 +575,7 @@ describe('paired account', () => {
 	it('deletes locally only when forced', async () => {
 		const wa = new FakeWhatsApp()
 		wa.fetchVersion = fail('offline')
-		await seedPaired('ui-forced')
+		await seedPaired('ui-forced', JID, PAIRED_AT)
 		await useFake('ui-forced', wa)
 		const res = await post('/ui/accounts/ui-forced/logout', await signIn(), { force: 'on' })
 		expect(res.status).toBe(200)
@@ -619,7 +612,7 @@ describe('escaping', () => {
 
 	it('escapes a revoke reason and a linked number that WhatsApp or storage supplied', async () => {
 		await seedAccount('ui-xss-revoked', (store) => store.saveState({ kind: 'revoked', reason: XSS, revokedAt: 1 }))
-		await seedPaired('ui-xss-paired', `${XSS}@s.whatsapp.net`)
+		await seedPaired('ui-xss-paired', `${XSS}@s.whatsapp.net`, PAIRED_AT)
 		const cookie = await signIn()
 		for (const name of ['ui-xss-revoked', 'ui-xss-paired']) {
 			const page = await text(await ui(`/ui/accounts/${name}`, { cookie }))

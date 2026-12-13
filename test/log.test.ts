@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { DisconnectReason, initAuthCreds } from 'baileys'
+import { DisconnectReason } from 'baileys'
 import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineCommand } from '../src/commands/define'
@@ -9,7 +9,7 @@ import { log, logConnect, MAX_MESSAGE_LENGTH, redact } from '../src/log'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS, Session } from '../src/wa/session'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, later, seedAccount, useFake, withStore } from './helpers'
+import { api, captureLogs, flush, JID, later, linkedCreds, seedAccount, seedPaired, useFake, withStore } from './helpers'
 
 const outboundCommand = vi.hoisted(() => ({ current: undefined as unknown }))
 
@@ -18,17 +18,7 @@ vi.mock('../src/commands/registry', async (original) => {
 	return { ...real, commandNamed: (name: string) => (name === 'test.outbound' ? outboundCommand.current : real.commandNamed(name as never)) }
 })
 
-const JID = '15550001111:7@s.whatsapp.net'
-const flush = async () => {
-	for (let i = 0; i < 20; i++) await Promise.resolve()
-}
 const command = (name: string, body: unknown, account: string) => api(`/v1/accounts/${account}/commands/${name}`, { method: 'POST', body: JSON.stringify(body) })
-const linkedCreds = () => ({ ...initAuthCreds(), me: { id: JID }, account: { details: new Uint8Array([1]) } })
-const seedPaired = (name: string) =>
-	seedAccount(name, (store) => {
-		store.saveCreds(linkedCreds())
-		store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-	})
 
 afterEach(() => {
 	vi.restoreAllMocks()

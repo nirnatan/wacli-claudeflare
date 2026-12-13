@@ -1,7 +1,6 @@
-import { initAuthCreds } from 'baileys'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, later, seedAccount, useFake } from './helpers'
+import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 
 const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
 
@@ -106,16 +105,7 @@ describe('auth commands on a fresh account', () => {
 	})
 })
 
-const JID = '15550001111:7@s.whatsapp.net'
-const linkedCreds = () => ({ ...initAuthCreds(), me: { id: JID }, account: { details: new Uint8Array([1]) } })
-
 describe('auth commands on a paired account', () => {
-	const seedPaired = (name: string) =>
-		seedAccount(name, (store) => {
-			store.saveCreds(linkedCreds())
-			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-		})
-
 	it('refuses auth.start with 409 and leaves the pairing alone', async () => {
 		await seedPaired('paired-start')
 		const res = await command('auth.start', { method: 'qr' }, 'paired-start')

@@ -1,5 +1,7 @@
 import { env, exports } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
+import { initAuthCreds } from 'baileys'
+import type { AuthenticationCreds } from 'baileys'
 import { vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
@@ -27,11 +29,26 @@ export function api(path: string, { method = 'GET', body, token = 'test-token', 
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
 }
 
+export const JID = '15550001111:7@s.whatsapp.net'
+
+export const linkedCreds = (jid = JID): AuthenticationCreds => ({ ...initAuthCreds(), me: { id: jid }, account: { details: new Uint8Array([1]) } })
+
+/** Lets every pending promise callback run, without advancing timers. */
+export const flush = async () => {
+	for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
 /** Writes the account's stored rows, then restarts its object so the next request loads them. */
 export async function seedAccount(name: string, seed: (store: AuthStore, storage: DurableObjectStorage) => void): Promise<void> {
 	await runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => seed(new AuthStore(state.storage), state.storage))
 	await abortAllDurableObjects()
 }
+
+export const seedPaired = (name: string, jid = JID, pairedAt = 1) =>
+	seedAccount(name, (store) => {
+		store.saveCreds(linkedCreds(jid))
+		store.saveState({ kind: 'paired', jid, pairedAt })
+	})
 
 /** Replaces what the account's sockets do with the fake, and lets the test play WhatsApp from inside the object. */
 export function useFake(account: string, wa: FakeWhatsApp, onSocket: (socket: FakeSocket) => void = () => {}): Promise<void> {
