@@ -7,21 +7,42 @@ Written 2026-12-13 against `openclaw/wacli` at commit `78c5713a` and Cloudflare 
 
 A WhatsApp client that runs entirely on Cloudflare and keeps wacli's behavior: pair a device, sync it on a schedule and on demand, store messages in SQLite with full-text search, send messages, and fetch media.
 
-**Changed on 2026-12-13: scheduled sync replaces the always-open socket.** The first version of this plan held one WhatsApp socket open all day per account, like `wacli sync --follow`. An outbound WebSocket cannot hibernate, so that keeps the object billed for duration all day: 10,800 GB-s a day per account at 128 MB, against 13,000 GB-s a day on the Free plan (see [Cost of the sync](#cost-of-the-sync)). The owner chose this instead:
+**Changed on 2026-12-13: scheduled sync replaces the always-open socket.** The first version of this plan held one WhatsApp socket open all day per account, like `wacli sync --follow`. Outbound WebSockets do not hibernate (**documented**, `research/cloudflare-limits.md` line 12). **Inferred:** an open socket therefore keeps the object billed for duration. The lifecycle documentation says an open outbound socket keeps the object in memory for at most 15 minutes per operation (**documented**, `research/cloudflare-limits.md` line 13), so whether it is billed for every second of the day is **unverified**. If it is, that is 10,800 GB-s a day per account at 128 MB, against 13,000 GB-s a day on the Free plan (see [Cost of the sync](#cost-of-the-sync)).
 
-- A Durable Object alarm runs every X minutes (a per-account setting). It connects, drains what WhatsApp queued while the device was offline, writes it to SQL, and disconnects.
-- A `sync` command runs the same thing on demand, in addition to the schedule.
-- Reads touch only SQL. Sends and other live commands connect on demand.
+### What the owner said
 
-The price is latency and live presence. A message reaches the store at the next sync, not when it arrives. Typing and contact presence exist only while a connection is open. Every section below was updated for this. Proposals the owner has not confirmed are listed under [Decisions for you](#decisions-for-you).
+These four messages are the only settled part of the change. They are quoted exactly.
+
+- "can we remove the always connected and just sync whatsapp every x minutes and then just read from the sql object?"
+- "we can have a sync command that trigger it on demand when we want fresh messages"
+- "yes, the plan is to have it in addition to the scheduled task that syncs"
+- "make sure you add logs so it will be easy to monitor production for errors and for timings"
+
+### The design that follows from them
+
+Each point below is a **proposal**. It names the decision that settles it and the default an agent builds if no answer comes.
+
+- A Durable Object alarm runs the scheduled sync. It connects, drains what WhatsApp queued while the device was offline, writes it to SQL, and disconnects (decision 12).
+- The interval is one deploy variable, `SYNC_INTERVAL_MINUTES`, default 15. A per-account interval is a later option (decision 11).
+- The `sync` command runs the same sync on demand. A `sync` call during a running sync joins it (decision 8).
+- Commands whose effect is `read` or `local` touch only SQL and never connect. Commands whose effect is `fetch`, `outbound`, or `session` connect on demand (decision 13). The effects come from PR 2c (service mode).
+- Every command, sync, connection attempt, and alarm run writes one structured log line (decision 10).
+
+The price is latency and live presence. A message reaches the store at the next sync, not when it arrives. Typing and contact presence exist only while a connection is open. Every section below was updated for this.
+
+### The port and how its claims are labelled
 
 The port is not a translation of Go to JavaScript. wacli is 42,000 lines of Go on top of `whatsmeow`, which implements the WhatsApp Web protocol. No JavaScript build of `whatsmeow` exists. The port swaps `whatsmeow` for Baileys (`baileys@7.0.0-rc14`), rebuilds wacli's store and command logic on top of Baileys, and replaces the CLI process model with one Durable Object per WhatsApp account.
 
-Three labels mark every claim below:
+Seven labels mark the claims below:
 
-- **Measured** means I ran it in local `workerd` on 2026-12-13. Timings are single runs on one Mac, so treat them as order of magnitude.
-- **Documented** means Cloudflare's docs say so. The source is in `research/cloudflare-limits.md`.
-- **Inferred** means neither. Each inferred item has a check in a PR below.
+- **Measured** means someone ran it. Spike timings ran in local `workerd` on 2026-12-13 as single runs on one Mac, so treat them as order of magnitude. Live results name their date.
+- **Documented** means Cloudflare's or WhatsApp's own pages say so. Cloudflare sources are in `research/cloudflare-limits.md`. Other pages are linked where they are cited.
+- **Read from source** means the installed code says so, read but not run. Baileys claims refer to `baileys@7.0.0-rc14` under `node_modules/baileys/lib`. Line numbers are approximate.
+- **Inferred** means reasoned from labelled facts, not stated by any source and not run. Where a PR below checks an inferred item, the item points to it.
+- **Unverified** means an open question that no source answers. The text says what would settle it.
+- **Guessed** means a number picked without evidence, to be replaced by a measurement.
+- **Proposal** means a design choice the owner has not made. Each names its item under [Decisions for you](#decisions-for-you) and the default to build.
 
 ## What the spikes settled
 
@@ -64,7 +85,7 @@ The full inventories are in `research/cmd-inventory.md` and `research/wa-layer-i
 | Protocol library | Baileys 7 release candidate. One maintainer group. Broke on a stale version number during the spike. | `whatsmeow`. More widely deployed. |
 | Code to write | Most of wacli's 42,000 lines, rewritten. | A small HTTP adapter. |
 | Session key durability | Each write is a synchronous SQLite transaction in the Durable Object. | **Documented:** container disk is wiped on sleep. Snapshots leave a window where Signal keys roll back. |
-| Cost | Scheduled sync: duration only while a sync or a live command runs. A real sync's duration is unmeasured. With the one measured connection (about 3.8 GB-s), a 15-minute interval is about 365 GB-s a day per account, against 13,000 a day on the Free plan (**documented** allowance, inferred arithmetic; see [Cost of the sync](#cost-of-the-sync)). An always-open socket would be 10,800 GB-s a day. | About $1.70 to $6.90 a month on top of the $5 plan, by the research agent's arithmetic, for a container running all day. **Documented:** Containers are not available on the Free plan. |
+| Cost | Scheduled sync: duration only while a sync or a command that connects runs. A real sync's duration is unmeasured. With the one measured connection (about 3.8 GB-s), a 15-minute interval is about 365 GB-s a day per account, against 13,000 a day on the Free plan (**documented** allowance, inferred arithmetic; see [Cost of the sync](#cost-of-the-sync)). An always-open socket would be 10,800 GB-s a day. | About $1.70 to $6.90 a month on top of the $5 plan, by the research agent's arithmetic, for a container running all day. **Documented:** Containers are not available on the Free plan. |
 | Live commands | All of them. One object owns the database and opens the socket on demand. | Only the 30 that delegate, while `sync --follow` runs. |
 | Platform fit | Native: SQLite, alarms, R2, Queues. | Runs beside the platform. Container stops when its Durable Object goes inactive, with a 6-hour cap on the inactivity timeout. |
 
@@ -79,10 +100,10 @@ My recommendation is the JavaScript port, with a narrower first scope than "all 
 	                                                       v
 	                              Durable Object "Account" (one per WhatsApp account)
 	                              ├─ SQLite: auth state, wacli schema, FTS5, send intents, sync state
-	                              ├─ alarm: scheduled sync every X minutes (a setting)
-	                              ├─ Baileys socket, open only during a sync or a live command
+	                              ├─ alarm: scheduled sync every SYNC_INTERVAL_MINUTES (proposal, decision 11)
+	                              ├─ Baileys socket, open only during a sync or a fetch, outbound, or session command
 	                              │     └─ outbound WebSocket ──> web.whatsapp.com
-	                              └─ reads answer from SQLite and never connect
+	                              └─ read and local commands answer from SQLite and never connect
 	                                     |                         |
 	                                     v                         v
 	                              R2 bucket: media          Queue: webhook delivery, media jobs
@@ -93,22 +114,22 @@ Changed on 2026-12-13: the alarm used to be a 5-minute heartbeat for an always-o
 
 The object is the single writer for one WhatsApp account. It replaces three wacli mechanisms at once: the file lock, the Unix socket, and the mutex-based write sequencer. JavaScript in a Durable Object runs one event at a time and SQLite calls are synchronous, so ordering comes from the runtime.
 
-Use Durable Object SQLite, not D1. The socket and the database must commit together. Both cap at 10 GB. Durable Object storage costs $0.20 per GB-month against $0.75 for D1, rows can be 8 MB against 2 MB, and D1 cannot re-import an FTS5 export (all **documented**).
+Use Durable Object SQLite, not D1. The socket and the database must commit together. Both cap at 10 GB. Durable Object storage costs $0.20 per GB-month against $0.75 for D1, rows can be 8 MB against 2 MB, and D1 cannot re-import an FTS5 export (all **documented**; the two storage prices were checked again on the [D1 pricing page](https://developers.cloudflare.com/d1/platform/pricing/), modified 2026-10-30, and the Durable Objects pricing page, both fetched 2026-12-13).
 
 ### Sync lifecycle
 
 Changed on 2026-12-13. This section used to describe an always-open socket kept alive by a 5-minute alarm. PR 3 holds the details of what replaces it.
 
-1. Pairing arms the alarm. Logout, a revoked session, and a failed pairing clear it. An unpaired account has no alarm and never connects on its own.
-2. The alarm runs one sync and re-arms itself for the next interval. The interval is a per-account setting.
-3. A sync connects, waits until WhatsApp has delivered what it queued while the device was offline, writes it to SQLite, and disconnects. Baileys tells the object when the queue is delivered: `connection.update` with `receivedPendingNotifications: true` (**read from source**, details in PR 3).
-4. The `sync` command runs the same sync on demand. A sync already running is joined, not repeated.
-5. Reads answer from SQLite and never connect. Sends and other live commands connect on demand, reuse the connection of a running sync, and disconnect after a short linger.
+1. **Proposal** (decision 12): one idempotent `ensureScheduled()` makes the alarm match the stored state. A paired account has an alarm at `next_sync_at`. Any other account has none, so an unpaired, pairing, or revoked account never connects on its own. PR 3 says when it runs.
+2. The alarm runs one sync. The sync's outcome sets the next alarm time (PR 3's transition table). The interval is the deploy variable `SYNC_INTERVAL_MINUTES` (**proposal**, decision 11).
+3. A sync connects, waits until WhatsApp has delivered what it queued while the device was offline, writes it to SQLite, and disconnects. Baileys tells the object when the server has sent the queue: `connection.update` with `receivedPendingNotifications: true` (**read from source**, details in PR 3).
+4. The `sync` command runs the same sync on demand. **Proposal** (decision 8): a `sync` call during a running sync joins it instead of starting another.
+5. Commands with effect `read` or `local` answer from SQLite and never connect. Commands with effect `fetch`, `outbound`, or `session` connect on demand. **Proposal** (decision 13): such a command reuses the connection of a running sync, and its own connection lingers after the command, then closes.
 6. Deploys, runtime updates, and placement moves end a running sync with no shutdown hook (**documented**). The next sync converges. WhatsApp delivers messages queued while offline (**inferred**, checked in PR 3).
 
 **Documented:** an alarm handler has a 15-minute wall-time limit, and a thrown alarm is retried up to 6 times with backoff from 2 s ([alarms](https://developers.cloudflare.com/durable-objects/api/alarms/), [limits](https://developers.cloudflare.com/durable-objects/platform/limits/), fetched 2026-12-13). A sync must finish well inside 15 minutes, and the handler must catch its own errors so the platform's retries do not multiply connections.
 
-Set `limits.cpu_ms` to 300000 for the object. The default is 30 s per event. Whether the Free plan allows that setting is unverified: the limits page lists no plan difference for Durable Object CPU.
+CPU per event defaults to 30 s, and each incoming request or WebSocket message resets the budget (**documented**, `research/cloudflare-limits.md` section 2). **Inferred:** a sync spreads its work over many incoming frames, so it should not need more. Leave `limits.cpu_ms` unset in PR 3. PR 5 measures CPU per event during a first history sync and sets `limits.cpu_ms` in `wrangler.jsonc` only if that needs more than 30 s. Whether the Free plan allows that setting is **unverified**: the limits page lists no plan difference for Durable Object CPU.
 
 ### Cost of the sync
 
@@ -118,8 +139,8 @@ All figures are per account, at the 128 MB that Durable Object duration is bille
 |---|---|---|
 | Durable Object duration | 13,000 GB-s a day | 400,000 GB-s a month, then $12.50 per million GB-s |
 | Durable Object requests (alarm invocations count) | 100,000 a day | 1 million a month, then $0.15 per million |
-| SQLite rows read | 5 million a day | 25 billion a month |
-| SQLite rows written (each `setAlarm()` is one) | 100,000 a day | 50 million a month |
+| SQLite rows read | 5 million a day | 25 billion a month, then $0.001 per million |
+| SQLite rows written (each `setAlarm()` is one) | 100,000 a day | 50 million a month, then $1.00 per million |
 | SQLite stored data | 5 GB in total | 5 GB-month, then $0.20 per GB-month |
 | Storage per object | 1 GB in the limits FAQ, 10 GB in its table: the page contradicts itself | 10 GB |
 | CPU per Durable Object event | 30 s default, up to 5 min. No plan difference listed. | same |
@@ -127,7 +148,7 @@ All figures are per account, at the 128 MB that Durable Object duration is bille
 
 **Documented:** the Free plan can create only SQLite-backed Durable Objects, so the storage backend is available. Whether alarms work on the Free plan: not stated on the alarms or limits pages. The pricing page counts alarm invocations as requests, which suggests they do (**inferred**, unverified).
 
-Duration per day. The only measured number is about 3.8 GB-s for an `auth.status` probe that connects and stays up for the 30-second settle (PR 2). **A real sync's duration is unmeasured.** The table assumes each sync costs the same 3.8 GB-s. Between syncs the object has no socket and no pending I/O. **Documented:** an object that is idle and eligible for hibernation is not billed for duration. **Inferred:** the idle time between syncs is therefore free.
+Duration per day. The only measured number is about 3.8 GB-s for an `auth.status` probe that connects and stays up for the 30-second settle (PR 2). **A real sync's duration is unmeasured.** The table assumes each sync costs the same 3.8 GB-s. **Documented:** an object that is idle and eligible for hibernation is not billed for duration, and a pending `setTimeout` or `setInterval` keeps an object in memory (`research/cloudflare-limits.md` section 1). Between syncs the object has no socket. Timers are the risk. Baileys' event buffer sets a 30-second timer when it starts buffering (`Utils/event-buffer.js` about 34-53), and `upsertMessage` schedules 100 ms flush timers (`event-buffer.js` about 141-167). `end()` calls `ev.destroy()`, which clears the 30-second timer and the one tracked 100 ms timer, but not the untracked 100 ms timer at about line 148 (**read from source**). **Inferred:** the idle time between syncs is free only if no timer, from Baileys or from this code, outlives `end()`. PR 3 measures it.
 
 | | Syncs a day | GB-s a day | Accounts inside the Free 13,000 a day | GB-s a month (30 days) | Accounts inside the Paid 400,000 a month |
 |---|---|---|---|---|---|
@@ -152,7 +173,7 @@ WhatsApp's help center, fetched 2026-12-13:
 - [About linked devices](https://faq.whatsapp.com/378279804439436/?locale=en_US): "We'll also automatically disconnect linked devices after 30 days of inactivity."
 - [About linked devices on the WhatsApp Business app](https://faq.whatsapp.com/647349420360876/?locale=en_US): "Linked devices work without your phone online, but will log out if your phone is unused for over 14 days." The same page repeats the 30-day rule.
 
-The "about two weeks" figure is about the phone, not the linked device. Neither page defines "inactivity". Any sync interval under a day stays far inside both limits, so the logout rules do not bound the interval (**inferred**). How long WhatsApp keeps undelivered messages for an offline device is not documented. That is the real bound, and PR 3 measures it only up to the longest gap it tests.
+The 14-day rule is about the phone, not the linked device, and it appears only on the WhatsApp Business app page. The general linked-devices page does not state it, so whether it applies to a regular WhatsApp account is **unverified**. Neither page defines "inactivity". Any sync interval under a day stays far inside both limits, so the logout rules do not bound the interval (**inferred**). How long WhatsApp keeps undelivered messages for an offline device is not documented. That is the real bound, and PR 3 measures it only up to the longest gap it tests.
 
 ### Storage
 
@@ -163,7 +184,7 @@ The "about two weeks" figure is about the phone, not the linked device. Neither 
 
 ### Sending
 
-One serialized send slot inside the object, as in wacli's daemon. A send connects on demand, or reuses the connection of a running sync, and disconnects after a short linger (PR 3). Port these rules exactly, with their tests:
+One serialized send slot inside the object, as in wacli's daemon. A send is an `outbound` command, so it connects on demand. **Proposal** (decision 13): it reuses the connection of a running sync, and disconnects after a short linger (PR 3). Port these rules exactly, with their tests:
 
 - Write the send intent before dispatch. Abort if the write fails.
 - Retry once, and only for errors raised before transmission.
@@ -219,7 +240,7 @@ Counts come from `research/cmd-inventory.md`. "Baileys API" was checked by name 
 | Family | Commands | Baileys API | Cloudflare primitive | PR |
 |---|---|---|---|---|
 | `auth`, `auth status`, `auth logout` | 3 | QR events, `requestPairingCode`, `logout` | Durable Object SQLite | 2 |
-| `sync` (scheduled and on demand, no `--follow`); `sync health` becomes a report of the stored sync state | 2 | socket events, `receivedPendingNotifications` | Durable Object, alarm | 3 |
+| `sync` (scheduled and on demand, no `--follow`); `sync health` becomes a report of the stored sync state (proposal, decision 8) | 2 | socket events, `receivedPendingNotifications` | Durable Object, alarm | 3 |
 | `messages` read: list, search, starred, show, context, pages, changes, edits, wait | 9 | none, local store | SQLite, FTS5; `wait` polls SQLite | 4, 9 |
 | `chats`, `contacts`, `groups`, `calls`, `labels`, `poll` local reads | about 20 | none, local store | SQLite | 4 |
 | `send` text, react, location, contact, poll, select; `poll vote` | 7 | `sendMessage` | send slot in the object | 7 |
@@ -239,9 +260,9 @@ Counts come from `research/cmd-inventory.md`. "Baileys API" was checked by name 
 
 - **Existing sessions.** A `whatsmeow` `session.db` cannot become Baileys auth state. You pair again.
 - **`sync --follow`.** Changed on 2026-12-13. There is no always-open connection. A scheduled sync and the `sync` command replace it. New data reaches the store at the next sync, so freshness is bounded by the interval. `sync` NDJSON progress output becomes the sync summary (decision 8).
-- **`sync health`.** wacli probes the running sync's transport with a ping. With no long-lived transport there is nothing to probe. The port reports the stored sync state instead: last success, last attempt and outcome, consecutive failures, next alarm.
-- **Presence and typing.** `presence.typing` and `presence.paused` still work as live commands, but the indicator lasts only while the connection lingers. `presence.subscribe` answers only while connected, because WhatsApp sends presence only to devices shown as online (`research/wa-layer-inventory.md` section 5.4). Contact presence and `chat_presence` webhook events between syncs are lost.
-- **Online status and receipts.** The socket is built with `markOnlineOnConnect: false` (`src/wa/socket-options.ts`), so Baileys announces `unavailable` on every open (`Socket/chats.js` in Baileys, **read from source**). The account never appears online to contacts, before or after this change. What changes is that delivery receipts go out only during a sync: Baileys sends the receipt for each message as it processes it (`Socket/messages-recv.js`, **read from source**), so a sender sees a message as delivered at the next sync, not on arrival. Read receipts go out only from `chats.mark-read`. A read-only mode still sends delivery receipts whenever it syncs.
+- **`sync health`.** wacli probes the running sync's transport with a ping. With no long-lived transport there is nothing to probe. **Proposal** (decision 8): the port reports the stored `sync_state` row instead: last success, last attempt and outcome, consecutive failures, interrupted runs, next alarm.
+- **Presence and typing.** `presence.typing` and `presence.paused` still work as commands that connect on demand, but the indicator lasts only while the connection lingers. `presence.subscribe` answers only while connected, because WhatsApp sends presence only to devices shown as online (`research/wa-layer-inventory.md` section 5.4). Contact presence and `chat_presence` webhook events between syncs are lost.
+- **Online status and receipts.** The socket is built with `markOnlineOnConnect: false` (`src/wa/socket-options.ts`). On every open Baileys sends presence `unavailable`, but only when `creds.me.name` is set. Without a name it logs a warning and sends nothing (`Socket/chats.js` about 606-609 and 1065). It never sends `available`. `sendActiveReceipts` starts false and changes only on an `isOnline` update, which only that presence call emits, so it stays false and every message receipt goes out with type `inactive` (`Socket/messages-recv.js` about 39, 1413-1417, 1664). All of this is **read from source**. **Inferred:** the account never appears online to contacts, before or after this change. What changes is timing: Baileys sends the receipt for each message as it processes it, so receipts go out only during a sync. **Inferred:** a sender sees the message as delivered at the next sync, not on arrival. No source documents what WhatsApp shows a sender for an `inactive` receipt. Read receipts go out only from `chats.mark-read`. A `read-only` service mode (PR 2c) still sends these receipts whenever it syncs. That is the open question recorded for PR 5.
 - **`messages wait`.** Polls SQLite, so a new message wakes it only after a sync writes it.
 - **`contacts import-system`.** The macOS Contacts path runs Swift. Keep only the JSON and NDJSON import.
 - **`send voice`.** wacli calls `ffprobe` and `ffmpeg` for duration and waveform. The port accepts a ready Opus file and takes duration as a parameter.
@@ -261,39 +282,54 @@ No experiment settles these. Each has the default I would pick.
 4. **Ban risk.** This is an unofficial client connecting from shared datacenter IPs. Default: pair a secondary number until PR 3 passes its soak.
 5. **Language.** You asked for JavaScript. Default: TypeScript, which compiles to JavaScript and matches Baileys' types. Say so if you want plain JavaScript.
 6. **Old data.** Whether to import an existing `wacli.db`. Default: no. Add it later as a SQL-dump upload if you want it.
-7. **Free plan only?** You chose the scheduled sync to save cost, but you have not said "Free plan only". The plan so far assumed the $5 Workers Paid plan. [Cost of the sync](#cost-of-the-sync) has the arithmetic for both plans at 5, 15, and 60 minutes. On duration alone, both plans hold about a dozen accounts at a 5-minute interval and well over a hundred at 60 minutes, if a sync costs what the measured probe cost. On the Free plan the tighter limits are likely 100,000 rows written a day, 5 GB of storage in total, 10 ms of gateway CPU, and alarms, whose Free availability is not documented. Default interval: 15 minutes. Default plan: build so the Free plan works and measure in PR 3, then decide.
+7. **Free plan only?** You chose the scheduled sync to save cost, but you have not said "Free plan only". The plan so far assumed the $5 Workers Paid plan. [Cost of the sync](#cost-of-the-sync) has the arithmetic for both plans at 5, 15, and 60 minutes. On duration alone, both plans hold about a dozen accounts at a 5-minute interval and well over a hundred at 60 minutes, if a sync costs what the measured probe cost. On the Free plan the tighter limits are likely 100,000 rows written a day, 5 GB of storage in total, 10 ms of gateway CPU, and alarms, whose Free availability is not documented. Default interval: 15 minutes (decision 11). Default plan: build so the Free plan works and measure in PR 3, then decide.
 8. **Sync result and staleness.** Proposed in the side conversation, not confirmed:
 	- `sync` returns a summary: messages received, rows written, newest message time, duration, and outcome.
 	- A second `sync` call during a running sync joins it and gets the same summary, instead of starting another.
 	- Every read reports the time of the last successful sync, so a caller can tell how stale the data is.
-	Default: all three. PR 3 builds the first two and stores the time. PR 6 adds it to every read response.
+	- `sync health` reports the stored `sync_state` row instead of probing a transport.
+	Default: all four. PR 3 builds the summary, the join, and `sync health`, and stores the time. PR 6 adds it to every read response.
 9. **Event stream.** With events in batches per sync, a hibernatable WebSocket stream adds little over webhooks plus polling. Default: drop it from PR 9, keep webhooks and `messages.wait`, and add the stream later if a client needs push.
-10. **Log format.** Proposed, not confirmed: the structured log line in [Logging](#logging). Default: build it as proposed in PR 2c.
+10. **Log format and its rule.** Proposed, not confirmed: the structured log line in [Logging](#logging), and the review rule that a command, alarm path, or connection path that does not log through the shared helper is sent back. Default: build both as proposed in PR 2d.
+11. **Sync interval.** Proposed: a deploy variable `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, read through one parser that falls back to 15 on a missing or invalid value, the same pattern as `SERVICE_MODE`. Every account on the deploy shares it. Alternative: a command that stores the interval per account in `sync_state`. Default: the deploy variable at 15, with a per-account override as a later option.
+12. **Scheduling and the done rule.** Proposed: the alarm runs the scheduled sync. One idempotent `ensureScheduled()` arms it when the account is paired and clears it otherwise. Each sync's outcome sets the next time, including the backoff after failures. A sync ends 2 s after the last activity once WhatsApp's queue flag has arrived, or at 60 s (PR 3). Default: build it as PR 3 describes, then replace the guessed numbers with PR 3's measurements.
+13. **Commands that connect.** Proposed, for commands with effect `fetch`, `outbound`, or `session`:
+	- A command reuses the connection of a running sync.
+	- A command that opens its own connection drains the offline queue like a sync, and that drain counts as a sync: it writes what arrives and updates `sync_state`.
+	- The connection lingers after the last such command, then closes.
+	- `auth.status { connect: true }` becomes a sync that reports whether it connected, instead of holding the socket for 30 s.
+	Default: all four, as PR 3 describes.
 
 ## Pull requests in landing order
 
-	PR 1 scaffold ─┬─> PR 2 session ──> PR 2c logs ──> PR 3 sync ─┬─> PR 5 ingest ─┬─> PR 7 send ──> PR 10 live admin
-	               │                                               │                ├─> PR 8 media
-	               └─> PR 4 store ─────────────────────────────────┘                ├─> PR 9 events out
-	                        └─> PR 6 read API ──> PR 12 clients                     └─> PR 11 history, upkeep
+	PR 1 scaffold ─┬─> PR 2 session ──> PR 2b pairing UI ──> PR 2c service mode ──> PR 2d logs ──> PR 3 sync ─┐
+	               │                                                                                          │
+	               └─> PR 4 store ─┬──────────────────────────────────────────────────────────────────────────┴─> PR 5 ingest
+	                               └─> PR 6 read API ──> PR 12 clients
 
-- PR 2c is small and lands before PR 3, so the sync logs from its first deploy.
-- PR 4 depends only on PR 1 and can run in parallel with PRs 2, 2c, and 3.
+	PR 5 ingest ─┬─> PR 7 send ──> PR 10 live admin
+	             ├─> PR 8 media
+	             ├─> PR 9 events out
+	             └─> PR 11 history, upkeep
+
+- PR 2b has landed. PR 2c (service mode) is written on another branch and lands before PR 2d.
+- PR 2d is small and lands before PR 3, so the sync logs from its first deploy.
+- PR 4 depends only on PR 1 and can run in parallel with PRs 2 to 2d and PR 3.
 - PR 6 depends only on PR 4 and can run in parallel with PR 5, on fixtures.
 - PRs 7, 8, 9, and 11 are independent of each other after PR 5.
 - Review-gated before merge: PR 2 (pairing flow), PR 7 (anything that sends), PR 12 (client interface).
 
-Every live check runs against a deployed Worker, driven with `curl`. Every perf check records its baseline first. Every pull request from PR 2c on logs what it adds, as [Logging](#logging) describes.
+Every live check runs against a deployed Worker, driven with `curl`. Every perf check records its baseline first. Every pull request from PR 2d on logs what it adds, as [Logging](#logging) describes.
 
 ### Logging
 
-Added on 2026-12-13 at the owner's request: production must be easy to monitor for errors and for timings. This applies to every pull request from PR 2c on. A new command, alarm path, or connection path that does not log through the shared helper fails review.
+Added on 2026-12-13 at the owner's request: production must be easy to monitor for errors and for timings. The owner's words: "make sure you add logs so it will be easy to monitor production for errors and for timings". This applies to every pull request from PR 2d on.
 
-The shape below is a proposal the owner has not confirmed (decision 10).
+The shape below and its review rule are a **proposal** the owner has not confirmed (decision 10). The rule: a reviewer sends back a new command, alarm path, or connection path that does not log through the shared helper.
 
 - One structured JSON line per command, per sync, per connection attempt, and per alarm run, written with `console.log`. `wrangler.jsonc` already sets `"observability": { "enabled": true }`, so the lines reach Workers Logs.
 - Fields on every line: `kind` (`command`, `sync`, `connect`, or `alarm`), `name` (the command name or the sync trigger), `account`, `outcome` (`ok` or `error`), `durationMs`, and on failure `error: { code, message }`.
-- A sync also logs `messagesReceived` and `rowsWritten`. A connection attempt also logs how it ended (`drained`, `deadline`, `closed`, `loggedOut`).
+- A connection attempt also logs how it ended: `closed` or `loggedOut` in PR 2d. PR 3 adds the endings `drained` and `deadline`, and the sync line's own fields.
 - Never log tokens, credentials, auth state, message bodies, JIDs, or phone numbers. Account names are logged, so do not name an account after a phone number.
 - One small shared helper writes every line. `Account.execute` wraps each command in it, so a command cannot skip its log line. The sync, the connection, and the alarm handler call the same helper.
 - Unit tests assert each line's fields and assert that a planted secret, body, or phone number never appears in any line.
@@ -329,7 +365,7 @@ The shape below is a proposal the owner has not confirmed (decision 10).
 - [x] Unit: sign-in, cookie expiry and tampering, rotated token, the CSRF matrix with the headers browsers send, every page state, cancel at each waiting stage and not after acceptance, a rejected command call, a QR too long to draw, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation in the schema, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
 - [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
 
-### PR 2c: structured logs
+### PR 2d: structured logs
 
 - [ ] Depends on: PR 2.
 - [ ] Files: `src/log.ts`, `src/account.ts`, `src/wa/connection.ts`, `test/log.test.ts`.
@@ -341,62 +377,127 @@ The shape below is a proposal the owner has not confirmed (decision 10).
 
 ### PR 3: scheduled and on-demand sync
 
-Changed on 2026-12-13. This pull request used to be a connection supervisor that kept one socket open all day. It now builds the sync that replaces it.
+Changed on 2026-12-13. This pull request used to be a connection supervisor that kept one socket open all day. It now builds the sync that replaces it. Each rule below that the owner has not decided is marked **proposal**, names its decision, and is the default to build if no answer comes.
 
-**Data shape first.** Sync state is one row per account in the account's database, beside the auth tables:
-
-	sync_state (one row)
-	  interval_ms           the schedule, a setting; default 15 minutes (decision 7)
-	  last_success_at       ms; null until the first successful sync
-	  last_attempt_at       ms
-	  last_outcome          'ok' | 'partial' | 'failed' | 'interrupted' | 'skipped'
-	  last_error            { code, message } of the last failure; null after a success
-	  consecutive_failures  drives the backoff
-	  running_since         ms while a sync runs; null otherwise
-	  newest_message_at     newest message timestamp seen by any sync (stored once PR 5 writes messages)
-
-A sync run lives in memory only: its trigger (`alarm`, `command`, or a live command that connected), its start time, its counters (messages received, rows written), and one promise that every caller awaits. `running_since` is the durable trace of a run. If the object starts and finds it set, the run died with the old instance (a deploy or an eviction), and the next run records `interrupted` for it.
-
-- [ ] Depends on: PR 2c.
-- [ ] Files: `src/wa/sync.ts`, `src/wa/sync-state.ts`, `src/wa/connection.ts`, `src/wa/session.ts`, `src/commands/sync.ts`, `src/account.ts`.
-- [ ] Change: the `sync_state` row, the `sync` command, the alarm handler, the done rule, the overlap rules, the backoff, and on-demand connections for live commands, as listed below. Delete `SETTLE_MS` and the settle timer in `Connection`: the done rule replaces it.
+- [ ] Depends on: PR 2d.
+- [ ] Files: `src/wa/sync.ts`, `src/wa/sync-state.ts`, `src/wa/sync-interval.ts`, `src/wa/connection.ts`, `src/wa/socket-options.ts`, `src/wa/session.ts`, `src/commands/sync.ts`, `src/commands/registry.ts`, `src/account.ts`, `src/log.ts`, `wrangler.jsonc`, `test/fake-whatsapp.ts`, `test/sync*.test.ts`.
+- [ ] Change: the `sync_state` table, the `sync` command, the alarm handler, `ensureScheduled()`, the done rule, the overlap rules, the backoff, and on-demand connections for commands that connect, as listed below. Delete `SETTLE_MS` and the settle timer in `Connection`: the done rule replaces it.
 - [ ] Result: with no client attached, the account syncs on schedule, and `sync` returns fresh state on demand.
 
-**When a sync is done.** What Baileys does, **read from source** in the installed `baileys@7.0.0-rc14`:
+**Where the waiting lives.** A `Sync` class in `src/wa/sync.ts`, on top of `Connection`. `Connection.connect` stays as it is: it resolves on `open`, after at most `CONNECT_WAIT_MS`. `Connection` gains two `ConnectionEvent` variants, `{ type: 'drained' }` from `connection.update` and `{ type: 'activity'; messages: number }` from `ev.process`, and the endings in its log line. `Session` keeps owning the connection. It exposes `connect()` (today's private `#connect`), `end()`, and a listener for `drained` and `activity`. `Sync` owns the run: the join promise, the quiet timer, the deadline, the counters, the `sync_state` writes, and the alarm. `Account` builds it from the session, a `SyncStateStore`, the alarm calls on `ctx.storage`, and the interval. Why a class and not a method on `Connection`: pairing, `auth.logout`, and other commands share `Connection` and none of them need the done rule. A method there would put sync timers and sync state into the class pairing depends on, and the pairing tests would have to fake them.
 
-- When WhatsApp has queued stanzas for an offline device, it sends `<ib><offline_preview>`. Baileys answers with `<offline_batch count="100">`, so the queue arrives in batches (`lib/Socket/socket.js`).
-- When the server has sent the whole queue, it sends `<ib><offline count="N">`. Baileys flushes its event buffer and emits `connection.update` with `receivedPendingNotifications: true` (`lib/Socket/socket.js`). The flag means "the server finished sending", not "Baileys finished processing".
-- Offline messages, receipts, notifications, and calls go to a separate queue that Baileys works through asynchronously, ten at a time with a yield between batches (`lib/Utils/offline-node-processor.js`, `lib/Socket/messages-recv.js`). So `messages.upsert` events for offline messages can arrive after the flag.
-- That queue stops when the socket closes (`isWsOpen` in `offline-node-processor.js`). Baileys sends the delivery receipt for a message before it emits the message event (`lib/Socket/messages-recv.js`). **Inferred:** a message whose receipt went out but whose event was still buffered when the socket closed is lost, because WhatsApp will not send it again. Closing on the flag alone risks this.
-- With `shouldSyncHistoryMessage` returning false, Baileys goes online right after the flag and does not wait for history (`lib/Socket/chats.js`). With history on, a first connection waits up to 20 s for a history notification, and history chunks can keep arriving for minutes (`HISTORY_SYNC_PAUSED_TIMEOUT_MS` is 120 s in `lib/Defaults/index.js`).
+**The interval.** **Proposal** (decision 11): a deploy variable `SYNC_INTERVAL_MINUTES` in the `vars` block of `wrangler.jsonc`, set to `"15"`. One parser, `syncIntervalMs(env)` in `src/wa/sync-interval.ts`, accepts an integer from 1 to 1440 and returns it in milliseconds. A missing or invalid value returns the 15-minute default, and the next sync's log line carries `intervalFallback: true`. This is the same pattern as `SERVICE_MODE`. A Preview without the variable gets the default. A per-account override is a later option.
 
-The proposed rule (**guessed** numbers, measured in the live checks below): a sync is done when the flag has arrived and then no message, receipt, or notification event has arrived for a quiet period of 2 s. A hard deadline of 60 s ends it anyway. A sync that hits the deadline without the flag records `partial`, keeps `last_success_at` unchanged, and leaves the rest to the next run. wacli's `sync --once` uses a 30-second idle exit with no flag at all, so 2 s after the flag is the aggressive end of the range. PR 5 needs a longer rule for the first sync after pairing with history on.
+**Who arms the alarm.** **Proposal** (decision 12): one idempotent `ensureScheduled()` on `Sync`. When the session is `paired`, it makes the alarm equal `next_sync_at`, first setting `next_sync_at` to now plus the interval if it is null. When the session is anything else, it clears the alarm and `next_sync_at`. It reads `getAlarm()` first and writes only on a difference, so a second call changes nothing. It runs:
 
-**Overlaps and failures.**
+- after the session reaches `paired`,
+- at the end of every run, after the run writes `next_sync_at`,
+- after `auth.logout`,
+- when the object starts, inside `ctx.blockConcurrencyWhile` in the `Account` constructor.
 
-- Alarm during a running sync: join it, then re-arm for the next interval.
-- `sync` during a running sync: join it (decision 8).
-- `sync` during a pairing: fail with `conflict`. The pairing owns the connection.
-- Unpaired account: `sync` fails with `conflict`, records `skipped`, and never connects. The alarm is not armed.
-- Revoked session (a `loggedOut` close during a sync): the session moves to `revoked` as today, the sync records `failed`, and the alarm is cleared. Nothing reconnects until a new pairing.
-- Deploy or eviction halfway: the run dies with no hook. Message writes are upserts keyed by message id, so the next run converges for everything WhatsApp sends again. The lost-message window above is the one exception.
-- Repeated failures: after each failed run the next alarm waits `interval × 2^consecutive_failures`, capped at 6 hours (**proposal**). A success resets the count. The alarm handler catches every error, records it, and sets the next alarm itself, so the platform's six automatic retries never fire. A broken account then costs at most about 4 connections a day once the backoff reaches its cap.
+An account paired before this pull request has no alarm. An object starts only when a request or an alarm reaches it, so that account is scheduled by its first request after the deploy: any command, or the pairing page's status check (**inferred** from the lifecycle documentation). Each `setAlarm()` is one row written.
+
+**The connection that pairing opens.** Today `SETTLE_MS` in `src/wa/connection.ts` is the only thing that closes it, 30 s after `open`. In this pull request the post-pairing connection becomes the first sync. When the session reaches `paired`, `Sync` adopts the open connection with trigger `pairing`, applies the done rule, records the outcome, and closes it. `SETTLE_MS` and the settle timer go away. History sync is off until PR 5, so this run uses the ordinary rule. PR 5 gives it a longer one.
+
+**When a sync is done.** What Baileys does, **read from source**:
+
+- When WhatsApp has queued stanzas for an offline device, it sends `<ib><offline_preview>`. Baileys answers each preview once with `<offline_batch count="100">` (`Socket/socket.js` about 805-811). Nothing else in Baileys sends `offline_batch`, so Baileys asks for one batch of 100. Whether the server sends the rest of a larger queue unprompted is **unverified**. The busy-gap live check below sends about 150 messages to test it.
+- When the server has sent the whole queue, it sends `<ib><offline count="N">`. Baileys flushes its event buffer and emits `connection.update` with `receivedPendingNotifications: true` (`Socket/socket.js` about 832-840). The flag means "the server finished sending", not "Baileys finished processing".
+- Offline messages, receipts, notifications, and calls go to a separate queue that Baileys works through asynchronously, ten at a time with a yield between batches (`Utils/offline-node-processor.js`, `Socket/messages-recv.js`). So `messages.upsert` events for offline messages can arrive after the flag. That queue stops when the socket closes (`isWsOpen` in `offline-node-processor.js`).
+- Baileys sends the receipt for a message at `messages-recv.js` about 1417, then emits the message later at about 1432 through `upsertMessage`, a buffered function (`Socket/chats.js` about 917). Its `messages.upsert` reaches listeners only when the event buffer flushes. `end()` never flushes the buffer: it calls `ev.destroy()`, which discards buffered events (`Socket/socket.js` about 472-507, `Utils/event-buffer.js` about 173-191).
+- **Inferred** from the point above: a message whose receipt went out but whose event is still buffered is dropped by a close in that window, and by a deploy or eviction in the same window. WhatsApp has the receipt and will not send it again. A message still waiting in the offline queue when the socket closes has had no receipt, so WhatsApp should send it again at the next connection (**inferred**). Closing on the flag alone risks the first case.
+- With `shouldSyncHistoryMessage` returning false, Baileys goes online right after the flag and does not wait for history (`Socket/chats.js` about 1081-1085). With history on, the first connection waits up to 20 s for a history notification (about 1099-1110). The wait is skipped when `creds.accountSyncCounter > 0` (about 1087-1092), which Baileys raises after that first wait ends. `HISTORY_SYNC_PAUSED_TIMEOUT_MS` (`Defaults/index.js`) is a 120-second timer, restarted on every RECENT history chunk, that emits `messaging-history.status` with `status: 'paused'` when it fires (`Socket/chats.js` about 960-973). It does not say how long history keeps arriving. PR 5 measures that.
+
+The rule (**proposal**, decision 12; **guessed** numbers, measured in the live checks below): a sync is done when the flag has arrived and then no activity event has arrived for a quiet period of 2 s. A hard deadline of 60 s from the start of the run, connect included, ends it anyway. wacli's `sync --once` uses a 30-second idle exit with no flag at all, so 2 s after the flag is the aggressive end of the range.
+
+**Which events count.** The `WaSocket` type in `src/wa/socket-options.ts` exposes only `connection.update` and `creds.update`. It grows Baileys' `ev.process(handler: (events: Partial<BaileysEventMap>) => void): () => void` (`Utils/event-buffer.d.ts` line 13), which hands over one map per emit or flush. Every key in that map other than `connection.update` and `creds.update` is activity and restarts the quiet period. With history off these are `messages.upsert`, `messages.update`, `messages.delete`, `messages.reaction`, `message-receipt.update`, `chats.upsert`, `chats.update`, `chats.delete`, `contacts.upsert`, `contacts.update`, `groups.upsert`, `groups.update`, `group-participants.update`, `presence.update`, `lid-mapping.update`, and `call`, with `messaging-history.set` once history is on. `messagesReceived` counts the messages in `messages.upsert` of either type. Offline messages arrive as `append` (`messages-recv.js` about 1432).
+
+`test/fake-whatsapp.ts` must grow to drive this. `FakeSocket.ev` gains `process`, and every emit goes through one internal map event that feeds both `on` and `process`, as Baileys does (`event-buffer.js` about 36-40). New helpers: `drained()` emits `connection.update` with `receivedPendingNotifications: true`, `deliver(events)` emits one map such as `{ 'messages.upsert': { messages, type: 'append' } }`, and `receive(n)` delivers `n` `append` messages with known ids. The tests drive the quiet period and the deadline with fake timers.
+
+**State.** One row per account, in the account's database beside the auth tables:
+
+	sync_state (one row)
+	  last_success_at        INTEGER ms; null until the first ok run
+	  last_attempt_at        INTEGER ms; start of the last run that tried to connect
+	  last_outcome           TEXT 'ok' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'interrupted'; null before the first run
+	  last_error_code        TEXT; null after ok or partial
+	  last_error_message     TEXT; null after ok or partial
+	  consecutive_failures   INTEGER, default 0; drives the backoff
+	  interrupted_runs       INTEGER, default 0; never reset
+	  running_since          INTEGER ms while a run is in flight; null otherwise
+	  running_trigger        TEXT 'alarm' | 'command' | 'pairing' | 'connect' while a run is in flight
+	  next_sync_at           INTEGER ms; the alarm time; null when the account is not paired
+	  newest_message_at      INTEGER ms; null until PR 5 writes messages
+
+A run lives in memory: its trigger, its start time, its counters, and one promise that every caller awaits. `running_since` is its durable trace. The interval is not a column, because it is a deploy variable (decision 11).
+
+Each outcome, what triggers it, and what it writes (**proposal**, decision 12):
+
+| Outcome | Trigger | `last_success_at` | `consecutive_failures` | `next_sync_at` and the alarm |
+|---|---|---|---|---|
+| `ok` | The flag arrived and the quiet period passed before the deadline. | now | reset to 0 | now + interval |
+| `partial` | The deadline passed first, with or without the flag. The rest waits for the next run. | unchanged | unchanged | now + interval |
+| `failed` | Socket creation failed, no `open` within `CONNECT_WAIT_MS`, or WhatsApp closed the connection before the rule was met, other than `loggedOut`. | unchanged | +1 | now + interval × 2^failures, capped at 6 hours |
+| `failed`, revoked | A `loggedOut` close. The session moves to `revoked` as today. | unchanged | unchanged | null, alarm cleared |
+| `cancelled` | `auth.logout` ended the run. | unchanged | unchanged | null, alarm cleared |
+| `skipped` | The account was not `paired` when the run started: unpaired, pairing, or revoked. Never connects, and leaves `last_attempt_at` alone. | unchanged | unchanged | null, alarm cleared |
+| `interrupted` | At startup `running_since` is set: the run died with the old instance, by a deploy or an eviction. | unchanged | +1, and `interrupted_runs` +1 | now + interval × 2^failures, capped at 6 hours |
+
+`partial` does not count as a failure, because a long queue drained over several runs is progress. `interrupted` does count, so a run that kills the instance every time (memory, CPU) backs off instead of restarting on every start. `last_outcome` holds one value, and the next run overwrites `interrupted` within one interval. The durable record of an interruption is `interrupted_runs` and one log line written when it is detected: `kind: 'sync'`, `syncOutcome: 'interrupted'`, `name` from `running_trigger`, and `durationMs` from `running_since` to the detection.
+
+The cases that touch other state:
+
+- `sync` on an unpaired account: `skipped`, fails with `conflict` ("not paired"), never connects.
+- `sync` on a `revoked` account: `skipped`, fails with `conflict` ("session was revoked; run auth.logout, then pair again"), the same wording `src/wa/session.ts` uses for `start`.
+- `sync` during a pairing: `skipped`, fails with `conflict` ("a pairing is in progress"). The pairing owns the connection, and that connection becomes the first sync once it pairs.
+- `auth.logout` during a sync: the logout ends the connection as today. The run records `cancelled` and every waiting caller gets `conflict` ("logged out during sync").
+- `auth.start` during a sync: the account is `paired`, so `Session.start` refuses it with `conflict` as today. A new pairing can start only after a logout, which has already cancelled the run.
+- A second `sync` while one runs: it joins and gets the same summary with `joined: true` (**proposal**, decision 8).
+- The alarm while a run is in flight: it joins, then `ensureScheduled()` runs.
+- A deploy or eviction halfway: `interrupted` at the next start. Message writes are upserts keyed by message id, so the next run converges for everything WhatsApp sends again. The loss window above is the exception.
+- The alarm handler catches every error, records it, and calls `ensureScheduled()` itself, so the platform's six automatic retries never fire. With the 6-hour cap a broken account costs at most about 4 connections a day.
 - One alarm per object (**documented**, `research/cloudflare-limits.md` section 2). The sync owns it. Later scheduled work, such as media backfill, must share it through stored due times rather than call `setAlarm()` on its own.
 
-**Live commands (PR 7, PR 10, PR 11).** Commands declare whether they need a socket, so `Account.execute` connects once before running them.
+**The `sync` command.** No parameters. It returns:
 
-- A live command reuses the connection of a running sync. It does not wait for the drain to finish.
-- Without one, it connects, and the connection drains the offline queue like a sync. That drain counts as a sync: it writes what arrives and updates `sync_state`.
-- After the last live command, the connection lingers, then closes. Proposal: linger until the drain rule is met, and at least 2 s after a send, which is wacli's `--post-send-wait` default for answering retry receipts. A later retry request is answered at the next connection from the stored send (**inferred**).
-- `auth.status { connect: true }` becomes a sync that reports whether it connected. It no longer holds the socket for 30 s.
+	SyncResult
+	  outcome           'ok' | 'partial'
+	  trigger           'alarm' | 'command' | 'pairing' | 'connect'
+	  joined            boolean; true when this call joined a run already in flight
+	  startedAt         number, ms
+	  durationMs        number
+	  drained           boolean; the receivedPendingNotifications flag arrived
+	  ended             'drained' | 'deadline'
+	  messagesReceived  number; messages in messages.upsert events
+	  eventsReceived    number; activity events of every kind
+	  rowsWritten       number; 0 until PR 5
+	  newestMessageAt   number | null; null until PR 5
+	  lastSuccessAt     number | null
+	  nextSyncAt        number | null
 
-- [ ] Unit: against the fake socket in `test/fake-whatsapp.ts`. The done rule: flag then quiet ends the sync, events after the flag extend it, no flag hits the deadline as `partial`. Two concurrent `sync` calls open one socket and return the same summary. An alarm during a sync joins it. `sync` during pairing and on an unpaired account fails without connecting. A revoked close clears the alarm. A stale `running_since` at startup records `interrupted`. The backoff sequence and its cap, and that a success resets it. The alarm handler never throws. A send during a sync reuses its socket, and a send without one connects once and lingers.
-- [ ] Live: pair a secondary number (decision 4). Quiet gap: sync, wait one interval with nothing sent, sync. Busy gap: send 50 messages to the account from a second phone while it is offline, then sync. Pass: `sync` reports 50 received, counted from Baileys' `messages.upsert` events, with ids that match what the phone sent.
-- [ ] Live: 24-hour schedule soak at the default interval, with one deploy in the middle and a message sent to the account during the deploy. Pass: every alarm in the 24 hours ran and is in the logs, every sync but the one cut by the deploy recorded `ok`, and the next sync after the deploy counts the message sent during it. **If WhatsApp does not deliver everything queued, stop.**
+`failed`, `cancelled`, and `skipped` return a command failure from `Account.execute`, after the run has written `sync_state`. The codes are the existing `SessionErrorCode` values: `conflict` (not paired, revoked, pairing in progress, logged out during the run), `upstream` (socket creation failed, WhatsApp closed the connection, or WhatsApp revoked the session during the run), and `timeout` (no `open` within `CONNECT_WAIT_MS`).
+
+Until PR 5 nothing is stored. `messagesReceived` and `eventsReceived` count what Baileys emitted during the run, `rowsWritten` is 0, and `newestMessageAt` is null. A message counted before PR 5 is gone: WhatsApp has its receipt and will not send it again (**inferred**).
+
+The sync's log line carries `syncOutcome`, `trigger`, `ended`, `joined`, `messagesReceived`, `eventsReceived`, and `rowsWritten`. Its `outcome` is `ok` for `ok` and `partial`, and `error` otherwise. Connection lines gain the endings `drained` and `deadline`.
+
+The effect `sync` declares (PR 2c) is `fetch`: it reads from WhatsApp and changes nothing the account owner set. But every run sends an `inactive` receipt for each incoming message, which a sender may see. Whether that makes `sync` visible to others, and so whether a `read-only` deploy may run it, is the open question recorded for PR 5. This pull request does not resolve it.
+
+**Commands that connect (PR 7, PR 8, PR 10, PR 11).** `Account.execute` reads each command's declared effect (PR 2c). `read` and `local` commands never connect. `fetch`, `outbound`, and `session` commands connect once before they run. That covers sends (PR 7), `media.retry` and uploads (PR 8), the live account commands (PR 10), and history backfill (PR 11). Each point below is a **proposal** (decision 13):
+
+- A command reuses the connection of a running sync. It does not wait for the drain to finish.
+- Without one, it connects, and `Sync` runs a sync with trigger `connect` on that connection: it writes what arrives and updates `sync_state`.
+- After the last such command, the connection lingers, then closes: until the done rule is met, and at least 2 s after a send, which is wacli's `--post-send-wait` default for answering retry receipts. A later retry request is answered at the next connection from the stored send (**inferred**).
+- `auth.status { connect: true }` becomes a sync with trigger `connect` that reports whether it connected. It no longer holds the socket for 30 s.
+
+- [ ] Unit: against the fake socket in `test/fake-whatsapp.ts`. The interval parser: a missing, non-integer, zero, and too-large value each give 15 minutes and set `intervalFallback`. The done rule: flag then quiet ends the sync, an activity event after the flag extends it, no flag hits the deadline as `partial`. Each row of the transition table, with its `consecutive_failures` and alarm time. Two concurrent `sync` calls open one socket and return the same summary, one with `joined: true`. An alarm during a run joins it. `sync` on an unpaired, revoked, and pairing account fails with `conflict` without connecting. A logout during a run records `cancelled`. A revoked close clears the alarm. A stale `running_since` at startup records `interrupted`, raises `interrupted_runs`, and writes one log line. `ensureScheduled()` arms an account that is paired with no alarm, clears an unpaired one, and writes nothing on a second call. A completed pairing runs the first sync on the pairing connection and closes it with no 30-second settle. The backoff sequence, its cap, and a reset after `ok`. The alarm handler never throws. A send during a sync reuses its socket, and a send without one connects once and lingers.
+- [ ] Live: pair a secondary number (decision 4). Quiet gap: sync, wait one interval with nothing sent, sync. Busy gap: send about 150 messages to the account from a second phone while it is offline, then run one sync. Pass: that sync reports every message sent, counted from Baileys' `messages.upsert` events, with ids that match what the phone sent. If it reports about 100, record whether the next sync gets the rest: that answers whether the server sends past the one batch Baileys asks for.
+- [ ] Live: 24-hour schedule soak at the default interval, with one deploy in the middle and a message sent to the account during the deploy. Pass: every alarm in the 24 hours ran and is in the logs, every sync but the one cut by the deploy recorded `ok`, the cut one appears as `interrupted`, and the next sync after the deploy counts the message sent during it. **If WhatsApp does not deliver everything queued, stop.**
 - [ ] Live: leave the account unsynced for the longest gap you can wait for (at least 24 hours), with messages sent during it. Pass: the next sync counts all of them. This is the only evidence for the largest safe interval.
 - Note: this pull request counts messages but does not store them. PR 5 writes them. Until PR 5 lands, every sync takes WhatsApp's queue and drops it, so run these checks only on a number whose messages you do not need. PR 5 repeats the busy-gap check against the store.
-- [ ] Perf: metric is the duration of one sync from the logs, after a quiet gap and after the 50-message gap, and billed GB-s per day for the account from the dashboard. Baseline: 3.8 GB-s for the 30-second probe in PR 2. Pass: a quiet-gap sync under 10 s (1.25 GB-s), and billed duration per day under 1,000 GB-s at a 15-minute interval, which leaves room for at least 13 accounts on the Free plan. Record both numbers here, and correct [Cost of the sync](#cost-of-the-sync) with them.
-- Note: when the store is wired into the `Account`, the auth tables should join the store's schema step, and `sync_state` should join it too.
+- [ ] Perf: metric is the duration of one sync from the logs, after a quiet gap and after the busy gap, and billed GB-s per day for the account from the dashboard. Baseline: 3.8 GB-s for the 30-second probe in PR 2. Pass: a quiet-gap sync under 10 s (1.25 GB-s at 128 MB), and billed duration per day under about 120 GB-s at a 15-minute interval, which is 96 syncs at that target and leaves room for about 108 accounts on the Free plan's 13,000 a day. Record both numbers here, and correct [Cost of the sync](#cost-of-the-sync) with them.
+- [ ] Perf: no timer outlives `end()`. Metric: billed duration over a stretch of idle intervals minus the logged sync durations × 0.125 GB. Pass: about 0. A remainder means a timer or other pending work kept the object in memory between syncs ([Cost of the sync](#cost-of-the-sync) names Baileys' candidates). Whether the dashboard resolves a single interval is **unverified**; if not, compare over a day.
+- Note: `SyncStateStore` creates `sync_state` in this pull request, with `CREATE TABLE IF NOT EXISTS` and its one row, beside the auth tables, the way `AuthStore` creates its tables. When the store is wired into the `Account` (PR 5), the auth tables and `sync_state` join the store's schema step.
 
 ### PR 4: store
 
@@ -443,11 +544,11 @@ Carried from the review of 4a:
 
 - [ ] Depends on: PRs 3 and 4.
 - [ ] Files: `src/ingest/*.ts`.
-- [ ] Change: Baileys events to store writes for messages, receipts, edits, reactions, revokes, chats, contacts, groups, polls, calls, and bounded history sync. Writes happen inside the sync that received the events, and the sync summary reports `rowsWritten` and `newest_message_at`. Turn history sync on (`shouldSyncHistoryMessage` in `src/wa/socket-options.ts`), and give the first sync after pairing its own done rule, since history can keep arriving for minutes (PR 3).
+- [ ] Change: Baileys events to store writes for messages, receipts, edits, reactions, revokes, chats, contacts, groups, polls, calls, and bounded history sync. Writes happen inside the sync that received the events, and the sync summary reports `rowsWritten` and `newest_message_at`. Turn history sync on (`shouldSyncHistoryMessage` in `src/wa/socket-options.ts`), and give the first sync after pairing its own done rule, since history chunks arrive after the queue flag and how long they keep coming is unmeasured (PR 3).
 - [ ] Result: messages you receive on the phone appear in `messages list` after the next sync.
 - [ ] Unit: recorded Baileys event payloads in, expected rows out, for each event type wacli handles. The same event written twice leaves one row, so a sync cut by a deploy converges on the next run.
 - [ ] Live: pair, receive a text, an image, an edit, a reaction, and a revoke, then sync. Pass: each shows the same fields as Go wacli run against the same account.
-- [ ] Live: repeat PR 3's busy-gap check. Pass: all 50 messages are in the store after one sync.
+- [ ] Live: repeat PR 3's busy-gap check. Pass: all of the about 150 messages are in the store after one sync, or after as many syncs as PR 3 found the queue needs.
 - [ ] Live: pair a fresh device with history on and let the first sync run. Pass: the history WhatsApp pushes is in the store, and a second sync adds nothing old. This is the only check that WhatsApp delivers a first history sync to a device that disconnects between syncs.
 - [ ] Perf: metric is peak memory and CPU time during the first history sync, from the object's logs. Fails above 100 MB or 60 s of CPU in one event. If it fails, turn off full history and rely on PR 11. Also record rows written per stored message, which sets the Free plan's 100,000 rows-a-day limit in messages (decision 7).
 
@@ -465,17 +566,17 @@ Carried from the review of 4a:
 
 - [ ] Depends on: PR 5. Review-gated.
 - [ ] Files: `src/send/*.ts`, `src/commands/send.ts`, `src/commands/messages-write.ts`.
-- [ ] Change: the send slot, intent ledger, retry rule, warm-up, spacing, and the text, reaction, location, contact, poll, select, edit, revoke, delete, and forward builders. Sends connect on demand through PR 3's live-command path. A send that connects also drains and stores the offline queue.
+- [ ] Change: the send slot, intent ledger, retry rule, warm-up, spacing, and the text, reaction, location, contact, poll, select, edit, revoke, delete, and forward builders. Sends are `outbound` commands and connect on demand through PR 3's path for commands that connect. A send that connects also drains and stores the offline queue (**proposal**, decision 13).
 - [ ] Result: a sent text arrives and appears in the store after WhatsApp accepts it.
 - [ ] Unit: port wacli's send tests, including `retry_uncertainty_test.go` and `send_queue_deadline_test.go`. A simulated disconnect after dispatch must not resend.
 - [ ] Live: send each message type to a second phone you own, once with no sync running and once during a sync. Pass: each arrives once.
-- [ ] Perf: none. Record `skip: human-paced`. The logs from PR 2c record how long each send held the connection.
+- [ ] Perf: none. Record `skip: human-paced`. The logs from PR 2d record how long each send held the connection.
 
 ### PR 8: media
 
 - [ ] Depends on: PR 5.
 - [ ] Files: `src/media/*.ts`, `src/commands/media.ts`, `src/commands/send-media.ts`, R2 binding in `wrangler.jsonc`.
-- [ ] Change: streaming download to R2, the phone re-upload retry flow, backfill through a Queue, and upload for file, sticker, status, and voice. Download and backfill fetch from the CDN with the stored direct path and media key and never connect to WhatsApp. Retry and upload are live commands.
+- [ ] Change: streaming download to R2, the phone re-upload retry flow, backfill through a Queue, and upload for file, sticker, status, and voice. Download and backfill fetch from the CDN with the stored direct path and media key and never connect to WhatsApp. Retry and upload connect to WhatsApp on demand (PR 3).
 - [ ] Result: `media.download` returns the same bytes the phone shows.
 - [ ] Unit: decrypt a recorded encrypted blob and match its `file_sha256`. Reject a blob with a bad MAC.
 - [ ] Live: download a 50 MB video. Pass: SHA-256 matches the message row.
@@ -495,7 +596,7 @@ Carried from the review of 4a:
 
 - [ ] Depends on: PR 7.
 - [ ] Files: `src/commands/groups-admin.ts`, `chats-state.ts`, `contacts-save.ts`, `channels.ts`, `presence.ts`, `profile.ts`.
-- [ ] Change: group administration, chat state, contact save, channels, presence, and profile commands. Close or document each Baileys gap listed above. Each is a live command that connects on demand (PR 3). `presence.subscribe` returns what arrives within its `wait`, and nothing after the connection closes. Typing indicators last only while the connection lingers.
+- [ ] Change: group administration, chat state, contact save, channels, presence, and profile commands. Close or document each Baileys gap listed above. Each connects on demand (PR 3). `presence.subscribe` returns what arrives within its `wait`, and nothing after the connection closes. Typing indicators last only while the connection lingers.
 - [ ] Result: each command changes what the phone shows.
 - [ ] Unit: parameter validation and store updates for each command.
 - [ ] Live: one scripted pass over a test group: create, rename, add, promote, set picture, leave. Pass: the phone shows each change.
@@ -505,7 +606,7 @@ Carried from the review of 4a:
 
 - [ ] Depends on: PR 5.
 - [ ] Files: `src/history/*.ts`, `src/commands/history.ts`, `store.ts`, `doctor.ts`.
-- [ ] Change: on-demand backfill with wacli's limits (50 per request, 100 requests, LID-then-phone retry), storage caps, cleanup, stats, and a `doctor` that reports the stored sync state, the next alarm, and FTS state. Backfill is a live command that holds one connection for the whole run. wacli waits up to 60 s per request, so 100 requests can hold the object for up to 100 minutes of billed duration. Cap requests per call, and log the duration.
+- [ ] Change: on-demand backfill with wacli's limits (50 per request, 100 requests, LID-then-phone retry), storage caps, cleanup, stats, and a `doctor` that reports the stored sync state, the next alarm, and FTS state. Backfill connects on demand (PR 3) and holds one connection for the whole run. wacli waits up to 60 s per request, so 100 requests can hold the object for up to 100 minutes of billed duration. Cap requests per call, and log the duration.
 - [ ] Result: `history.backfill` for one chat adds older messages.
 - [ ] Unit: the request planner and the storage-cap rules, from wacli's tests.
 - [ ] Live: backfill one chat by 500 messages. Pass: `history.coverage` moves back and no duplicate rows appear.
@@ -531,7 +632,7 @@ Carried from the review of 4a:
 - Whether frequent connect and disconnect cycles raise ban risk. There is no evidence either way. Nobody has measured how WhatsApp treats 96 or 288 short connections a day from a datacenter IP.
 - Whether WhatsApp reliably queues everything for a device that is offline most of the time. How long it keeps undelivered messages is not documented. PR 3 tests gaps up to the longest one it waits for, and nothing longer.
 - Whether a first history sync reaches a device that disconnects between syncs. The plan pairs with history sync off until PR 5, which tests it once.
-- Whether closing the socket after the drain rule ever loses a message. Baileys acknowledges a message before it emits the event (**read from source**), so a close in that window loses it. The quiet period makes the window small, not empty.
+- Whether closing the socket after the drain rule ever loses a message. Baileys sends the receipt for a message before its buffered `messages.upsert` reaches listeners, and `end()` discards the buffer instead of flushing it (**read from source**, PR 3). **Inferred:** a close, a deploy, or an eviction between the receipt and the flush loses that message. The quiet period makes the window small, not empty.
 - Whether alarms run on the Free plan. The documentation does not say (decision 7).
 
 ## Rerun the spikes
