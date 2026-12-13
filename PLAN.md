@@ -271,6 +271,9 @@ Carried from the review of 4a:
 - `goQuote` escapes less than Go's `%q` for non-printable Unicode.
 - Table dumps cannot tell REAL from INTEGER.
 - Search with the FTS index forced first is unmeasured at 100,000 messages.
+- `attachMessageDiagnostics` and `attachMessageMentions` run two queries per returned row, as in Go: 101 statements for a page of 50.
+- `messageContext` attaches the extras to the target message twice.
+- `deleteChatsOlderThan` recomputes the stale-chat grouping five times, once per statement.
 
 ### PR 5: ingest
 
