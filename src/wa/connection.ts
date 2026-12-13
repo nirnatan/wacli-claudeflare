@@ -59,7 +59,6 @@ function closeReason(error: unknown): CloseReason {
 	return 'other'
 }
 
-/** One WhatsApp socket at a time: opening it, forwarding its events, and ending it. */
 export class Connection {
 	readonly #auth: AuthStore
 	readonly #createSocket: CreateSocket

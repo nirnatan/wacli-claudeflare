@@ -18,15 +18,14 @@ const silentLogger: BaileysLogger = {
 
 type SocketEvent = 'connection.update' | 'creds.update'
 
-/** The part of a Baileys socket this project drives, so tests can supply a fake. */
-export interface WaSocket {
+export interface WaSocket { // the part of a Baileys socket the session drives, small enough for tests to fake
 	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void }
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>
 }
 
-export type CreatedSocket =
+type CreatedSocket =
 	| { ok: true; socket: WaSocket; version: WaVersion }
 	| { ok: false; stage: 'version' | 'socket'; error: string }
 

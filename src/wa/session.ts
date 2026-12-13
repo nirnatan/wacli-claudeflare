@@ -13,18 +13,18 @@ export const FIRST_PAIRING_DATA_WAIT_MS = 30_000
 export const CONNECT_WAIT_MS = 20_000
 export const REMOTE_LOGOUT_WAIT_MS = 10_000
 
-export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
+type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
 type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
-export type StartResult = Offer | { method: StartInput['method']; linking: true }
-export interface StatusResult {
+type StartResult = Offer | { method: StartInput['method']; linking: true }
+interface StatusResult {
 	state: SessionState
 	qr?: string
 	linking?: true // the phone accepted and WhatsApp is finishing the link
 	connected?: boolean
 }
 
-export type Unlink = 'confirmed' | 'not_linked' | 'forced'
-export interface LogoutResult {
+type Unlink = 'confirmed' | 'not_linked' | 'forced'
+interface LogoutResult {
 	state: SessionState
 	unlink: Unlink
 }
@@ -52,7 +52,6 @@ export class Session {
 		this.#auth = auth
 		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
 		this.#state = auth.loadState()
-		// A stored pairing state without a live socket means the object restarted mid-pairing.
 		if (this.#state.kind === 'pairing') this.#abandonPairing('interrupted by a restart')
 	}
 
@@ -225,11 +224,10 @@ export class Session {
 		this.#abandonPairing(error.message)
 	}
 
-	// Never-paired credentials are useless, and a leftover `me` would make the next attempt log in instead of pairing.
 	#abandonPairing(reason: string): void {
 		if (this.#state.kind !== 'pairing') return
 		const jid = this.#linkedJid()
-		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // WhatsApp already linked the device; wiping now would orphan it on the phone
+		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
 		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, { wipe: true })
 	}
 

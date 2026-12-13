@@ -36,7 +36,7 @@ export function transition(state: SessionState, event: SessionEvent): SessionSta
 	}
 }
 
-export interface StoredState {
+interface StoredState {
 	state: string
 	detail: string | null
 }

@@ -11,7 +11,7 @@ import { Session } from './wa/session'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
 
-export interface CommandOutcome {
+interface CommandOutcome {
 	status: number
 	json: string // serialised here because RPC has no type for an arbitrary command result
 }

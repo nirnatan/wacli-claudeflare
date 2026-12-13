@@ -31,7 +31,11 @@ export default defineConfig({
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'unit-gateway', include: ['test/gateway.test.ts', 'test/commands.test.ts', 'test/auth-store.test.ts', 'test/session-state.test.ts', 'test/session.test.ts'] },
+				test: {
+					name: 'unit-gateway',
+					include: ['test/**/*.test.ts'],
+					exclude: ['test/store/**', 'test/ws-shim.test.ts', 'test/handshake.test.ts'],
+				},
 			},
 			{
 				plugins: [workers()],

@@ -7,7 +7,7 @@ export interface CommandContext {
 	readonly session: Session
 }
 
-export interface CommandSpec<Schema extends v.GenericSchema, Result> {
+interface CommandSpec<Schema extends v.GenericSchema, Result> {
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<Result>
 }
