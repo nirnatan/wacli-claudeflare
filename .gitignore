@@ -1,0 +1,8 @@
+node_modules
+.wrangler
+.dev.vars
+src/gen
+.cache
+.DS_Store
+worker-configuration.d.ts
+.prod.vars
