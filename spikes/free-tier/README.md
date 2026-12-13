@@ -8,7 +8,7 @@ The two `*.test.ts` scripts need the Workers test pool, which only picks up file
 
   ```bash
   cp spikes/free-tier/rows-written.test.ts test/spike-rows-written.test.ts
-  npx vitest run --project unit-gateway --disable-console-intercept --reporter verbose test/spike-rows-written.test.ts | grep -A12 ROWS_WRITTEN
+  npx vitest run test/spike-rows-written.test.ts --project unit-gateway --disable-console-intercept --reporter verbose | grep -A12 ROWS_WRITTEN
   rm test/spike-rows-written.test.ts
   ```
 
@@ -18,4 +18,4 @@ The two `*.test.ts` scripts need the Workers test pool, which only picks up file
 
 ## What the wacli schema measured
 
-`rows-written.test.ts` once also measured wacli's own store port. That code is gone. Its figures, for one write each: 19 rows for a plain message, 22 for a message from me, 23 for a quoted reply with 2 mentions, 18 for a reaction and 18 for an edit. 100 plain messages in one transaction wrote 1,800 rows. They are why the plan uses a lean schema. To rerun them, check out `8fd0170`, the last commit with both this script's full version and `src/store/` (`6d303bd` has the store but not the script). Copy the script to `test/store/rows-written.test.ts` and run `npx vitest run --project unit-store --disable-console-intercept --reporter verbose test/store/rows-written.test.ts`. The `unit-store` project exists only in those commits.
+`rows-written.test.ts` once also measured wacli's own store port. That code is gone. Its figures, for one write each: 19 rows for a plain message, 22 for a message from me, 23 for a quoted reply with 2 mentions, 18 for a reaction and 18 for an edit. 100 plain messages in one transaction wrote 1,800 rows. They are why the plan uses a lean schema. To rerun them, check out `8fd0170`, the last commit with both this script's full version and `src/store/` (`6d303bd` has the store but not the script). Copy the script to `test/store/rows-written.test.ts` and run `npx vitest run test/store/rows-written.test.ts --project unit-store --disable-console-intercept --reporter verbose`. The `unit-store` project exists only in those commits.

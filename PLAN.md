@@ -527,10 +527,10 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## Pull requests in landing order
 
-	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d
-	next:   PR 3 ─┬─> PR 3b ─> PR 4 REST ───────┬─> PR 7a sync ─┬─> PR 7b history
-	              └─> PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
-	                              └─> PR 8 read (also needs PR 4) ───────────────────────┘
+	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3
+	next:   PR 3b ─> PR 4 REST ─────────┬─> PR 7a sync ─┬─> PR 7b history
+	        PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
+	                     └─> PR 8 read (also needs PR 4) ──────────────────────┘
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
 
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
