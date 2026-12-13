@@ -17,7 +17,7 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 - Service mode (`read-only` or `read-send`) as a deploy variable checked inside every command, and one structured log line per command, connection attempt and pairing.
 - Pairing by code under the edge's PBKDF2 cap (pull request #12): `src/wa/pbkdf2-shim.ts`, and a self-test, `src/wa/pairing-key-check.ts`, reported as `pairingKey` in the `GET /internal/handshake` response and as a log kind.
 - CI with typecheck, lint, tests and a 100% coverage gate. Workers Builds deploys `main` and builds a Preview per pull request.
-- A partial port of wacli's store under `src/store/`, wired to nothing. PR 3 removes it.
+- No wacli port. PR 3 removed it, with its Go oracle. `src/db/sql.ts` holds `inList`, which builds an `IN` list under a Durable Object statement's 100-value cap, and `test/inlist-guard.test.ts` fails on a hand-built `?` list anywhere in `src/`.
 
 Live on production, 2026-12-13 (**measured**; on the Free plan, **inferred** from decision 6 below): 10 of 10 handshake canaries passed (PR 1); a QR pairing start (`auth.start`) took about 1.4 s and returned a QR; smoke tests of the pairing page and the API passed; `command`, `connect` and `pairing` lines appeared in `wrangler tail`. A pairing start by code failed on the edge's PBKDF2 cap; #12 fixed it, and its self-test passed 3 of 3 on production and on its Preview, with the `Account` object running about 1 s of CPU in one event (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)). Nobody has paired a phone yet.
 
@@ -25,17 +25,16 @@ Nothing is stored, synced or sent yet. **Inferred:** any connection made today r
 
 **What comes next**, in landing order:
 
-1. PR 3: remove the wacli port.
-2. PR 3b: two small replacements (one from Baileys, one built into `workerd`), and a table of what stays custom and why.
-3. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
-4. PR 5: the lean store.
-5. PR 6: ingest, which maps Baileys events to rows.
-6. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
-7. PR 7b: history and the first sync after pairing.
-8. PR 7c: connections for commands that need WhatsApp.
-9. PR 8: the read endpoints.
-10. PR 9: sending text.
-11. PR 10: media download on demand.
+1. PR 3b: two small replacements (one from Baileys, one built into `workerd`), and a table of what stays custom and why.
+2. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
+3. PR 5: the lean store.
+4. PR 6: ingest, which maps Baileys events to rows.
+5. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
+6. PR 7b: history and the first sync after pairing.
+7. PR 7c: connections for commands that need WhatsApp.
+8. PR 8: the read endpoints.
+9. PR 9: sending text.
+10. PR 10: media download on demand.
 
 **What is yours to decide**: the 14 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
 
@@ -293,7 +292,7 @@ Ingest calls these Baileys `7.0.0-rc14` exports and parses no message or JID sha
 
 ### Lessons carried from the port
 
-`AGENTS.md` ("Cloudflare Workers and Durable Objects") keeps the SQLite limits that bind every query here: at most 100 bound values (build every `IN` list with `inList`, which PR 3 moves out of `src/store/db.ts`), at most 5 compound terms, numbers bind as `REAL`, expression columns need an alias. Two porting lessons stay too: one limited query per chat read 900 rows where one query over several chats read 180,008, so measure rows read before merging queries; and a default page size needs a test with more rows than the default.
+`AGENTS.md` ("Cloudflare Workers and Durable Objects") keeps the SQLite limits that bind every query here: at most 100 bound values (build every `IN` list with `inList` from `src/db/sql.ts`), at most 5 compound terms, numbers bind as `REAL`, expression columns need an alias. Two porting lessons stay too: one limited query per chat read 900 rows where one query over several chats read 180,008, so measure rows read before merging queries; and a default page size needs a test with more rows than the default.
 
 ### The daily write budget
 
@@ -528,10 +527,10 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## Pull requests in landing order
 
-	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d
-	next:   PR 3 ─┬─> PR 3b ─> PR 4 REST ───────┬─> PR 7a sync ─┬─> PR 7b history
-	              └─> PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
-	                              └─> PR 8 read (also needs PR 4) ───────────────────────┘
+	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3
+	next:   PR 3b ─> PR 4 REST ─────────┬─> PR 7a sync ─┬─> PR 7b history
+	        PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
+	                     └─> PR 8 read (also needs PR 4) ──────────────────────┘
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
 
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
@@ -581,11 +580,11 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 ### PR 3: remove the wacli port
 
 - [x] Depends on: #12, merged.
-- [ ] Files: delete `src/store/`, `test/store/`, `test/fixtures/store/`, `tools/` (the Go oracle and its tests). Edit `package.json` (drop the `fixtures` script), `.github/workflows/ci.yml` (drop `tools/fixtures/*.test.mjs`), `vitest.config.ts` (drop the `unit-store` project and its exclude), `.oxlintrc.json` (drop the `*.generated.ts` and `test/fixtures/**` ignores), `AGENTS.md`, `spikes/free-tier/`. Add `src/db/sql.ts` and `test/sql.test.ts`.
-- [ ] Change: `inList` moves to `src/db/sql.ts` with its 5,000-value test, and the guard against hand-built `?` lists scans all of `src/`. `AGENTS.md` loses "The store port" and the store rows of "Layout", and keeps the SQLite limits with the new path and the lessons in [Lessons carried from the port](#lessons-carried-from-the-port). The gate loses the Go requirement. `spikes/free-tier/rows-written.test.ts` is reduced to the lean measurements, since it imports `src/store/`.
-- [ ] Result: no Go, no generated schema, no store. `grep -rn "src/store\|tools/fixtures\|fixturegen" src test scripts .github package.json vitest.config.ts AGENTS.md` prints nothing.
-- [ ] Unit: the gate passes with coverage at 100%. The `inList` test passes from its new path.
-- [ ] Perf: none. Record `skip: no runtime change`.
+- [x] Files: delete `src/store/`, `test/store/`, `test/fixtures/store/`, `tools/` (the Go oracle and its tests). Edit `package.json` (drop the `fixtures` script), `.github/workflows/ci.yml` (drop `tools/fixtures/*.test.mjs`), `vitest.config.ts` (drop the `unit-store` project and its exclude), `.oxlintrc.json` (drop the `*.generated.ts` and `test/fixtures/**` ignores), `AGENTS.md`, `spikes/free-tier/`. Add `src/db/sql.ts` and `test/sql.test.ts`.
+- [x] Change: `inList` moves to `src/db/sql.ts` with its 5,000-value test, and the guard against hand-built `?` lists, `test/inlist-guard.test.ts`, scans all of `src/`. `AGENTS.md` loses "The store port" and the store rows of "Layout", and keeps the SQLite limits with the new path and the lessons in [Lessons carried from the port](#lessons-carried-from-the-port). The gate loses the Go requirement. `spikes/free-tier/rows-written.test.ts` is reduced to the lean measurements, since it imported `src/store/`. The wacli figures it measured, and the commit to rerun them from, moved into `spikes/free-tier/README.md`.
+- [x] Result: no Go, no generated schema, no store. `grep -rn "src/store\|tools/fixtures\|fixturegen" src test scripts .github package.json vitest.config.ts AGENTS.md` prints nothing.
+- [x] Unit: the gate passes with coverage at 100%. The `inList` test passes from its new path.
+- [x] Perf: none. Record `skip: no runtime change`.
 
 ### PR 3b: Baileys replacements and what stays custom
 
