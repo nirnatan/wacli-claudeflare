@@ -10,7 +10,7 @@ export type SessionEvent =
 	| { type: 'pairing_started'; method: 'qr' | 'code'; at: number }
 	| { type: 'accepted'; jid: string } // the phone accepted, so WhatsApp lists the device
 	| { type: 'paired'; jid: string; at: number }
-	| { type: 'pairing_failed'; reason: string; at: number }
+	| { type: 'pairing_failed' }
 	| { type: 'logged_out'; reason: string; at: number } // WhatsApp revoked the device
 	| { type: 'logout_completed' } // local logout finished, auth wiped
 

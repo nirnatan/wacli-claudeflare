@@ -58,7 +58,7 @@ export class Session {
 		this.#auth = auth
 		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
 		this.#state = auth.loadState()
-		if (this.#state.kind === 'pairing') this.#abandonPairing('interrupted by a restart')
+		if (this.#state.kind === 'pairing') this.#abandonPairing()
 	}
 
 	get state(): SessionState {
@@ -104,10 +104,7 @@ export class Session {
 
 	async logout({ force }: { force: boolean }): Promise<LogoutResult> {
 		const pairing = this.#pairing
-		if (pairing) {
-			this.#endPairing(pairing)
-			pairing.ready.reject(new SessionError('conflict', 'pairing cancelled by logout'))
-		}
+		if (pairing) this.#endPairing(pairing, new SessionError('conflict', 'pairing cancelled by logout'))
 		const accepted = this.#acceptedJid()
 		if (accepted) this.#apply({ type: 'paired', jid: accepted, at: Date.now() }) // the phone already lists this device
 		const linked = this.#state.kind === 'paired' || this.#state.kind === 'revoked'
@@ -199,13 +196,10 @@ export class Session {
 	#onClose(reason: CloseReason, message: string): void {
 		const pairing = this.#pairing
 		if (reason === 'loggedOut') {
-			if (pairing && !this.#acceptedJid()) return this.#failPairing(pairing, new SessionError('upstream', message))
-			if (pairing) {
-				this.#endPairing(pairing)
-				pairing.ready.reject(new SessionError('upstream', message))
-			}
-			this.#apply({ type: 'logged_out', reason: message, at: Date.now() })
-			return
+			const error = new SessionError('upstream', message)
+			if (pairing && !this.#acceptedJid()) return this.#failPairing(pairing, error)
+			if (pairing) this.#endPairing(pairing, error)
+			return this.#apply({ type: 'logged_out', reason: message, at: Date.now() })
 		}
 		if (!pairing) return
 		if (reason === 'restartRequired' && !pairing.restarted) {
@@ -216,24 +210,24 @@ export class Session {
 		this.#failPairing(pairing, new SessionError('upstream', message))
 	}
 
-	#endPairing(pairing: Pairing): void {
+	#endPairing(pairing: Pairing, error?: SessionError): void {
 		this.#pairing = undefined
 		pairing.timers.forEach(clearTimeout)
+		if (error) pairing.ready.reject(error)
 	}
 
 	#failPairing(pairing: Pairing, error: SessionError): void {
 		if (this.#pairing !== pairing) return // a newer pairing or a logout replaced it
-		this.#endPairing(pairing)
-		pairing.ready.reject(error)
+		this.#endPairing(pairing, error)
 		this.#connection.end()
-		this.#abandonPairing(error.message)
+		this.#abandonPairing()
 	}
 
-	#abandonPairing(reason: string): void {
+	#abandonPairing(): void {
 		if (this.#state.kind !== 'pairing') return
 		const jid = this.#acceptedJid()
 		if (jid) return this.#apply({ type: 'paired', jid, at: Date.now() }) // the phone already lists this device, so its creds must stay
-		this.#apply({ type: 'pairing_failed', reason, at: Date.now() }, 'not_linked')
+		this.#apply({ type: 'pairing_failed' }, 'not_linked')
 	}
 
 	#acceptedJid(): string | undefined {

@@ -12,7 +12,7 @@ const events: Record<SessionEvent['type'], SessionEvent> = {
 	pairing_started: { type: 'pairing_started', method: 'code', at: 1 },
 	accepted: { type: 'accepted', jid: '1555@s.whatsapp.net' },
 	paired: { type: 'paired', jid: '1666@s.whatsapp.net', at: 2 },
-	pairing_failed: { type: 'pairing_failed', reason: 'timed out', at: 3 },
+	pairing_failed: { type: 'pairing_failed' },
 	logged_out: { type: 'logged_out', reason: 'logged out', at: 4 },
 	logout_completed: { type: 'logout_completed' },
 }
