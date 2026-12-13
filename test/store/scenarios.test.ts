@@ -49,7 +49,7 @@ const called = new Set<string>()
 
 describe('store scenarios against the Go oracle', () => {
 	for (const [path, calls] of Object.entries(scenarios)) {
-		it(nameOf(path), async () => { // oxlint-disable-line vitest/valid-title -- the title is a string derived from the scenario path
+		it(nameOf(path), async () => { // oxlint-disable-line vitest/valid-title
 			const golden = goldenFor(path)
 			if (golden === undefined) throw new Error(`no golden for ${path}; run npm run fixtures`)
 			const { outcomes, tables } = await withStore((db, storage) => {
@@ -69,8 +69,8 @@ describe('store scenarios against the Go oracle', () => {
 				const got = outcomes[i]
 				const label = `#${i} ${call.method}`
 				expect({ label, error: got?.error ?? null }).toEqual({ label, error: want?.error ?? null })
-				const compareReturns = want?.error === undefined
-				expect({ label, returns: compareReturns ? got?.returns : undefined }).toEqual({ label, returns: compareReturns ? want?.returns.map(canonGo) : undefined })
+				const wantReturns = want?.error === undefined ? want?.returns.map(canonGo) : got?.returns // the oracle records no returns for a failed call
+				expect({ label, returns: got?.returns }).toEqual({ label, returns: wantReturns })
 			})
 			expect(maskTsWallClock(tables)).toEqual(maskGoldenWallClock(golden.tables, golden.generatedAt))
 		})

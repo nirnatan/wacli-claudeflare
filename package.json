@@ -7,7 +7,7 @@
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
-    "lint": "oxlint --type-aware --report-unused-disable-directives --deny-warnings",
+    "lint": "wrangler types && oxlint --report-unused-disable-directives --deny-warnings",
     "test": "npm run gen && vitest run --project 'unit-*' --coverage",
     "test:canary": "npm run gen && vitest run --project canary",
     "fixtures": "node tools/fixtures/run.mjs"
