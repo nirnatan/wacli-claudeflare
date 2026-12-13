@@ -26,7 +26,7 @@ A port of [wacli](https://github.com/openclaw/wacli) (Go, pinned at commit `78c5
 | `tools/fixtures/` | The Go oracle that produces the store's golden files. |
 | `scripts/` | Build scripts and their `node:test` tests. |
 
-Command calls use one route shape: `POST /v1/accounts/:account/commands/:name`. The plan is one named command per wacli command. Today the registry holds `auth.start`, `auth.status`, and `auth.logout`. The gateway also serves `GET /v1/version` and `GET /internal/handshake`. Store methods are never exposed directly.
+Command calls use one route shape: `POST /v1/accounts/:account/commands/:name`. The plan is one named command per wacli command. Today the registry holds `auth.start`, `auth.status`, and `auth.logout`. The gateway also serves `GET /v1/version` (with the service mode) and `GET /internal/handshake`. Store methods are never exposed directly.
 
 ## The gate
 
@@ -144,6 +144,20 @@ The store is checked against wacli's real Go code, not against a description of 
 **The form-post check, and why it reads two headers.** A `POST` must come from the page's own origin. Browsers do not always send a usable `Origin` on a same-origin form post: under `Referrer-Policy: no-referrer` they send `Origin: null`. That rejected every form in the first version. `sameOrigin` in `handler.ts` therefore trusts `Sec-Fetch-Site` when the browser sends it, because a page cannot set that header, and falls back to an exact `Origin` match when it is absent. The pages send `Referrer-Policy: same-origin`.
 
 **To check a page in a browser,** create `.dev.vars` with a throwaway `API_TOKEN`, run `npm run dev`, and open `http://localhost:8788/ui`. Starting a QR pairing there contacts WhatsApp for real, but nothing links until a phone scans the code. Do not submit a real phone number for a pairing code. Safari may drop the `Secure` cookie on plain `http://localhost`. Chrome and Firefox keep it.
+
+## Service mode
+
+`SERVICE_MODE` in `wrangler.jsonc` is `read-only` or `read-send`. It is a deploy setting: a caller holding only the API token cannot change it. The checked-in value is `read-only`. A missing, empty or unrecognized value also means read-only (`parseServiceMode` in `src/service-mode.ts`, the only place that reads the raw value).
+
+- **Read only:** the service connects to WhatsApp, receives and stores messages, and answers queries. It does nothing on WhatsApp that another person or the owner's other devices would see.
+- **Read and send:** the same, and it may also send.
+- **Every command declares an `effect`,** a required field of `defineCommand`, so an unclassified command does not compile. `CommandEffect` in `src/commands/define.ts` holds the rule for choosing one. The three `auth.*` commands are `session`. Anything `outbound` is refused in read-only mode.
+- **One check enforces it:** `executeInMode` in `src/commands/define.ts`, called from `Account.execute` before the command parses its parameters. A refusal is the failure code `forbidden`, HTTP 403. `test/service-mode.test.ts` tests it with a command defined inside the test, because the registry holds no `outbound` command yet.
+- **The mode is shown** by `GET /v1/version` (`mode`) and by the account page.
+
+**To switch the mode,** edit `SERVICE_MODE` in `wrangler.jsonc`, in both the top-level `vars` (production) and `previews.vars` (previews), and merge to `main`. Workers Builds deploys it. Do not set it in the dashboard: `keep_vars` is not set, so Wrangler treats the file as the source of truth and the next deploy overwrites a dashboard edit. A preview does not inherit top-level `vars`, which is why the block is repeated. This is from Wrangler 4.168's config schema (`keep_vars`, `PreviewsConfig`) and the configuration docs; a live deployment has not been checked (see `PLAN.md`).
+
+**Not enforced yet.** A misclassified command can still reach a socket that sends, because commands are handed the same session in both modes. Baileys may also send things that are not commands (read receipts, presence on connect, delivery acknowledgements). `PLAN.md` carries both to the ingest and send pull requests.
 
 ## Testing lessons
 

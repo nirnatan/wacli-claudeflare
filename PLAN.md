@@ -236,6 +236,16 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [x] Unit: sign-in, cookie expiry and tampering, rotated token, the CSRF matrix with the headers browsers send, every page state, cancel at each waiting stage and not after acceptance, a rejected command call, a QR too long to draw, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation in the schema, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
 - [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
 
+### PR 2c: service mode
+
+- [x] Depends on: PR 2b.
+- [x] Files: `src/service-mode.ts`, `src/commands/define.ts`, `src/commands/auth.ts`, `src/account.ts`, `src/gateway.ts`, `src/http.ts`, `src/ui/`, `wrangler.jsonc`, `test/service-mode.test.ts`.
+- [x] Change: `SERVICE_MODE` (`read-only` or `read-send`) is a deploy variable, repeated under `previews`. Every command declares an `effect` (`read`, `local`, `session`, `outbound`) and `Account.execute` refuses an `outbound` command in read-only mode with the failure code `forbidden` (HTTP 403) before it parses parameters. `GET /v1/version` and the account page show the mode.
+- [x] Unit: parsing of each value, missing, empty and garbage; every mode and effect pair; the refusal before parameter parsing; `session` commands in both modes; an `outbound` command defined in the test, refused in read-only and run in read-send, over HTTP; the version and the page in each setting; a command without an effect does not compile. The refusal check was broken on purpose and the tests failed.
+- [ ] Live: switch `SERVICE_MODE` to `read-send` in `wrangler.jsonc` on a deployment and deploy. Pass: `GET /v1/version` and the account page change to read and send. Switch it back. Pass: both read only again.
+- Carried to PR 7 (send), the second layer: in read-only mode a command is never handed a socket that can send, so a misclassified command still cannot send. Today `Account` hands every command the same session.
+- Carried to PRs 5 and 7: Baileys sends things that are not commands, such as read receipts, presence on connect, and delivery acknowledgements. Check each against read-only mode. Delivery acknowledgements for incoming messages are required by the protocol and stay.
+
 ### PR 3: connection supervisor
 
 - [ ] Depends on: PR 2.
@@ -292,6 +302,7 @@ Carried from the review of 4a:
 ### PR 5: ingest
 
 - [ ] Depends on: PRs 3 and 4.
+- [ ] Carried from PR 2c: check each thing Baileys sends on its own (read receipts, presence on connect) against read-only mode.
 - [ ] Files: `src/ingest/*.ts`.
 - [ ] Change: Baileys events to store writes for messages, receipts, edits, reactions, revokes, chats, contacts, groups, polls, calls, and bounded history sync.
 - [ ] Result: messages you receive on the phone appear in `messages list`.
@@ -311,7 +322,7 @@ Carried from the review of 4a:
 
 ### PR 7: send
 
-- [ ] Depends on: PR 5. Review-gated.
+- [ ] Depends on: PR 5. Review-gated. Carries the second layer of read-only mode from PR 2c.
 - [ ] Files: `src/send/*.ts`, `src/commands/send.ts`, `src/commands/messages-write.ts`.
 - [ ] Change: the send slot, intent ledger, retry rule, warm-up, spacing, and the text, reaction, location, contact, poll, select, edit, revoke, delete, and forward builders.
 - [ ] Result: a sent text arrives and appears in the store after WhatsApp accepts it.
