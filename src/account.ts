@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
-import { findCommand, ParseError } from './commands/registry'
-import type { CommandContext } from './commands/registry'
+import { ParamsError } from './commands/define'
+import type { CommandContext } from './commands/define'
+import { findCommand } from './commands/registry'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
@@ -33,7 +34,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		try {
 			return { status: 200, json: JSON.stringify(await command.execute(this, params)) }
 		} catch (err) {
-			if (err instanceof ParseError) return failure(400, err.message)
+			if (err instanceof ParamsError) return failure(400, err.message)
 			if (err instanceof SessionError) return failure(err.status, err.message)
 			console.error('command failed', name, err instanceof Error ? err.message : 'unknown error')
 			return failure(500, 'internal error')

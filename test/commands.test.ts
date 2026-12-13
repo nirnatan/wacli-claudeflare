@@ -39,9 +39,21 @@ describe('command route', () => {
 	})
 
 	it('returns 400 for malformed JSON and non-object bodies', async () => {
-		expect((await post('/v1/accounts/acct/commands/auth.status', '{oops')).status).toBe(400)
-		expect((await post('/v1/accounts/acct/commands/auth.status', '')).status).toBe(400)
-		expect((await post('/v1/accounts/acct/commands/auth.status', '[]')).status).toBe(400)
+		for (const body of ['{oops', '[]', 'null', '"text"', '7']) {
+			expect((await post('/v1/accounts/acct/commands/auth.status', body)).status, body).toBe(400)
+		}
+	})
+
+	it('treats a missing or empty body as no parameters', async () => {
+		const noBody = await exports.default.fetch(
+			new Request('https://example.test/v1/accounts/acct/commands/auth.status', {
+				method: 'POST',
+				headers: { Authorization: 'Bearer test-token' },
+			}),
+		)
+		expect(noBody.status).toBe(200)
+		expect(await noBody.json()).toEqual({ state: { kind: 'unpaired' } })
+		expect((await post('/v1/accounts/acct/commands/auth.logout', '')).status).toBe(200)
 	})
 
 	it.each([
@@ -59,8 +71,15 @@ describe('command route', () => {
 		expect(await res.json()).toHaveProperty('error')
 	})
 
-	it('returns 400 for a non-boolean connect', async () => {
-		expect((await command('auth.status', { connect: 'yes' })).status).toBe(400)
+	it('returns 400 with the schema message for a non-boolean connect', async () => {
+		const res = await command('auth.status', { connect: 'yes' })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual({ error: 'connect must be a boolean' })
+	})
+
+	it('names the phone rule when the phone is malformed', async () => {
+		const res = await command('auth.start', { method: 'code', phone: '+972501234567' })
+		expect(await res.json()).toEqual({ error: 'phone must be 7 to 15 digits, with no + or spaces' })
 	})
 })
 

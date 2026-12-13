@@ -23,6 +23,18 @@ function bearerToken(request: Request): string {
 	return match?.[1] ?? ''
 }
 
+function parseBody(text: string): { ok: true; value: object } | { ok: false; error: string } {
+	if (text.trim() === '') return { ok: true, value: {} }
+	let value: unknown
+	try {
+		value = JSON.parse(text)
+	} catch {
+		return { ok: false, error: 'body must be valid JSON' }
+	}
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'body must be a JSON object' }
+	return { ok: true, value }
+}
+
 export default {
 	async fetch(request, env): Promise<Response> {
 		if (!env.API_TOKEN) return Response.json({ error: 'server misconfigured' }, { status: 500 })
@@ -41,13 +53,9 @@ export default {
 		const route = request.method === 'POST' ? COMMAND_ROUTE.exec(pathname) : null
 		const [, account, name] = route ?? []
 		if (account !== undefined && name !== undefined && ACCOUNT_NAME.test(account) && findCommand(name)) {
-			let params: unknown
-			try {
-				params = await request.json()
-			} catch {
-				return Response.json({ error: 'body must be valid JSON' }, { status: 400 })
-			}
-			const outcome = await env.ACCOUNT.getByName(account).execute(name, params)
+			const params = parseBody(await request.text())
+			if (!params.ok) return Response.json({ error: params.error }, { status: 400 })
+			const outcome = await env.ACCOUNT.getByName(account).execute(name, params.value)
 			return new Response(outcome.json, { status: outcome.status, headers: { 'Content-Type': 'application/json' } })
 		}
 		return Response.json({ error: 'not found' }, { status: 404 })

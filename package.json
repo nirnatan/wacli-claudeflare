@@ -11,7 +11,8 @@
     "test:canary": "npm run gen && vitest run --project canary"
   },
   "dependencies": {
-    "baileys": "7.0.0-rc14"
+    "baileys": "7.0.0-rc14",
+    "valibot": "1.5.0"
   },
   "devDependencies": {
     "wrangler": "4.168.0",
