@@ -312,7 +312,7 @@ No experiment settles these. Each has the default I would pick.
 	             ├─> PR 9 events out
 	             └─> PR 11 history, upkeep
 
-- PR 2b has landed. PR 2c (service mode) is written on another branch and lands before PR 2d.
+- PR 2b and PR 2c (service mode) have landed.
 - PR 2d is small and lands before PR 3, so the sync logs from its first deploy.
 - PR 4 depends only on PR 1 and can run in parallel with PRs 2 to 2d and PR 3.
 - PR 6 depends only on PR 4 and can run in parallel with PR 5, on fixtures.
@@ -365,9 +365,20 @@ The shape below and its review rule are a **proposal** the owner has not confirm
 - [x] Unit: sign-in, cookie expiry and tampering, rotated token, the CSRF matrix with the headers browsers send, every page state, cancel at each waiting stage and not after acceptance, a rejected command call, a QR too long to draw, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation in the schema, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
 - [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
 
+### PR 2c: service mode
+
+- [x] Depends on: PR 2b.
+- [x] Files: `src/service-mode.ts`, `src/commands/define.ts`, `src/commands/registry.ts`, `src/commands/auth.ts`, `src/account.ts`, `src/gateway.ts`, `src/http.ts`, `src/ui/`, `wrangler.jsonc`, `vitest.config.ts`, `test/service-mode.test.ts`, `test/helpers.ts`.
+- [x] Change: `SERVICE_MODE` (`read-only` or `read-send`) is a deploy variable, repeated under `previews`, and read only by `readServiceMode`. Every command declares an `effect` (`session`, `outbound`, `fetch`, `local`, `read`). The `execute` that `defineCommand` returns reads the mode from its context and, in read-only mode, refuses any effect outside the allow-list (`session`, `fetch`, `local`, `read`) with the failure code `forbidden` (HTTP 403) before it parses parameters. `commandNamed` refuses a name that is not the registry's own key. `GET /v1/version` and the account page show the mode, and a warning for an unrecognized value.
+- [x] Unit: the reader for `read-send`, `read-only`, missing, empty, wrong case, surrounding whitespace and a non-string; the check called on a command defined in the test with a plain context object, refusing `outbound` in read-only before parameter parsing, running it in read-send, running the other four effects in both modes, and refusing an unknown effect or a missing mode; the registry's name-to-effect table; inherited names such as `constructor` refused by the registry and by `Account.execute`; an `Account` built with a `read-send` env; the version and the page in each setting, with the warning escaped. Four parts were broken on purpose, one at a time, and tests failed for each: the allow-list allowing everything, the check removed, the reader returning `read-send` for an unrecognized value, the own-key check removed. Switching `wrangler.jsonc` to `read-send` leaves the suite green, because `vitest.config.ts` pins the test value.
+- "A command without an effect does not compile" is enforced by types only. At run time such a command is refused in read-only mode.
+- [ ] Live: switch `SERVICE_MODE` to `read-send` in `wrangler.jsonc` on a deployment and deploy. Pass: `GET /v1/version` and the account page change to read and send. Switch it back. Pass: both read only again. Also set the variable in the dashboard, then deploy. Pass: the deploy replaces the dashboard value. That is expected from Wrangler 4.168's config schema (`keep_vars` unset, `PreviewsConfig` not inheriting top-level `vars`) and the configuration docs, and is unverified.
+- Carried to PR 7 (send), the second layer: in read-only mode a command is never handed a socket that can send, so a misclassified command still cannot send. Today `Account` hands every command the same session.
+- Carried to PR 5 (ingest): what Baileys sends without a command. `AGENTS.md` ("What Baileys sends on its own") has the files and lines.
+
 ### PR 2d: structured logs
 
-- [ ] Depends on: PR 2.
+- [ ] Depends on: PR 2c.
 - [ ] Files: `src/log.ts`, `src/account.ts`, `src/wa/connection.ts`, `test/log.test.ts`.
 - [ ] Change: the shared log helper from [Logging](#logging). `Account.execute` logs every command. `Connection` logs every connection attempt.
 - [ ] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration.
@@ -543,6 +554,7 @@ Carried from the review of 4a:
 ### PR 5: ingest
 
 - [ ] Depends on: PRs 3 and 4.
+- [ ] Carried from PR 2c, an open question: can the delivery receipts be withheld in read-only mode without breaking message delivery? Baileys sends a receipt of type `inactive` for every incoming message (`node_modules/baileys/lib/Socket/messages-recv.js` lines 1413 to 1417, `sendActiveReceipts` false from line 39) and presence `unavailable` on every open (`node_modules/baileys/lib/Socket/chats.js` line 1065, with `markOnlineOnConnect: false` in `src/wa/socket-options.ts`). Answer it, then make the account page's read-only text match.
 - [ ] Files: `src/ingest/*.ts`.
 - [ ] Change: Baileys events to store writes for messages, receipts, edits, reactions, revokes, chats, contacts, groups, polls, calls, and bounded history sync. Writes happen inside the sync that received the events, and the sync summary reports `rowsWritten` and `newest_message_at`. Turn history sync on (`shouldSyncHistoryMessage` in `src/wa/socket-options.ts`), and give the first sync after pairing its own done rule, since history chunks arrive after the queue flag and how long they keep coming is unmeasured (PR 3).
 - [ ] Result: messages you receive on the phone appear in `messages list` after the next sync.
@@ -564,7 +576,8 @@ Carried from the review of 4a:
 
 ### PR 7: send
 
-- [ ] Depends on: PR 5. Review-gated.
+- [ ] Depends on: PR 5. Review-gated. Carries the second layer of read-only mode from PR 2c.
+- [ ] The first `outbound` command adds the HTTP-level test of the 403 in read-only mode. Until then no production command can reach it through the gateway; `HTTP_STATUS` maps every failure code by type.
 - [ ] Files: `src/send/*.ts`, `src/commands/send.ts`, `src/commands/messages-write.ts`.
 - [ ] Change: the send slot, intent ledger, retry rule, warm-up, spacing, and the text, reaction, location, contact, poll, select, edit, revoke, delete, and forward builders. Sends are `outbound` commands and connect on demand through PR 3's path for commands that connect. A send that connects also drains and stores the offline queue (**proposal**, decision 13).
 - [ ] Result: a sent text arrives and appears in the store after WhatsApp accepts it.

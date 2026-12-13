@@ -18,7 +18,7 @@ describe('gateway auth', () => {
 	it('serves /v1/version with the right token', async () => {
 		const res = await api('/v1/version')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14' })
+		expect(await res.json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only' })
 	})
 
 	it('returns 404 JSON for unknown routes', async () => {

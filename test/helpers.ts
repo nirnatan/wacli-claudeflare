@@ -1,5 +1,6 @@
 import { env, exports } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
+import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
 import { AuthStore } from '../src/wa/auth-store'
 import type { FakeSocket, FakeWhatsApp } from './fake-whatsapp'
@@ -13,16 +14,17 @@ interface ApiInit {
 	method?: string
 	body?: string
 	token?: string | null // null sends no Authorization header
+	env?: Env // serves the request from the gateway with this env instead of the test Worker's
 }
 
-export const api = (path: string, { method = 'GET', body, token = 'test-token' }: ApiInit = {}) =>
-	exports.default.fetch(
-		new Request(`https://example.test${path}`, {
-			method,
-			body,
-			headers: token === null ? {} : { Authorization: `Bearer ${token}` },
-		}),
-	)
+export function api(path: string, { method = 'GET', body, token = 'test-token', env: apiEnv }: ApiInit = {}): Promise<Response> {
+	const request = new Request<unknown, IncomingRequestCfProperties>(`https://example.test${path}`, {
+		method,
+		body,
+		headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+	})
+	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
+}
 
 /** Writes the account's stored rows, then restarts its object so the next request loads them. */
 export async function seedAccount(name: string, seed: (store: AuthStore, storage: DurableObjectStorage) => void): Promise<void> {

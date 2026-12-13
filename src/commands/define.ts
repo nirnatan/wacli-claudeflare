@@ -1,34 +1,70 @@
 import * as v from 'valibot'
 import type { Session } from '../wa/session'
+import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
 
-export class ParamsError extends Error {}
+export class CommandError extends Error {
+	readonly code: 'params' | 'forbidden'
+
+	constructor(code: CommandError['code'], message: string) {
+		super(message)
+		this.code = code
+	}
+}
+
+/**
+ * What a command does. This is the one place that says how to classify a command. Take the first label that fits, in this order:
+ *
+ * - `session`: manages the link itself: pairing, logging out, checking the connection. Allowed in both modes. This is a decision:
+ *   pairing and logging out do change the linked-devices list on the phone.
+ * - `outbound`: does something on WhatsApp that another person or the owner's other devices can see. That is sending a message, media,
+ *   a reaction or a poll; editing or deleting a message; marking a chat read (it sends read receipts); typing and presence; group,
+ *   profile and block changes; and archive, pin and mute (they sync to the owner's other devices). Refused in read-only mode.
+ * - `fetch`: asks WhatsApp or the phone for data, and no person or other device sees anything: downloading media (including asking
+ *   the phone to upload it again), history backfill, refreshing group or contact data, subscribing to presence, resyncing app state.
+ *   A fetch that also does something visible, such as marking a chat read, is `outbound`.
+ * - `local`: changes data kept in this service only.
+ * - `read`: only reads local data.
+ *
+ * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
+ * connect. The scheduled sync will use that.
+ */
+export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
+
+const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch', 'local', 'read'])
 
 export interface CommandContext {
 	readonly session: Session
+	readonly mode: ServiceMode
 }
 
-export type CommandFailureCode = 'params' | SessionErrorCode | 'internal'
+export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
 
 export type CommandFailure = { ok: false; code: CommandFailureCode; error: string }
 
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema
+	readonly effect: CommandEffect
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
+	readonly effect: CommandEffect
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<Result>
 }): Command<Schema, Result> {
 	return {
 		params: spec.params,
+		effect: spec.effect,
 		execute: async (context, rawParams) => {
+			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
+				throw new CommandError('forbidden', 'this service is in read-only mode, so it cannot do this on WhatsApp; the mode is a deploy setting (SERVICE_MODE), not something a caller can change')
+			}
 			if (typeof rawParams !== 'object' || rawParams === null || Array.isArray(rawParams)) {
-				throw new ParamsError('parameters must be a JSON object') // valibot's object() accepts arrays
+				throw new CommandError('params', 'parameters must be a JSON object') // valibot's object() accepts arrays
 			}
 			const parsed = v.safeParse(spec.params, rawParams)
-			if (!parsed.success) throw new ParamsError(parsed.issues.map((issue) => issue.message).join('; '))
+			if (!parsed.success) throw new CommandError('params', parsed.issues.map((issue) => issue.message).join('; '))
 			return spec.run(context, parsed.output)
 		},
 	}
