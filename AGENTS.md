@@ -125,6 +125,31 @@ A bump of Baileys reruns all four. The canary test catches a broken patch or a p
 - After the phone accepts, do not return the used QR code. Report `linking`.
 - A `loggedOut` close on a device that was never linked is not `revoked`.
 
+## Baileys first
+
+The owner's rule (2026-12-13): "replace any custom code we wrote with the baileys implementation if possible". Apply it like this.
+
+- Before you write a helper, search `node_modules/baileys/lib/index.d.ts` and the files it re-exports. If Baileys has it, import it. `jidDecode` replaced a hand-written JID split this way.
+- Run Baileys' version on the runtime before you adopt it or reject it, in the Workers test pool or on a Preview. A pass in Node is not proof for limits: the PBKDF2 cap and the `/tmp` behaviour below only showed on `workerd`.
+- Keep custom code only when Baileys has nothing equivalent or its version cannot run here, and write the reason next to the code. A reviewer sends back a helper that duplicates an export.
+- Prefer a platform built-in over a local helper too: `Promise.withResolvers` replaced `deferred()` (`tsconfig.json` adds `ES2024.Promise` to `lib` for the types).
+
+**Kept custom, and why.** Each row was run on `workerd` unless marked inferred. Do not retry these without new evidence.
+
+| Custom code | Why Baileys' version does not serve |
+|---|---|
+| `src/wa/auth-store.ts` | `useMultiFileAuthState` writes `/tmp`, which is memory private to one object instance (the file vanished on restart while the SQLite row survived), writes elsewhere fail, and its module-level `fileLocks` map grows with every call. `makeCacheableSignalKeyStore` works, but its NodeCache starts a `setInterval` that keeps the object billed. `makeWASocket` already wraps the key store in `addTransactionCapability`. |
+| Connection and session state | `creds.registered` is never set true in rc14, only `paired.jid` duplicates `creds.me.id`, and `waitForConnectionUpdate` rejects on close and has no settle timer. |
+| The version cache in `src/wa/socket-options.ts` | Baileys has none, and `fetchLatestBaileysVersion` reads its own constant from GitHub, not WhatsApp's live version. |
+| The silent logger | `ILogger` is not exported at the top level, and the default is pino to the console, which breaks the no-console rule. |
+| `src/wa/ws-shim.ts` | Baileys imports `ws` directly and its only hook is an http `agent`. |
+| `scripts/extract-wasm.mjs` | Baileys pins `whatsapp-rust-bridge` 0.5.4, which inlines the WASM. 0.6 alpha loads it with `readFileSync`, so it would still need patching (inferred, not run). |
+| `src/wa/pbkdf2-shim.ts` | Baileys hard-codes `2 << 16` iterations, above the edge's 100,000 cap. |
+| `src/wa/errors.ts` | Baileys' helpers map nodes and socket errors to codes, not messages, and Boom is not re-exported. |
+| `withTimeout` | `promiseTimeout` rejects with a Boom instead of returning a fallback, so no lines are saved. |
+| Phone normalisation in `src/commands/auth.ts` | `jidEncode('+972 50-123', 's.whatsapp.net')` returns the string unvalidated. |
+| The JID pattern in `src/log.ts`, QR rendering | Nothing in Baileys does either: it redacts nothing, and `printQRInTerminal` is removed. |
+
 ## The store port
 
 The store is checked against wacli's real Go code, not against a description of it.

@@ -14,6 +14,7 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 
 - A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and one RPC route, `POST /v1/accounts/:account/commands/:name`, for the three auth commands.
 - The `Account` Durable Object: Baileys auth state in SQLite, QR and phone-code pairing, logout, the revoked-session marker; and a server-rendered pairing page at `/ui`.
+- Two replacements of custom code (PR 3b): the pairing page decodes the linked JID with Baileys' `jidDecode`, and `Promise.withResolvers` replaced a local helper. `AGENTS.md` ("Baileys first") lists what stays custom and why.
 - Service mode (`read-only` or `read-send`) as a deploy variable checked inside every command, and one structured log line per command, connection attempt and pairing.
 - Pairing by code under the edge's PBKDF2 cap (pull request #12): `src/wa/pbkdf2-shim.ts`, and a self-test, `src/wa/pairing-key-check.ts`, reported as `pairingKey` in the `GET /internal/handshake` response and as a log kind.
 - CI with typecheck, lint, tests and a 100% coverage gate. Workers Builds deploys `main` and builds a Preview per pull request.
@@ -26,16 +27,15 @@ Nothing is stored, synced or sent yet. **Inferred:** any connection made today r
 **What comes next**, in landing order:
 
 1. PR 3: remove the wacli port.
-2. PR 3b: two small replacements (one from Baileys, one built into `workerd`), and a table of what stays custom and why.
-3. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
-4. PR 5: the lean store.
-5. PR 6: ingest, which maps Baileys events to rows.
-6. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
-7. PR 7b: history and the first sync after pairing.
-8. PR 7c: connections for commands that need WhatsApp.
-9. PR 8: the read endpoints.
-10. PR 9: sending text.
-11. PR 10: media download on demand.
+2. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
+3. PR 5: the lean store.
+4. PR 6: ingest, which maps Baileys events to rows.
+5. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
+6. PR 7b: history and the first sync after pairing.
+7. PR 7c: connections for commands that need WhatsApp.
+8. PR 8: the read endpoints.
+9. PR 9: sending text.
+10. PR 10: media download on demand.
 
 **What is yours to decide**: the 14 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
 
@@ -528,8 +528,8 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## Pull requests in landing order
 
-	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d
-	next:   PR 3 ─┬─> PR 3b ─> PR 4 REST ───────┬─> PR 7a sync ─┬─> PR 7b history
+	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3b
+	next:   PR 3 ─┬─> PR 4 REST ───────┬─> PR 7a sync ─┬─> PR 7b history
 	              └─> PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
 	                              └─> PR 8 read (also needs PR 4) ───────────────────────┘
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
@@ -589,30 +589,15 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ### PR 3b: Baileys replacements and what stays custom
 
-- [ ] Depends on: PR 3.
-- [ ] Change, from the audit (each candidate run on `workerd` in the Workers test pool):
-	- `linkedNumber` in `src/ui/views.ts` (`jid.split(/[:@]/)[0]`) becomes `jidDecode(jid)?.user`, with a fallback, because `jidDecode('nonsense')` is `undefined`.
-	- `deferred()` in `src/wa/connection.ts` becomes `Promise.withResolvers`, which `workerd` has. Not Baileys, the same spirit.
-	- Not recommended: `useMultiFileAuthState` on `/tmp` for the handshake's key store; its module-level `fileLocks` map grows with every call.
-- [ ] Kept, with the reason written next to the code, so nobody tries again:
-
-	| Custom code | Why Baileys' version does not serve |
-	|---|---|
-	| `src/wa/auth-store.ts` | `useMultiFileAuthState` writes to `/tmp`, which on `workerd` is memory private to one Durable Object instance: the file was gone after a restart while the SQLite row survived. Writing outside `/tmp` fails with "operation not permitted". `makeWASocket` already wraps the key store in `addTransactionCapability`. `makeCacheableSignalKeyStore` works, but its NodeCache starts a `setInterval`, and a pending timer keeps the object billed. |
-	| Connection and session state | `creds.registered` is never set true in rc14. Only `paired.jid` duplicates `creds.me.id`. `waitForConnectionUpdate` rejects on close and has no settle timer. |
-	| The version cache in `src/wa/socket-options.ts` | Baileys has none. `fetchLatestBaileysVersion` reads Baileys' own constant from GitHub, not WhatsApp's live version. |
-	| The silent logger | `ILogger` is not exported at the top level, and the default is pino to the console, which breaks the no-console rule. |
-	| `src/wa/ws-shim.ts` | Baileys imports `ws` directly; its only hook is an http `agent`. |
-	| `scripts/extract-wasm.mjs` | Baileys pins `whatsapp-rust-bridge` 0.5.4, which inlines the WASM. 0.6 alpha loads it with `readFileSync`, so it would still need patching (**inferred**, not run). |
-	| `src/wa/pbkdf2-shim.ts` (#12) | Baileys hard-codes `2 << 16` iterations, above the edge's 100,000 cap. |
-	| `src/wa/errors.ts` | Baileys' helpers map nodes and socket errors to codes, not messages, and Boom is not re-exported. |
-	| `withTimeout` | `promiseTimeout` rejects with a Boom instead of returning a fallback, so no lines are saved. |
-	| Phone normalisation in `src/commands/auth.ts` | `jidEncode('+972 50-123', 's.whatsapp.net')` returns the string unvalidated. |
-	| The JID pattern in `src/log.ts`, QR rendering, everything that is not WhatsApp protocol | Nothing in Baileys does it; `printQRInTerminal` is removed. |
-
-- [ ] Unit: the existing tests pass unchanged. A test for `linkedNumber` covers a JID with a device suffix and a malformed one. Coverage stays at 100%.
+- [x] Depends on: none in the end. It touches no file that PR 3 removes.
+- [x] Change, from the audit (each candidate run on `workerd` in the Workers test pool):
+	- `linkedNumber` in `src/ui/views.ts` uses `jidDecode(jid)?.user`, falling back to the raw string because `jidDecode('nonsense')` is `undefined`. The gateway already loads Baileys through `./account`, and `wrangler deploy --dry-run` measured the bundle at 6404.49 KiB before and 6404.33 KiB after (**measured**).
+	- `deferred()` in `src/wa/connection.ts` is gone. `Promise.withResolvers` runs in the Workers test pool and `compatibility_date` is 2026-11-01; `tsconfig.json` adds `ES2024.Promise` to `lib`.
+	- Not adopted: `useMultiFileAuthState` for the handshake's key store, because its module-level `fileLocks` map grows with every call.
+- [x] Kept, with the reason: the table is now in `AGENTS.md`, "Baileys first".
+- [x] Unit: the existing tests pass unchanged. New tests cover a device JID, a LID and a string that is not a JID. Each failed against a broken `linkedNumber`. Coverage is 100%.
 - [ ] Live: none. Record `skip: two local helpers`. The Preview build passes.
-- [ ] Perf: none. Record `skip: same calls, same paths`.
+- [x] Perf: none. Record `skip: same calls, same paths`.
 
 ### PR 4: REST routes, auth commands moved
 
