@@ -1,6 +1,8 @@
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailureCode } from '../commands/define'
 import type { Offer, PairingStage, StatusResult, Unlink } from '../wa/session'
+import { SERVICE_MODE_LABEL, SERVICE_MODE_MEANING } from '../service-mode'
+import type { ServiceMode } from '../service-mode'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
@@ -66,6 +68,7 @@ export const noticePage = ({ title, text, signedIn, back }: { title: string; tex
 
 const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	params: 'Check the value and try again.',
+	forbidden: 'Sending needs the service mode read and send. That is a deploy setting, so change it in wrangler.jsonc and deploy.',
 	conflict: 'The account is not in the state this page assumed. Open the account page to see where it is.',
 	upstream: 'WhatsApp could not be reached or refused the request. Try again in a minute.',
 	timeout: 'WhatsApp did not answer in time. Try again.',
@@ -183,9 +186,11 @@ const accountBody = (account: string, status: StatusResult, retry?: StartRetry):
 	}
 }
 
-export const accountPage = (account: string, status: StatusResult, retry?: StartRetry): Markup => {
+const modeNote = (mode: ServiceMode): Markup => html`<p class="muted"><strong>${SERVICE_MODE_LABEL[mode]}.</strong> ${SERVICE_MODE_MEANING[mode]}</p>`
+
+export const accountPage = (account: string, status: StatusResult, mode: ServiceMode, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	return page({ title: `${account}: ${title}`, body: html`${body}${switchForm(account)}`, refresh }, true)
+	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${body}${switchForm(account)}`, refresh }, true)
 }
 
 const UNLINK_TEXT: Record<Unlink, string> = {

@@ -1,6 +1,7 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput, CommandResult } from '../commands/registry'
+import { parseServiceMode } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
 import { describeError } from '../wa/errors'
 import type { StatusResult } from '../wa/session'
@@ -69,7 +70,7 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 	if (failure.code !== 'params') return commandFailed(context.account, failure)
 	const status = await runCommand(context.env, context.account, 'auth.status', {})
 	if (!status.ok) return commandFailed(context.account, status)
-	return reply(400, accountPage(context.account, status.value, { error: failure.error, phone: context.form.get('phone') ?? '' }))
+	return reply(400, accountPage(context.account, status.value, parseServiceMode(context.env.SERVICE_MODE), { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
@@ -104,7 +105,7 @@ const ROUTES: Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ({}), ({ account }, status) => reply(200, accountPage(account, status))),
+		handle: onCommand('auth.status', () => ({}), ({ account, env }, status) => reply(200, accountPage(account, status, parseServiceMode(env.SERVICE_MODE)))),
 	},
 	{
 		method: 'POST',

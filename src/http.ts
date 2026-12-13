@@ -1,6 +1,6 @@
 import type { CommandFailureCode } from './commands/define'
 
-export const HTTP_STATUS: Record<CommandFailureCode, number> = { params: 400, conflict: 409, upstream: 502, timeout: 504, internal: 500 }
+export const HTTP_STATUS: Record<CommandFailureCode, number> = { params: 400, forbidden: 403, conflict: 409, upstream: 502, timeout: 504, internal: 500 }
 
 const encoder = new TextEncoder()
 
