@@ -116,12 +116,11 @@ export const SEED_ROWS: readonly { readonly sql: string; readonly values: readon
 		]
 	},
 	{
-		"sql": "INSERT INTO \"retrieval_state\" (\"id\", \"last_sync_at\", \"revision\", \"store_id\") VALUES (?, ?, ?, ?)",
+		"sql": "INSERT INTO \"retrieval_state\" (\"id\", \"last_sync_at\", \"revision\", \"store_id\") VALUES (?, ?, ?, lower(hex(randomblob(16))))",
 		"values": [
 			1,
 			null,
-			0,
-			"33e24c61cdba87d3121dc18f4b790e22"
+			0
 		]
 	},
 	{

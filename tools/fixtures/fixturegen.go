@@ -7,11 +7,13 @@ package main
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
 	"sort"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/openclaw/wacli/internal/store"
@@ -113,7 +115,7 @@ func replay(scenarioPath, dbPath string) {
 				}
 				continue
 			}
-			r.Returns = append(r.Returns, v.Interface())
+			r.Returns = append(r.Returns, goShape(v))
 		}
 		results = append(results, r)
 	}
@@ -164,6 +166,9 @@ func dump(path string) map[string][]map[string]any {
 			for i, c := range cols {
 				row[c] = vals[i]
 			}
+			if n == "retrieval_state" { // random per store
+				row["store_id"] = "<store_id>"
+			}
 			list = append(list, row)
 		}
 		check(r.Err())
@@ -177,5 +182,51 @@ func check(err error) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fixturegen:", err)
 		os.Exit(1)
+	}
+}
+
+// goShape renders a return value keyed by Go field names, ignoring json tags, so the TypeScript side
+// only has to lowercase the first letter of each key. Unexported fields are dropped.
+func goShape(v reflect.Value) any {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return nil
+		}
+		return goShape(v.Elem())
+	case reflect.Struct:
+		if t, ok := v.Interface().(time.Time); ok {
+			return t.Format(time.RFC3339Nano)
+		}
+		out := map[string]any{}
+		for i := 0; i < v.NumField(); i++ {
+			if f := v.Type().Field(i); f.IsExported() {
+				out[f.Name] = goShape(v.Field(i))
+			}
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return nil
+		}
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return base64.StdEncoding.EncodeToString(v.Bytes())
+		}
+		out := make([]any, v.Len())
+		for i := range out {
+			out[i] = goShape(v.Index(i))
+		}
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return nil
+		}
+		out := map[string]any{}
+		for _, k := range v.MapKeys() {
+			out[fmt.Sprint(k.Interface())] = goShape(v.MapIndex(k))
+		}
+		return out
+	default:
+		return v.Interface()
 	}
 }

@@ -811,7 +811,7 @@
     "id": 1,
     "last_sync_at": null,
     "revision": 0,
-    "store_id": "33e24c61cdba87d3121dc18f4b790e22"
+    "store_id": "<store_id>"
    }
   ],
   "schema_migrations": [

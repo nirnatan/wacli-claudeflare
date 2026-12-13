@@ -79,11 +79,13 @@ function withTempDb(fn) {
 	}
 }
 
-function generate() {
+function generate(prefix = '') {
 	mkdirSync(FIXTURES, { recursive: true })
-	writeFileSync(join(FIXTURES, 'methods.golden.txt'), run(BIN, ['--list-methods']))
-	writeFileSync(join(FIXTURES, 'schema.golden.json'), withTempDb((db) => run(BIN, ['--schema', db])))
-	const scenarios = readdirSync(FIXTURES).filter((f) => f.endsWith('.scenario.json')).sort()
+	if (prefix === '') {
+		writeFileSync(join(FIXTURES, 'methods.golden.txt'), run(BIN, ['--list-methods']))
+		writeFileSync(join(FIXTURES, 'schema.golden.json'), withTempDb((db) => run(BIN, ['--schema', db])))
+	}
+	const scenarios = readdirSync(FIXTURES).filter((f) => f.endsWith('.scenario.json') && f.startsWith(prefix)).sort()
 	for (const file of scenarios) {
 		const golden = withTempDb((db) => run(BIN, [join(FIXTURES, file), db]))
 		writeFileSync(join(FIXTURES, file.replace('.scenario.json', '.golden.json')), golden)
@@ -91,6 +93,12 @@ function generate() {
 	console.log(`fixtures: methods, schema, ${scenarios.length} scenario goldens`)
 }
 
+const only = process.argv.slice(2).find((a) => !a.startsWith('-')) // `npm run fixtures -- <prefix>` regenerates matching scenario goldens with the built oracle
+if (only !== undefined) {
+	if (!existsSync(BIN)) throw new Error('run npm run fixtures once without a prefix to build the oracle')
+	generate(only)
+	process.exit(0)
+}
 ensureClone()
 patch()
 build()

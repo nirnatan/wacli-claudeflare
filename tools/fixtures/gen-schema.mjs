@@ -10,6 +10,11 @@ const statements = golden.master
 	.map((row) => row.sql)
 const seeds = Object.entries(golden.tables).flatMap(([table, rows]) =>
 	rows.map((row) => {
+		if (table === 'retrieval_state') { // the store id is random per store, as in wacli
+			const names = Object.keys(row).filter((c) => c !== 'store_id')
+			const quoted = [...names.map((c) => `"${c}"`), '"store_id"'].join(', ')
+			return { sql: `INSERT INTO "${table}" (${quoted}) VALUES (${[...names.map(() => '?'), 'lower(hex(randomblob(16)))'].join(', ')})`, values: names.map((c) => row[c]) }
+		}
 		const columns = Object.keys(row).sort((a, b) => (a === 'applied_at' ? -1 : b === 'applied_at' ? 1 : 0)) // applied_at first, see ensureSchema
 		const names = columns.map((c) => `"${c}"`).join(', ')
 		return { sql: `INSERT INTO "${table}" (${names}) VALUES (${columns.map(() => '?').join(', ')})`, values: columns.map((c) => row[c]) }

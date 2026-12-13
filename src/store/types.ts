@@ -1,0 +1,132 @@
+// Mirrors wacli's internal/store/types.go and the params structs of the ported files.
+// Property names are Go's field names with the first letter lowercased. time.Time is Date, null for Go's zero
+// time; *time.Time is Date | null; []byte is Uint8Array | null.
+
+export type Chat = {
+	jID: string
+	kind: string
+	name: string
+	lastMessageTS: Date | null
+	archived: boolean
+	pinned: boolean
+	mutedUntil: number
+	unread: boolean
+	unreadCount: number
+}
+
+export type Group = {
+	jID: string
+	name: string
+	ownerJID: string
+	isParent: boolean
+	linkedParentJID: string
+	createdAt: Date | null
+	leftAt: Date | null
+	updatedAt: Date | null
+}
+
+export type GroupParticipant = {
+	label: string | null
+	labelUpdatedAt: number | null
+	groupJID: string
+	userJID: string
+	role: string
+	updatedAt: Date | null
+}
+
+export type Button = {
+	type: string
+	displayText: string
+	iD: string
+	uRL: string
+	phoneNumber: string
+	description: string
+	responseType: string
+	index: number
+}
+
+export type MessageDiagnostic = {
+	kind: string
+	detail: string
+	observedAt: number
+}
+
+export type Message = {
+	diagnostic: MessageDiagnostic | null
+	mentionedJIDs: string[] | null
+	chatJID: string
+	chatName: string
+	msgID: string
+	senderJID: string
+	senderName: string
+	timestamp: Date | null
+	fromMe: boolean
+	text: string
+	displayText: string
+	quotedMsgID: string
+	quotedSenderJID: string
+	buttons: Button[] | null
+	isForwarded: boolean
+	forwardingScore: number
+	reactionToID: string
+	reactionEmoji: string
+	mediaType: string
+	mediaCaption: string
+	filename: string
+	mimeType: string
+	directPath: string
+	localPath: string
+	downloadedAt: Date | null
+	starred: boolean
+	starredAt: Date | null
+	edited: boolean
+	revoked: boolean
+	deletedForMe: boolean
+	deletedAt: Date | null
+	deletionReason: string
+	payloadPurgedAt: Date | null
+	deliveredTo: number
+	readBy: number
+	snippet: string
+	quotedSenderName: string
+	quotedText: string
+}
+
+export type MessageInfo = {
+	chatJID: string
+	msgID: string
+	timestamp: Date | null
+	fromMe: boolean
+	senderJID: string
+	senderName: string
+}
+
+export type Contact = {
+	jID: string
+	phone: string
+	name: string
+	alias: string
+	systemName: string
+	tags: string[] | null
+	updatedAt: Date | null
+}
+
+export type ContactActionName = {
+	jID: string
+	phone: string
+	fullName: string
+	firstName: string
+}
+
+// --- chats.go params ---
+
+export type ChatListFilter = {
+	query: string
+	limit: number
+	archived: boolean | null
+	pinned: boolean | null
+	muted: boolean | null
+	unread: boolean | null
+}
+
+// --- messages.go, search.go, starred.go params (owned by the messages port) ---

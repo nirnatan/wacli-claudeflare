@@ -39,6 +39,7 @@ export function dumpTables(storage: DurableObjectStorage): TableDump {
 			rows = storage.sql.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${name}"`).toArray()
 		}
 		out[name] = rows.map(plain)
+		if (name === 'retrieval_state') for (const row of out[name]) row.store_id = '<store_id>' // random per store, masked by the oracle too
 	}
 	return out
 }
