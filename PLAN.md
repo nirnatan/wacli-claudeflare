@@ -15,16 +15,17 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 - A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and one RPC route, `POST /v1/accounts/:account/commands/:name`, for the three auth commands.
 - The `Account` Durable Object: Baileys auth state in SQLite, QR and phone-code pairing, logout, the revoked-session marker; and a server-rendered pairing page at `/ui`.
 - Service mode (`read-only` or `read-send`) as a deploy variable checked inside every command, and one structured log line per command, connection attempt and pairing.
+- Pairing by code under the edge's PBKDF2 cap (pull request #12): `src/wa/pbkdf2-shim.ts`, and a self-test, `src/wa/pairing-key-check.ts`, reported as `pairingKey` in the `GET /internal/handshake` response and as a log kind.
 - CI with typecheck, lint, tests and a 100% coverage gate. Workers Builds deploys `main` and builds a Preview per pull request.
 - A partial port of wacli's store under `src/store/`, wired to nothing. PR 3 removes it.
 
-Live on production, 2026-12-13 (**measured**; on the Free plan, **inferred** from decision 6 below): 10 of 10 handshake canaries passed (PR 1); a QR pairing start (`auth.start`) took about 1.4 s and returned a QR; smoke tests of the pairing page and the API passed; `command`, `connect` and `pairing` lines appeared in `wrangler tail`. A pairing start by code failed there, because the edge refuses PBKDF2 above 100,000 iterations and Baileys asks for 131,072. The fix, a PBKDF2 shim and a self-test in `GET /internal/handshake`, lands with branch `fix-pairing-code-pbkdf2` before PR 3. Nobody has paired a phone yet.
+Live on production, 2026-12-13 (**measured**; on the Free plan, **inferred** from decision 6 below): 10 of 10 handshake canaries passed (PR 1); a QR pairing start (`auth.start`) took about 1.4 s and returned a QR; smoke tests of the pairing page and the API passed; `command`, `connect` and `pairing` lines appeared in `wrangler tail`. A pairing start by code failed on the edge's PBKDF2 cap; #12 fixed it, and its self-test passed 3 of 3 on production and on its Preview, with the `Account` object running about 1 s of CPU in one event (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)). Nobody has paired a phone yet.
 
 Nothing is stored, synced or sent yet. **Inferred:** any connection made today receives what WhatsApp queued, sends delivery receipts for it, and keeps none of it. Do not connect an account whose messages you need before PR 7a, or pair one whose history you need before PR 7b.
 
 **What comes next**, in landing order:
 
-1. PR 3: remove the wacli port, and read the CPU self-test on production.
+1. PR 3: remove the wacli port.
 2. PR 3b: two small replacements (one from Baileys, one built into `workerd`), and a table of what stays custom and why.
 3. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
 4. PR 5: the lean store.
@@ -36,7 +37,7 @@ Nothing is stored, synced or sent yet. **Inferred:** any connection made today r
 10. PR 9: sending text.
 11. PR 10: media download on demand.
 
-**What is yours to decide**, each with a default an agent builds if you do not answer (the table below has the details): the endpoint list; service mode as a deploy setting; the sync interval; what `sync` returns; history depth on first pairing; keeping the raw message payload; events out; the daily write budget per account; search order; which messages are not stored; how many accounts; ban risk; no JID, phone number or message text in a URL; and the remaining design details marked **proposal**.
+**What is yours to decide**: the 14 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
 
 ## How claims are labelled
 
@@ -59,8 +60,10 @@ Quoted exactly. Only these are settled.
 5. **Baileys and REST** (2026-12-13). "change the plan to use baileyes from npm and export rest apis for the commands".
 6. **The account is on the Free plan** (2026-12-13). Asked whether the Cloudflare account is on the free Workers plan today, the owner answered "Yes, free plan". **Inferred** from "today": the live results of 2026-12-13 ran on the Free plan. Nobody checked the plan at each run.
 7. **Baileys before custom code** (2026-12-13). "replace any custom code we wrote with the baileys implementation if possible".
-8. **Both pairing methods** (earlier). "implement both QR code pairing and a phone number with a code pairing". No fallback may drop either.
+8. **Both pairing methods** (earlier). "implement both QR code pairing and a phone number with a code pairing".
 9. **A lessons file** (earlier). "keep meaningful things you learn along the way to a markdown file in the repo so it can be used for later work of agents on this repo". That file is `AGENTS.md`.
+
+This plan reads decision 8 as: no fallback may drop either method.
 
 ## Decisions for you
 
@@ -72,7 +75,7 @@ Open. Each row has the default an agent builds if you do not answer.
 | 2 | Service mode as a deploy setting, or a toggle on the page | Deploy setting, as built. A caller holding only the API token cannot switch sending on. |
 | 3 | The sync interval, and where it is set | `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, 15 minutes, shared by every account. |
 | 4 | What `sync` returns | The `SyncResult` summary. A second call joins a running sync. Every read carries `syncedAt`. |
-| 5 | History depth on first pairing | Newest first, up to 5,000 messages or half the day's budget. The rest only through backfill, later. |
+| 5 | History depth on first pairing | Newest first, up to 2,500 messages, and all history writes stop at half the day's budget. The rest only through backfill, later. |
 | 6 | Keep the raw Baileys payload | Yes, protobuf-encoded, thumbnails removed. Media and poll decryption need it, and a missed field cannot be refetched. |
 | 7 | Events out (webhooks) | Out of scope until you ask. |
 | 8 | Daily write budget per account | `ROWS_BUDGET` 70,000 of the 100,000, about 10,000 text messages a day. Split it by hand if you run several accounts. |
@@ -111,8 +114,6 @@ All **measured**, local `workerd`, 2026-12-13, in `spikes/workerd-baileys/` unle
 |---|---|---|
 | Does Baileys run in `workerd`? | It throws `ws does not work in the browser`; a 50-line `ws` shim over `fetch` fixes it. | `ws` is aliased to `src/wa/ws-shim.ts`. |
 | Does a Durable Object complete WhatsApp's handshake? | A pairing ref in 470 to 690 ms, 3 of 3; live, 10 of 10 (PR 1). | The design. |
-| Does Baileys 7's Rust WASM load? | Yes, once `scripts/extract-wasm.mjs` makes it a static import. | Built in. |
-| Is Baileys' bundled WhatsApp version current? | No, WhatsApp answers 405; `fetchLatestWaWebVersion()` fixes it. | `src/wa/socket-options.ts` caches it. |
 | Is FTS5 fast enough? | 100,000 messages, chat filter: 0.6 to 1.8 s from the chat index, 2 to 8 ms from the FTS index (`+m.chat_id`). | Every search starts from the FTS index. |
 | Does media download run? | Baileys' `downloadContentFromMessage` decrypted 100 KB in 14 chunks in the Workers test pool; `node:crypto` decrypted 100 MiB in 85 ms of CPU. | PR 10 uses Baileys' download. |
 
@@ -129,11 +130,11 @@ Every limit applies to the whole Cloudflare account, so all WhatsApp accounts on
 | Subrequests | 50 per request | a few per sync or download (**inferred**) | large |
 | DO requests | 100,000 a day; alarms, RPC and WebSocket messages count, incoming WebSocket messages at 20:1 | under 1,000 (**inferred**) | about 100 accounts |
 | DO duration | 13,000 GB-s a day, billed at 128 MB | 120 GB-s at a 15-minute interval if a sync lasts 10 s (PR 7a's pass mark); 365 GB-s if it lasts 30 s, like the one measured connection (3.8 GB-s) | 35 to 100 accounts |
-| DO CPU per event | 30 s on the limits table, with no plan column; its FAQ says Durable Objects "have the same per invocation CPU limits as any Workers do", which on Free is 10 ms | unmeasured | **unverified**, see [What stays unproven](#what-stays-unproven) |
+| DO CPU per event | 30 s on the limits table (**documented**); the 10 ms in its FAQ does not apply (**measured**, below) | about 1 s for the code-pairing key, 136 ms for a QR pairing start | large up to 30 s; the 30 s itself unmeasured |
 | SQLite rows written | 100,000 a day; each `setAlarm()` is one; deletes count | see below | **the binding limit** |
 | SQLite rows read | 5,000,000 a day | bounded by a limit on every query | large |
 | SQLite storage | 5 GB for the account; per object the limits table says 10 GB and its FAQ "1 GB on the Free plan"; at the cap writes fail with `SQLITE_FULL` | PR 5 measures bytes per message | the plan assumes 1 GB per object |
-| Alarms | 15 minutes wall time per invocation, at-least-once, 6 retries; availability on Free not stated anywhere | one per sync, under 60 s by the done rule | **unverified** on Free |
+| Alarms | 15 minutes wall time per invocation, at-least-once, 6 retries; availability on Free not stated anywhere | one per sync: at most 60 s, or 5 minutes for the first sync after pairing | **unverified** on Free |
 | Workers Logs | 0.5 GB ingested a day, 7 days retention | about 400 lines a day at about 1 KB (**guessed** size) | large |
 | Excluded | Containers (not on Free), R2 ("an R2 subscription" through a "checkout flow"), Cloudflare Access ("entering your payment details") | none | |
 
@@ -159,17 +160,19 @@ Also within limits, from the same pages: the bundle (6.25 MiB of 64 MiB, **measu
 |---|---|
 | Fixed cost per account at 15 minutes | about 200: 96 `setAlarm()` plus 96 `sync_state` writes (**inferred**) |
 | Text messages a day | about 10,000 (14,000 if shadow rows turn out unbilled and the allowance is dropped) |
-| First history sync of 5,000 messages (the proposed cap) | about 35,000, plus its chats and contacts |
+| First history sync of 2,500 messages (the proposed cap) | about 17,500, plus its chats and contacts; all history writes stop at 35,000, so the same day keeps at least 33,000, about 4,700 text messages |
 | Pairing | about 1,000: 812 pre-keys (`INITIAL_PREKEY_COUNT`, `Defaults/index.js`) and the creds |
 
 **Gateway CPU** (**measured** in Node 22, a proxy for `workerd`): `qrSvg` 6.8 to 8.9 ms on its first call and 1.1 ms warm; the account page 2.4 to 3.1 ms, then 1.0 ms; cookie HMAC 0.02 ms. **Inferred:** a fresh isolate drawing the first QR spends 7 to 12 ms of the 10 ms, and a failure costs one 3-second refresh. PR 4 measures it live.
+
+**Durable Object CPU** (**measured** on production, Free plan, 2026-12-13, `cpuTime` from `wrangler tail`). `GET /internal/handshake` with the pairing-key self-test, 3 of 3: HTTP 200, handshake 276 to 361 ms, `pairingKey: { ok: true, capped: true, ms: 0 }`; the `Account` object used 695, 1,040 and 774 ms of CPU, outcome ok, and the gateway 1 to 2 ms. The same call before the fix, handshake only, used 66 ms. So one key derivation costs about 630 to 975 ms of CPU on the edge against 106 ms in local workerd, and a Durable Object event ran over 1 s of CPU without being stopped: the Workers 10 ms limit does not apply to it. Also measured: `auth.start` by QR 136 ms, `auth.status` 0 to 2 ms. A code pairing derives the key twice (`Socket/socket.js` about 658, `Socket/messages-recv.js` about 1019), so about 1.3 to 2 s of CPU per code pairing (**inferred**). `pairingKey.ms` read 0 because wall time does not advance without I/O; CPU comes from `cpuTime` or `$workers.cpuTimeMs`. Local CPU understated the edge 6 to 9 times, so every CPU budget needs an edge measurement.
 
 **Verdict per feature** (owner decision 4 asks why if anything cannot run on the Free plan).
 
 | Feature | Verdict | What breaks it, and the answer |
 |---|---|---|
-| Pairing and its page | Fits, with two risks | The page: above 8 ms p99 in PR 4, the `Account` renders each QR's SVG once and stores it. The object: code pairing spends about 106 ms of CPU in one event and any pairing generates 812 pre-keys in one; see [What stays unproven](#what-stays-unproven). |
-| Sync | Fits, with two risks | Alarms on Free are undocumented (fallback: one Cron Trigger). A history chunk may not fit a 10 ms CPU limit. |
+| Pairing and its page | Fits, with two risks | The page: above 8 ms p99 in PR 4, the `Account` renders each QR's SVG once and stores it. The object: the code-pairing key ran about 1 s of CPU on production (**measured**); the 812 pre-keys of a completed pairing are unmeasured, and PR 7b measures them. |
+| Sync | Fits, with two risks | Alarms on Free are undocumented (fallback: one Cron Trigger). The CPU and memory of a first history sync are unmeasured. |
 | Storing and reading | Fits, bounded | About 10,000 text messages a day per 70,000 budget rows; history only up to a cap; every query and search bounded. |
 | Sending text, media download | Fit | Human-paced sends; media fetched from WhatsApp's CDN on each request, with no R2. |
 | Media sending | Unknown | See [Later, if asked](#later-if-asked). |
@@ -183,15 +186,22 @@ PR 5 builds it. It is designed from what Baileys delivers and what the REST endp
 
 WhatsApp names a person by a LID (`…@lid`) as well as by a phone-number JID (`…@s.whatsapp.net`). What Baileys 7 gives the service (**read from source**):
 
-- A message key has `remoteJid`, plus `remoteJidAlt` (one-to-one) or `participantAlt` (group sender) holding the other form when the stanza carries it (`Utils/decode-wa-message.js` about 177-187).
-- A `Contact` has `id` ("ID either in lid or jid format (preferred)", which does not say which form), `lid` and `phoneNumber` (`Types/Contact.d.ts`).
+- A message key has `remoteJid`, plus `remoteJidAlt` (one-to-one) or `participantAlt` (group sender). Both hold the other form of the *sender*, when the stanza carries it (`extractAddressingContext`, `Utils/decode-wa-message.js` about 69-94, 180). On a `fromMe` one-to-one stanza or a broadcast, `remoteJidAlt` may be our own JID; which attribute WhatsApp sends on self-sent stanzas is **unverified**.
+- A `Contact` has `id` ("ID either in lid or jid format (preferred)"), `lid` and `phoneNumber` (`Types/Contact.d.ts`).
 - `lid-mapping.update` carries one `{ lid, pn }` per emit, from notifications and app state (`Socket/messages-recv.js` about 260, `Utils/chat-utils.js` about 806). History chunks carry `lidPnMappings`.
 - Baileys stores every mapping it sees in our key store under type `lid-mapping`: the history list before it emits `messaging-history.set` (`Utils/process-message.js` about 263-268), and the alt of every message that has one (`Socket/messages-recv.js` about 1276-1290). So a device paired with history off still learns mappings from messages.
 - `signalRepository.lidMapping` reads that store; all its methods are async. `getPNForLID` reads the store only and returns the phone JID with a device suffix (`pnUser:0@s.whatsapp.net`). `getLIDForPN` asks WhatsApp over USync when the store has no answer (`Signal/lid-mapping.js` about 105-200).
 
-**Proposal: one row per chat from its first write, never merged.** A row's `jid` is the form the chat was first seen in and never changes; `alt_jid` holds the other form once known. Every JID passes through `jidNormalizedUser`. Ingest finds a one-to-one chat's row by, in order: `jid` or `alt_jid` equal to `remoteJid`; the same for `remoteJidAlt`; and, when `remoteJid` is a LID, the same for `getPNForLID(remoteJid)`. No match creates the row. A match with a null `alt_jid` gets the other form, when one is known and no other row holds it. Ingest never calls `getLIDForPN`, because a miss there asks WhatsApp. Contacts follow the same rule on `lid` and `pn`. Edits, revokes, reactions and status updates name their target by `key.remoteJid` in either form: the same steps find the chat, then `(chat_id, wa_id)` the message; an update whose target is not stored writes nothing. Group, broadcast and newsletter chats keep their own JID.
+**Proposal: one row per chat from its first write, never merged.** A row's `jid` is the form the chat was first seen in and never changes; `alt_jid` holds the other form once known. Every JID passes through `jidNormalizedUser`. Ingest finds a one-to-one chat's row by, in order: `jid` or `alt_jid` equal to `remoteJid`; the same for `remoteJidAlt`, used only on an incoming one-to-one message, because on others it may be our own JID; and, when `remoteJid` is a LID, the same for `getPNForLID(remoteJid)`. `getPNForLID` is async and the ingest transaction is synchronous, so ingest resolves every mapping a map needs before it opens the transaction. No match creates the row. A match with a null `alt_jid` gets the other form, when one is known and no other row holds it. Ingest never calls `getLIDForPN`, because a miss there asks WhatsApp. Contacts follow the same rule on `lid` and `pn`. Edits, revokes, reactions and status updates find their chat by the same steps, `jid`, then `alt_jid`, then the stored mapping, and then the message by `(chat_id, wa_id)`. Group, broadcast and newsletter chats keep their own JID.
 
-**The case it cannot handle.** A chat first seen by phone, then a LID message with no alt from a person Baileys has no mapping for, gives two rows for one person. A later mapping fills neither and the sync line counts it in `splitChats`. **Inferred** rare. If the count is not near 0 in PR 7a's soak, a later pull request adds a merge. In exchange there is no merge to specify: no collisions on `UNIQUE (chat_id, wa_id)`, no moved rows, no id a client holds that disappears.
+**Where it fails** (**inferred**). There is no merge, so:
+
+- A chat first seen by LID with no alt and no mapping, later by phone, or the reverse, splits into two rows. A later mapping fills neither; the sync line counts it in `splitChats`.
+- An edit, revoke or reaction that names its target in a form no step finds misses. It writes nothing, and the sync line counts it in `unmatchedUpdates`.
+- A group sender can appear as LID in one message and as phone in another. `sender_jid` stores each as delivered, so one person shows two senders.
+- `contacts.update` uses either form as `id` (`Socket/chats.js` about 921); with no mapping it creates a second contact.
+
+If either counter is not near 0 in PR 7a's soak, a later pull request adds a merge. In exchange there is no merge to specify: no collisions on `UNIQUE (chat_id, wa_id)`, no moved rows, no id a client holds that disappears.
 
 ### Tables
 
@@ -224,7 +234,7 @@ WhatsApp names a person by a LID (`…@lid`) as well as by a phone-number JID (`
 	  media_mime       TEXT
 	  media_size       INTEGER
 	  media_name       TEXT
-	  status           INTEGER               -- own messages: Baileys' WAMessageStatus
+	  status           INTEGER               -- Baileys' WAMessageStatus; on others' messages only READ
 	  reactions        TEXT                  -- JSON, Baileys' reaction list
 	  edited_at        INTEGER
 	  revoked_at       INTEGER
@@ -248,7 +258,9 @@ WhatsApp names a person by a LID (`…@lid`) as well as by a phone-number JID (`
 
 The auth tables (`auth_creds`, `signal_keys`, `session_meta`) stay as `AuthStore` creates them, in the same database.
 
-**Time-ordered message ids** (**proposal**). History arrives newest first, so insertion order is not time order. The id is the message time in seconds × 1,000,000 plus the lowest free `n` for that second, found with one ranged read of the primary key. So id order is time order for chat pages, search and cursors, with no index on `ts`, and ids stay below 2^53 until about 2255. A JavaScript number binds as `REAL`, so PR 5 tests `typeof(id) = 'integer'`.
+**Time-ordered message ids** (**proposal**). History arrives newest first, so insertion order is not time order. The id is the message time in seconds × 1,000,000 plus the lowest free `n` for that second, found with one ranged read of the primary key. So id order is time order for chat pages, search and cursors, with no index on `ts`, and ids stay below 2^53 until about 2255. A message with no `messageTimestamp` uses the receive time. If `n` would pass 999,999, the message takes the lowest free id of the next second. An integral number bound into an `INTEGER PRIMARY KEY` should store as an integer; PR 5 checks `typeof(id) = 'integer'`.
+
+**What a cursor guarantees.** A walk sees every row that existed when it started, once. A late offline delivery or a history message lands inside pages already read, and that walk misses it. The plan accepts this limit; an insertion-order cursor is the fix if a client needs one.
 
 **Indexes.** `UNIQUE (chat_id, wa_id)` dedupes a repeated message and finds an update's target by key. `messages_chat` serves a chat's page; `chats_recent` serves `GET /chats`. Each index costs one counted row per insert (**measured**); moving an indexed value costs more (**unverified**, PR 5 measures it).
 
@@ -303,11 +315,11 @@ PR 6 builds the mapping as pure functions from a Baileys event map to row writes
 | Event | Write |
 |---|---|
 | `messages.upsert` (`notify` or `append`) | One `messages` row per message, inserted on `(chat_id, wa_id)`, plus its FTS5 entry when it has text and the insert changed a row. The chat is found or created as in [Identity](#identity-phone-numbers-and-lids). Protocol and reaction messages are not stored as rows: Baileys emits each again as `messages.update` or `messages.reaction` (`process-message.js` about 298, 364, 416). |
-| `chats.update` | Folded into one write per chat per batch. Baileys emits one per real message with `conversationTimestamp` and `unreadCount: 1` (`process-message.js` about 188-197, 625), and the buffer sums the counts (`Utils/event-buffer.js` about 607-619). So a positive `unreadCount` adds, 0 sets 0, -1 (marked unread on the phone, `Utils/chat-utils.js` about 711) sets at least 1, null changes nothing. `conversationTimestamp` raises `last_message_at`. Name, archive, pin and mute are set, guarded. |
+| `chats.update` | Folded into one write per chat per batch. Baileys emits one per real message with `conversationTimestamp` and `unreadCount: 1` (`process-message.js` about 188-197, 625), and the buffer merges them lossily: `concatChats` adds a later count of 0 or more to an earlier positive one, and lowers a count when a message in the same batch is marked READ (`Utils/event-buffer.js` about 435, 525-540, 607-619). So a positive `unreadCount` adds; 0 sets 0 only when no positive count came before it in the batch; -1 (marked unread on the phone, `Utils/chat-utils.js` about 711) sets at least 1; null changes nothing. `unread_count` is approximate, and the API says so. `conversationTimestamp` raises `last_message_at`. Name, archive, pin and mute are set, guarded. |
 | `chats.upsert`, `chats.delete`, history chats | The chat row; a history chat's `unreadCount` is absolute. |
 | `messages.update`: `editedMessage` / REVOKE stub | `text` and `edited_at`, FTS5 entry replaced / `revoked_at` set, `text` cleared, FTS5 entry deleted. |
-| `messages.update` with `status` | `status` on a `from_me` target, guarded so only a higher value writes. This covers one-to-one chats. It also fires for incoming messages read on another of the owner's devices, which are ignored (proposal). |
-| `message-receipt.update` | Group receipts arrive only here, one per participant (`messages-recv.js` about 1185-1196). A `receiptTimestamp` raises the own message's `status` to `DELIVERY_ACK`, a `readTimestamp` to `READ`, guarded: a sent group message advances when its first member receives or reads it. |
+| `messages.update` with `status` | `status` on a stored row with `from_me = 1`, guarded so only a higher value writes; this covers one-to-one chats. READ on a stored row with `from_me = 0` means it was read on another of the owner's devices: it sets the row's `status` to READ and, only when that changed the row, lowers the chat's `unread_count` by 1, floored at 0 (**proposal**), so a repeat lowers nothing. The rule reads the stored row's `from_me`, not the key's, which is unreliable (`messages-recv.js` about 1166). Whether the phone also sends app-state `markChatAsRead` is **unverified**. |
+| `message-receipt.update` | Group receipts arrive only here, one per participant (`messages-recv.js` about 1185-1196). It also fires when our own device reads someone else's group message. A `receiptTimestamp` raises a stored `from_me = 1` row's `status` to `DELIVERY_ACK`, a `readTimestamp` to `READ`, guarded: a sent group message advances when its first member receives or reads it. On a `from_me = 0` row, a read whose `userJid` is our own does what READ does above. |
 | `messages.reaction` | `reactions` on the target, through `updateMessageWithReaction`. |
 | `messages.delete` | `{ keys }`: those rows and FTS5 entries. `{ jid, all: true }`: every message of that chat and its FTS5 entries; the chat row stays. |
 | `contacts.upsert`, `contacts.update` | The contact row, found as in [Identity](#identity-phone-numbers-and-lids), guarded so an unchanged contact writes 0 rows (**measured**). |
@@ -340,14 +352,14 @@ What Baileys does (**read from source**):
 
 - Baileys asks once for an offline batch of 100 (`Socket/socket.js` about 805-811). Whether the server sends the rest of a longer queue unprompted is **unverified**.
 - When the server has sent the queue, Baileys emits `connection.update` with `receivedPendingNotifications: true` (about 832-840): the server finished sending, not Baileys processing. Queued stanzas are processed afterwards, ten at a time, until the socket closes (`Utils/offline-node-processor.js`).
-- On the flag, Baileys starts buffering every event (`ev.buffer()`, `Socket/chats.js` about 1072-1078). On a reconnection (`creds.accountSyncCounter > 0`) or with history off, it flushes at once. On the first connection after pairing it holds the buffer until the first history chunk has been processed and the app-state sync is done, then flushes and emits `creds.update` with a new `accountSyncCounter` (`Socket/chats.js` about 991-1004); with no history notification in 20 s it flushes the same way (about 1099-1110). The buffer also flushes itself after 30 s (`BUFFER_TIMEOUT_MS`, `Utils/event-buffer.js` about 34-53).
+- A paired device buffers from the start: when `creds.me` is set, Baileys calls `ev.buffer()` on connect (`Socket/socket.js` about 821-828), flushes when the flag arrives (about 835-837), and buffers again at once (`Socket/chats.js` about 1072-1076). On a reconnection (`creds.accountSyncCounter > 0`) or with history off, it flushes at once. On the first connection after pairing it holds the buffer until the first history chunk has been processed and the app-state sync is done, then flushes and emits `creds.update` with a new `accountSyncCounter` (`Socket/chats.js` about 991-1004); with no history notification in 20 s it flushes the same way (about 1099-1110). The buffer also flushes itself 30 s after buffering starts, a timer that further `ev.buffer()` calls do not reset (`BUFFER_TIMEOUT_MS`, `Utils/event-buffer.js` about 34-53). A device paired while history was off kept `accountSyncCounter` at 0 (`Socket/chats.js` about 1080-1084), so once PR 7b turns history on, its next connection buffers for 20 s waiting for history that will not come.
 - `messaging-history.status` with `INITIAL_BOOTSTRAP` complete is emitted when the first bootstrap chunk arrives (`Socket/chats.js` about 937-945), before the RECENT chunks and before the flush. RECENT ends with `complete` at progress 100, or with `paused` 120 s after the last RECENT chunk (`HISTORY_SYNC_PAUSED_TIMEOUT_MS`).
 - Baileys sends the receipt for a message (`Socket/messages-recv.js` about 1417) before it emits the message through a buffered function (about 1432). `end()` destroys the buffer without flushing it (`Socket/socket.js` about 472-507, `Utils/event-buffer.js` about 173-191). **Inferred:** a close, deploy or eviction in that window loses a message that WhatsApp counts as delivered.
 
 **The rule** (**proposal**, **guessed** numbers, replaced by PR 7a's measurements):
 
 - Activity is an event map from `ev.process`. While Baileys buffers no map arrives, so silence is not idleness. A sync is done when the flag has arrived, `ev.isBuffering()` is false, and no activity map has arrived for 2 s. A hard deadline of 60 s from the start ends it anyway.
-- The first sync after pairing (PR 7b) is done when `messaging-history.status` has arrived with `syncType` RECENT (`complete` or `paused`), the `creds.update` that sets `accountSyncCounter` has arrived, and the quiet rule above holds. The deadline is 5 minutes, above the 120 s pause timer.
+- The first sync after pairing (PR 7b) is done when `messaging-history.status` has arrived with `syncType` RECENT (`complete` or `paused`), the `creds.update` that sets `accountSyncCounter` has arrived, and the quiet rule above holds. The deadline is 5 minutes, above the 120 s pause timer. When no RECENT chunk arrives (no history notification in 20 s, only INITIAL_BOOTSTRAP, the phone offline) or the app-state sync throws so `accountSyncCounter` is never set, the rule never holds: the sync runs to the 5-minute deadline and records `partial`. `partial` there means the next sync is an ordinary one with the 60 s deadline, which first buffers 20 s if `accountSyncCounter` is still 0; history that never came returns only through backfill.
 - Closing: the sync calls `ev.flush()`, waits for ingest to commit that map, then calls `end()`. That removes the destroyed-buffer loss for events already processed; a message whose decryption is still running when the socket closes stays at risk.
 
 `WaSocket` in `src/wa/socket-options.ts` grows Baileys' `ev.process(handler)`, `ev.flush()` and `ev.isBuffering()` (`Utils/event-buffer.d.ts`). The same map feeds ingest.
@@ -397,6 +409,7 @@ Each outcome (**proposal**):
 	  eventsReceived    number
 	  rowsWritten       number
 	  splitChats        number
+	  unmatchedUpdates  number
 	  newestMessageAt   number | null
 	  lastSuccessAt     number | null
 	  nextSyncAt        number | null
@@ -416,15 +429,15 @@ The `sync` command's effect is `fetch`. Every run makes WhatsApp tell senders th
 
 ### History on first pairing
 
-Today the session sets `shouldSyncHistoryMessage` to return false, so a paired device processes no history and no initial LID mappings, and Baileys warns about it (`Socket/socket.js` about 33-36). PR 7b turns it on for `INITIAL_BOOTSTRAP`, `RECENT`, `PUSH_NAME`, `NON_BLOCKING_DATA` and `ON_DEMAND`, and leaves `FULL` and `INITIAL_STATUS_V3` off, with `syncFullHistory: false`.
+Today the session sets `shouldSyncHistoryMessage` to return false, so a paired device processes no history and no initial LID mappings. PR 7b turns it on for `INITIAL_BOOTSTRAP`, `RECENT`, `PUSH_NAME`, `NON_BLOCKING_DATA` and `ON_DEMAND`, and leaves `FULL` and `INITIAL_STATUS_V3` off, with `syncFullHistory: false`.
 
 History is asked for once. The settings (`requireFullSync`, `historySyncConfig`) sit in the registration node, which Baileys sends only while `creds.me` is unset, that is, at pairing (`Socket/socket.js` about 320, `Utils/validate-connection.js` about 77-100, **read from source**). `shouldSyncHistoryMessage` only decides whether Baileys processes what arrives. **Inferred:** a device paired before PR 7b has lost its initial history for good and must be paired again to get it. The node hard-codes `recentSyncDaysLimit: undefined`, so the service cannot ask for less.
 
-**Proposal:** the cap is on writing. Each chunk's messages are written newest first until `HISTORY_MESSAGE_LIMIT` (default 5,000, **guessed**) or half the day's budget; chats and contacts from every chunk are written. Skipped messages come back only through on-demand backfill, `fetchMessageHistory`, which asks the phone (**inferred**: it must be online).
+**Proposal:** the cap is on writing. Each chunk's messages are written newest first until `HISTORY_MESSAGE_LIMIT` (default 2,500, **guessed**, about 17,500 budget rows); chats and contacts from every chunk are written. All history writes stop at half the day's budget, so the day's live messages keep the other half. Skipped messages come back only through on-demand backfill, `fetchMessageHistory`, which asks the phone (**inferred**: it must be online).
 
 ### Cost and offline limits
 
-The only measured connection, an `auth.status` probe up for its 30-second settle, cost about 3.8 GB-s at 128 MB: 365 GB-s a day of 13,000 at a 15-minute interval. A 10-second sync, PR 7a's pass mark, spends 120 GB-s. A pending timer keeps an object billed (**documented**), and Baileys' event buffer sets timers that `end()` clears only in part (`Utils/event-buffer.js` about 34-53 and 141-167). PR 7a measures both.
+The one measured connection, a 30-second `auth.status` probe, cost about 3.8 GB-s: 365 GB-s a day at a 15-minute interval, against 120 GB-s for a 10-second sync. A pending timer keeps an object billed (**documented**), and Baileys' event buffer sets timers that `end()` clears only in part (`Utils/event-buffer.js` about 34-53 and 141-167). PR 7a measures both.
 
 WhatsApp disconnects linked devices "after 30 days of inactivity" ([About linked devices](https://faq.whatsapp.com/378279804439436/?locale=en_US), fetched 2026-12-13), far beyond any interval. How long it keeps undelivered messages for an offline device is not documented; PR 7a measures it.
 
@@ -450,7 +463,7 @@ All under `/v1/accounts/:account`, except the first two. Every row is a **propos
 | GET | `/internal/handshake` | none | | | built | |
 | GET | `/status` | `auth.status` | session | none | 4 | Carries `sync_state` from PR 7a; no separate health route. |
 | POST | `/pairing` | `auth.start` | session | body: `method`, `phone` | 4 | The phone number stays out of the URL. |
-| DELETE | `/pairing` | `auth.cancel` (new) | session | none | 4 | The page's rule "cancel only before the phone accepts" (`cancelPairing` in `src/ui/handler.ts`) moves into `Session`. |
+| DELETE | `/pairing` | `auth.cancel` (new) | session | none | 4 | `cancelPairing`'s rule moves into `Session`. |
 | DELETE | `/session` | `auth.logout` | session | query: `force` | 4 | |
 | POST | `/sync` | `sync` | fetch | none | 7a | |
 | GET | `/chats` | `chats.list` | read | query: `kind`, `cursor`, `limit` | 8 | Groups are chats (`?kind=group`): one id space. |
@@ -479,7 +492,7 @@ The RPC route `POST /v1/accounts/:account/commands/:name` is removed in PR 4, on
 	WHERE ?3 IS NULL OR +m.chat_id = ?3           -- the chat filter never starts the plan
 	ORDER BY m.id DESC LIMIT ?4
 
-The inner query reads at most 1,000 matches whatever the word's frequency, so one call reads about 1,000 FTS rows plus the joined rows (**inferred**; PR 5 measures it). With a chat filter a window can hold fewer than `limit` hits; then `nextCursor` is the last scanned rowid, and the client asks again. **Inferred:** ordering by relevance (`bm25`) scores every match before a limit applies, so a common word would read every matching row against the 5 million a day.
+The inner query reads at most 1,000 matches whatever the word's frequency, and the join reads up to 1,000 message rows, so one call reads up to about 2,000 rows (**inferred**). How FTS5's index reads count toward rows read is **unverified**; PR 5 measures it. With a chat filter a window can hold fewer than `limit` hits; then `nextCursor` is the last scanned rowid, and the client asks again. **Inferred:** ordering by relevance (`bm25`) scores every match before a limit applies, so a common word would read every matching row against the 5 million a day.
 
 ## Sending and the service mode
 
@@ -488,10 +501,10 @@ The inner query reads at most 1,000 matches whatever the word's frequency, so on
 **The first outbound command**, `messages.send`, text only (**proposal**):
 
 - Baileys' `sock.sendMessage(jid, content, options)` sends; the service builds no protobufs. The target is `chat` (a store id) or `phone`; a phone with no stored chat is resolved with Baileys' `onWhatsApp`, and the chat row is created from the answer.
-- No outbox table. Baileys emits the sent message as `messages.upsert` (`emitOwnEvents` defaults to true, **read from source**), so ingest stores it with `from_me` set. A failure before transmission is retried once. A failure after transmission may have started returns `upstream` saying delivery is unknown, and is never resent.
+- No outbox table. Baileys emits the sent message as `messages.upsert` of type `append` with status PENDING (`emitOwnEvents` defaults to true, `Defaults/index.js` about 55; **read from source**), so ingest, which accepts `append`, stores it with `from_me` set. It is emitted on `process.nextTick` after `relayMessage` wrote the frames, before any server ack, through a buffered function that flushes about 100 ms later (`Socket/messages-send.js` about 1135, `Utils/event-buffer.js` about 141-167). An `end()` before that flush leaves WhatsApp with the message and the store without it; the linger and the flush before `end()` close that window, an eviction or a deploy does not. A failure before transmission is retried once. A failure after transmission may have started returns `upstream` saying delivery is unknown, and is never resent.
 - Baileys answers a recipient's retry request through the socket's `getMessage` (`Socket/messages-recv.js` about 1061), which reads `raw` from the store.
 
-**What Baileys sends without any command** (**read from source**; `AGENTS.md` "What Baileys sends on its own" has the lines): presence `unavailable` on every open; a receipt of type `inactive` for every incoming message, so senders may see "delivered" at the next sync; message acknowledgements and retry requests; and, with PR 7b, history and app-state protocol messages to the owner's own devices. Whether the `inactive` receipts can be withheld in read-only mode without breaking delivery is **unverified**; **inferred** not, because WhatsApp keeps redelivering a message that gets no receipt.
+**What Baileys sends without any command** (**read from source**; `AGENTS.md` "What Baileys sends on its own" has the lines): presence `unavailable` on every open, an `inactive` receipt for every incoming message, acknowledgements and retry requests, and with PR 7b protocol messages to the owner's own devices. Withholding the receipts in read-only mode is **unverified**, and **inferred** to break delivery, because WhatsApp redelivers a message with no receipt.
 
 ## Media on demand
 
@@ -501,15 +514,15 @@ The inner query reads at most 1,000 matches whatever the word's frequency, so on
 2. Stream the decrypted bytes to the client with `Content-Type` and `Content-Length`.
 3. Check the HMAC as the bytes pass, with the MAC key from Baileys' `getMediaKeys`. This is the one custom piece: Baileys' download path does not check it (`createHmac` appears only in the upload path of `Utils/messages-media.js`, about 324). On a bad MAC the stream is aborted and the log line says `media_mac`. A file of 1 MiB or less (**guessed**) is buffered and checked first, so it fails cleanly with 502.
 
-There is no archive. Once WhatsApp's CDN has dropped a file, the endpoint returns `not_found`; getting it back needs the socket method `updateMediaMessage` through the phone (later, if asked). How long the CDN keeps media is **unverified**. If a Durable Object event gets 10 ms of CPU, about 11 MiB fits per request (**inferred** from 100 MiB in 85 ms), and `MEDIA_MAX_BYTES` caps downloads.
+There is no archive. Once WhatsApp's CDN has dropped a file, the endpoint returns `not_found`; getting it back needs the socket method `updateMediaMessage` through the phone (later, if asked). How long the CDN keeps media is **unverified**. `MEDIA_MAX_BYTES` caps downloads, set from PR 10's CPU measured on the edge: 100 MiB took 85 ms locally, and local CPU understated the edge 6 to 9 times for PBKDF2.
 
 ## Logging
 
-Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one structured JSON line per command, connection attempt and pairing, written only by `log` in `src/log.ts`, with nothing that identifies a person. PR 7a adds the kinds `sync` and `alarm` and the connection endings `drained`, `deadline` and `budget`; PR 10 adds `media`. A reviewer sends back a new path that does not log through the same helper.
+Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one structured JSON line per command, connection attempt and pairing, written only by `log` in `src/log.ts`, with nothing that identifies a person. PR 7a adds the kinds `sync` and `alarm` and the connection endings `drained`, `deadline` and `budget`; PR 10 adds `media`.
 
 ## Build and deploy
 
-- Baileys is pinned to an exact version; a bump reruns the `ws` shim and `scripts/extract-wasm.mjs`, and `npm run test:canary` catches a broken patch. No newer Baileys 7 release than rc14 is available through the npm proxy (checked 2026-12-13).
+- Baileys is pinned to an exact version; a bump reruns the `ws` and PBKDF2 shims and `scripts/extract-wasm.mjs`, and `npm run test:canary` catches a broken patch. No newer Baileys 7 release than rc14 is available through the npm proxy (checked 2026-12-13).
 - Workers Builds deploys `main` and builds a Preview per branch with its own Durable Object namespace. Previews do not inherit production secrets or top-level `vars`: `wrangler.jsonc` repeats them under `previews`. A Durable Object migration cannot be rolled back with `wrangler rollback`.
 - No pull request may add a product, binding or setting that needs a paid plan or a payment method. One that adds a product cites its free allowance from Cloudflare's current documentation and adds a row to [Free tier budget](#free-tier-budget). One that writes rows states its rows per message and checks them against the budget.
 
@@ -524,66 +537,54 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
 - PR 8's code can be built beside PRs 6 and 7 on fixture rows. Its live check, and PR 10's, need a synced account with stored `raw`.
 - Review-gated before merge: PR 7a (it consumes WhatsApp's queue), PR 7b, and PR 9 (anything that sends).
-- Every live check runs against a deployed Worker on the Free plan, driven with `curl`. Every perf check records its baseline first.
+- Every live check runs on a deployed Worker on the Free plan. Every perf check records its baseline first.
 - A live check that pairs or sends uses a secondary number, with the owner.
 
 ### PR 1: scaffold and handshake canary
 
-- [x] Depends on: nothing.
-- [x] Change: a Worker and an `Account` Durable Object with one internal route that opens a Baileys socket and returns whether WhatsApp issued a pairing ref. Every route requires a bearer token.
-- [x] Result: `GET /internal/handshake` returns `{"ok":true}`.
-- [x] Unit: the `ws` shim against a local WebSocket server.
-- [x] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. Result on 2026-12-13: 10 of 10 production calls passed over 61 minutes (366 to 856 ms), and 2 of 2 passed on a CI-built Preview.
-- [x] Perf: startup time from the deploy output under 400 ms. Bundle under 10 MiB. Measured at deploy: 36 ms startup, 6.2 MiB bundle.
+- [x] Change: a Worker and an `Account` Durable Object; `GET /internal/handshake` opens a Baileys socket and returns whether WhatsApp issued a pairing ref. Every route requires a bearer token.
+- [x] Live: 10 of 10 production calls passed over 61 minutes (366 to 856 ms), and 2 of 2 on a Preview.
+- [x] Perf: 36 ms startup, 6.2 MiB bundle (pass marks 400 ms and 10 MiB).
 
 ### PR 2: session and pairing
 
-- [x] Depends on: PR 1.
-- [x] Change: Baileys auth state on Durable Object SQLite, QR and phone-code pairing, `auth.status`, `auth.logout`, and a revoked-session marker. Commands declare their parameters as valibot schemas.
-- [ ] Result: you pair a phone through the API and `auth status` reports paired. Not shown yet: nobody has paired a real phone. A QR pairing start on production took about 1.4 s and returned a QR.
-- [x] Unit: the key store round-trip and rollback; the pairing flow against a fake socket, both methods, the restart after acceptance, both timers, every logout case.
+- [x] Change: Baileys auth state on Durable Object SQLite, QR and phone-code pairing, `auth.status`, `auth.logout`, and a revoked-session marker, tested against a fake socket.
+- [ ] Result: you pair a phone through the API and `auth status` reports paired.
 - [ ] Live: pair a secondary number. Redeploy. Pass: `auth status` still reports paired and the socket reconnects without a new QR.
 - [ ] Live: run `auth.logout`. Pass: the phone's linked-devices list no longer shows the device. Record what WhatsApp sends back to the `remove-companion-device` request, so a later change can wait for that answer and report `unlink: 'confirmed'` instead of `'requested'`.
 - [ ] Perf: none. Record `skip: no hot path`.
-- Note: a device paired before PR 7b processes no history, because the session sets `shouldSyncHistoryMessage` to skip it, and WhatsApp offers history only at pairing. Pair with a number you can unlink and pair again after PR 7b.
 
 ### PR 2b: pairing UI
 
 - [x] Depends on: PR 2.
-- [x] Files: `src/ui/`, `src/account-name.ts`, `src/http.ts`, `src/gateway.ts`, `src/commands/`, `src/account.ts`, `src/wa/session.ts`, `test/ui*.ts`.
-- [x] Change: a server-rendered page on the same Worker, with no client JavaScript. The operator signs in with the API token, starts a QR or phone-code pairing, reads a QR (inline SVG, one stroke per run of dark modules) or a code that refreshes by itself with `<meta http-equiv="refresh">`, can cancel a pairing the phone has not accepted, sees the state, checks the connection and logs the device out. Routes are one table with their access level, command and rendering, and one wrapper puts the security headers on every response and turns a thrown error into an error page. A form post counts as same-origin from `Sec-Fetch-Site: same-origin`, or from an exact `Origin` when the browser sends no `Sec-Fetch-Site`. The session is a stateless signed cookie: signing out clears it in that browser only, and rotating the API token ends every session.
-- [x] API changes: `auth.status` reports a pairing in progress as `pairing: { stage: 'requesting', method } | { stage: 'offered', offer } | { stage: 'linking' }`. `auth.start` strips spaces, parentheses, dots, hyphens and a leading `+` from `phone`, then requires 7 to 15 digits. `Account.execute` returns a result typed by the command name.
-- [x] Unit: sign-in, cookie expiry and tampering, rotated token, the CSRF matrix with the headers browsers send, every page state, cancel at each waiting stage and not after acceptance, a rejected command call, a QR too long to draw, QR decoded back from the rendered SVG, the code flow end to end, phone normalisation in the schema, logout outcomes, escaping, security headers. Coverage of `src/` stays 100%.
+- [x] Change: a server-rendered page at `/ui` with no client JavaScript: sign in with the API token, pair by QR or code, cancel a pairing the phone has not accepted, check the connection, log out. `auth.status` reports a pairing in progress as a tagged union; `auth.start` normalises `phone` to 7 to 15 digits. `AGENTS.md` ("The pairing pages") has the rules.
+- [x] Unit: sign-in and cookies, the CSRF matrix with the headers browsers send, every page state, cancel before and after acceptance, QR decoded back from the SVG, the code flow, escaping, security headers.
 - [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list.
-- [x] Fix: the code flow failed in production on 2026-12-13 with `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).` (HTTP 502, `upstream`). Cloudflare's edge caps PBKDF2 at 100,000 iterations and Baileys' pairing-code key needs 131,072. `src/wa/pbkdf2-shim.ts` fixes it, see "Baileys on workerd" in `AGENTS.md`. The live check with a real phone is still open.
+- [x] Fix: the code flow failed on production with `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).` `src/wa/pbkdf2-shim.ts` fixes it (#12; "Baileys on workerd" in `AGENTS.md`), and its self-test passed 3 of 3 on production. The live check with a real phone is still open.
 
 ### PR 2c: service mode
 
 - [x] Depends on: PR 2b.
-- [x] Change: `SERVICE_MODE` (`read-only` or `read-send`) is a deploy variable, repeated under `previews`, and read only by `readServiceMode`. Every command declares an `effect` (`session`, `outbound`, `fetch`, `local`, `read`). The `execute` that `defineCommand` returns reads the mode from its context and, in read-only mode, refuses any effect outside the allow-list (`session`, `fetch`, `local`, `read`) with the failure code `forbidden` (HTTP 403) before it parses parameters. `commandNamed` refuses a name that is not the registry's own key. `GET /v1/version` and the account page show the mode, and a warning for an unrecognized value.
-- [x] Unit: the reader for every value shape; the check refusing `outbound` in read-only before parameter parsing and running it in read-send, and running the other four effects in both modes; the registry's name-to-effect table; inherited names such as `constructor` refused; the version and the page in each setting. Four parts were broken on purpose, one at a time, and tests failed for each. Switching `wrangler.jsonc` to `read-send` leaves the suite green, because `vitest.config.ts` pins the test value.
-- "A command without an effect does not compile" is enforced by types only. At run time such a command is refused in read-only mode.
+- [x] Change: `SERVICE_MODE` as a deploy variable, every command's `effect`, and the read-only check inside `execute` (`AGENTS.md`, "Service mode"). "A command without an effect does not compile" is enforced by types only; at run time such a command is refused in read-only mode.
+- [x] Unit: the reader for every value shape, the check in both modes before parameter parsing, the registry's effect table, inherited names refused. Four parts were broken on purpose, and tests failed for each.
 - [ ] Live: switch `SERVICE_MODE` to `read-send` in `wrangler.jsonc` on a deployment and deploy. Pass: `GET /v1/version` and the account page change to read and send. Switch it back. Pass: both read only again. Also set the variable in the dashboard, then deploy. Pass: the deploy replaces the dashboard value (expected from Wrangler 4.168's config schema, **unverified**).
 - Carried to PR 9: the second layer, so that in read-only mode a command is never handed a socket that can send. Carried to PR 7a: what Baileys sends without a command.
 
 ### PR 2d: structured logs
 
 - [x] Depends on: PR 2c.
-- [x] Files: `src/log.ts`, `src/account.ts`, `src/account-name.ts`, `src/wa/connection.ts`, `src/wa/session.ts`, `src/ui/handler.ts`, `.oxlintrc.json`, `scripts/lint-config.test.mjs`, `test/log.test.ts`, `test/helpers.ts`.
-- [x] Change: the shared log helper from [Logging](#logging). `Account.execute` logs every command. `Connection` reports every connection attempt and `Session` every pairing, and the `Account` logs both. Only `src/log.ts` writes to the console.
-- [x] Result: each command call and each connection attempt appears as one JSON line in Workers Logs, with its outcome and duration. Shown on production on 2026-12-13, see the live check below.
-- [x] Unit: the exact fields and level of every kind and ending, durations on the fake clock, a command that throws still logs once, a line that cannot be written leaves the command's result unchanged, the redaction table, 100,000 characters redacted under 20 ms, and planted secrets kept out of every line on success and failure paths. Three leaks were planted one at a time, and tests failed for each: parameters appended to an error message, `redact` skipped, the result attached to ok lines.
-- [x] Live: deploy, call `auth.status` with and without `connect: true`, and call it with a bad parameter. Pass: three lines in Workers Logs with the right outcomes and durations. Result on production on 2026-12-13: `command`, `connect` and `pairing` lines appeared in `wrangler tail`, successes at log level and an upstream failure at error level. That failure was `auth.start` with `method: code`: `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).`. PR 2b records its fix.
-- [x] Perf: none. `skip: one console call per run`. `redact` reads at most 1,000 characters: 100,000 characters took about 0.02 ms in Node 22 on 2026-12-13, where the first version took 1.6 s for 64,000.
+- [x] Change: the shared log helper from [Logging](#logging); only `src/log.ts` writes to the console.
+- [x] Unit: the fields and level of every kind and ending, the redaction table, and planted secrets kept out of every line. Three leaks were planted one at a time, and tests failed for each.
+- [x] Live: on production on 2026-12-13, `command`, `connect` and `pairing` lines appeared in `wrangler tail`, successes at log level and the code-pairing failure at error level.
+- [x] Perf: `redact` reads at most 1,000 characters: 100,000 characters took about 0.02 ms in Node 22.
 
 ### PR 3: remove the wacli port
 
-- [ ] Depends on: the merge of `fix-pairing-code-pbkdf2`.
+- [x] Depends on: #12, merged.
 - [ ] Files: delete `src/store/`, `test/store/`, `test/fixtures/store/`, `tools/` (the Go oracle and its tests). Edit `package.json` (drop the `fixtures` script), `.github/workflows/ci.yml` (drop `tools/fixtures/*.test.mjs`), `vitest.config.ts` (drop the `unit-store` project and its exclude), `.oxlintrc.json` (drop the `*.generated.ts` and `test/fixtures/**` ignores), `AGENTS.md`, `spikes/free-tier/`. Add `src/db/sql.ts` and `test/sql.test.ts`.
 - [ ] Change: `inList` moves to `src/db/sql.ts` with its 5,000-value test, and the guard against hand-built `?` lists scans all of `src/`. `AGENTS.md` loses "The store port" and the store rows of "Layout", and keeps the SQLite limits with the new path and the lessons in [Lessons carried from the port](#lessons-carried-from-the-port). The gate loses the Go requirement. `spikes/free-tier/rows-written.test.ts` is reduced to the lean measurements, since it imports `src/store/`.
 - [ ] Result: no Go, no generated schema, no store. `grep -rn "src/store\|tools/fixtures\|fixturegen" src test scripts .github package.json vitest.config.ts AGENTS.md` prints nothing.
 - [ ] Unit: the gate passes with coverage at 100%. The `inList` test passes from its new path.
-- [ ] Live, first: call `GET /internal/handshake` on production and record `pairingKey: { ok, ms, capped }` in [What stays unproven](#what-stays-unproven). `ok: true` proves a Durable Object event may spend about 106 ms of CPU; a request killed for CPU proves the 10 ms limit applies, and the options in that section follow.
 - [ ] Perf: none. Record `skip: no runtime change`.
 
 ### PR 3b: Baileys replacements and what stays custom
@@ -592,7 +593,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [ ] Change, from the audit (each candidate run on `workerd` in the Workers test pool):
 	- `linkedNumber` in `src/ui/views.ts` (`jid.split(/[:@]/)[0]`) becomes `jidDecode(jid)?.user`, with a fallback, because `jidDecode('nonsense')` is `undefined`.
 	- `deferred()` in `src/wa/connection.ts` becomes `Promise.withResolvers`, which `workerd` has. Not Baileys, the same spirit.
-	- Not recommended: the handshake's in-memory key store could use `useMultiFileAuthState` on `/tmp` (works, saves about 18 lines), but Baileys keeps a module-level `fileLocks` map that grows with every call.
+	- Not recommended: `useMultiFileAuthState` on `/tmp` for the handshake's key store; its module-level `fileLocks` map grows with every call.
 - [ ] Kept, with the reason written next to the code, so nobody tries again:
 
 	| Custom code | Why Baileys' version does not serve |
@@ -603,7 +604,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 	| The silent logger | `ILogger` is not exported at the top level, and the default is pino to the console, which breaks the no-console rule. |
 	| `src/wa/ws-shim.ts` | Baileys imports `ws` directly; its only hook is an http `agent`. |
 	| `scripts/extract-wasm.mjs` | Baileys pins `whatsapp-rust-bridge` 0.5.4, which inlines the WASM. 0.6 alpha loads it with `readFileSync`, so it would still need patching (**inferred**, not run). |
-	| `src/wa/pbkdf2-shim.ts` (lands with `fix-pairing-code-pbkdf2`) | Baileys hard-codes `2 << 16` iterations, above the edge's 100,000 cap. |
+	| `src/wa/pbkdf2-shim.ts` (#12) | Baileys hard-codes `2 << 16` iterations, above the edge's 100,000 cap. |
 	| `src/wa/errors.ts` | Baileys' helpers map nodes and socket errors to codes, not messages, and Boom is not re-exported. |
 	| `withTimeout` | `promiseTimeout` rejects with a Boom instead of returning a fallback, so no lines are saved. |
 	| Phone normalisation in `src/commands/auth.ts` | `jidEncode('+972 50-123', 's.whatsapp.net')` returns the string unvalidated. |
@@ -631,7 +632,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [ ] Result: the store answers every query the read endpoints need, on fixture rows.
 - [ ] Unit: idempotent upserts, and no FTS5 row for a repeated message; a chat found by `jid`, `alt_jid` and a mapping; a mapping joining two rows fills neither and is counted; edits, revokes and both deletes keep the FTS index equal to `text`; integer ids in time order, for two messages in one second and for history written newest first; search input `"`, `*`, `NEAR(` and `-` neither fails nor changes the query; every row once across pages, with more rows than the default limit.
 - [ ] Budget: rows written, counted by `Sql` without the allowance. Pass: a new text message with an existing chat at most 4; 100 text messages in one transaction with one chat update at most 405 (the chat update moves `chats_recent`; record its cost); a media message without caption at most 3; an unchanged contact or chat upsert 0; a new contact at most 3. Also record the shadow rows of one external-content FTS5 insert.
-- [ ] Budget: rows read on a 100,000-message fixture. Pass: a page of 50 messages in one chat reads at most 60 rows; a page of 50 chats at most 60; a search for a word in 20,000 messages with `limit` 50 at most 1,100 rows, with and without a chat filter (**guessed** threshold; record the number).
+- [ ] Budget: rows read on a 100,000-message fixture. Pass: a page of 50 messages in one chat reads at most 60 rows; a page of 50 chats at most 60; a search for a word in 20,000 messages with `limit` 50 at most 2,100 rows, with and without a chat filter (the 1,000-match window and its joined rows; record the number and how FTS5 reads count).
 - [ ] Perf: search with a chat filter on 100,000 messages in the test pool. Pass: under 100 ms. Baseline: 2 to 8 ms in the spike.
 - [ ] Perf: storage. Record bytes per message from `databaseSize` for 1,000 fixture messages built from real Baileys message shapes, with and without `raw`, and the days to 1 GB in [Tables](#tables).
 
@@ -641,7 +642,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [ ] Files: `src/ingest/*.ts`, `test/ingest/*.test.ts`, `test/fixtures/events/*.ts`.
 - [ ] Change: the mapping in [Ingest](#ingest), as one function that takes the map `ev.process` hands over and writes it in one transaction. The history cap and the budget stop are inputs. Nothing connects.
 - [ ] Result: every event type the service stores has a tested mapping, before any sync takes WhatsApp's queue.
-- [ ] Unit: constructed events of the exact Baileys 7 types (built with `proto`), at least one per row of the mapping table, plus: a DM first seen by phone then by LID; an edit, revoke and reaction naming the target by the other JID form; own-message status in a DM and through group receipts; summed `chats.update` counts; a history chunk over the cap; `status@broadcast` skipped. The same map written twice writes 0 rows the second time.
+- [ ] Unit: constructed events of the exact Baileys 7 types (built with `proto`), at least one per row of the mapping table, plus: a DM first seen by phone then by LID; an edit, revoke and reaction naming the target by the other JID form, and one that misses and is counted; `remoteJidAlt` ignored on a `fromMe` and a broadcast message (PR 7a adds a recorded self-sent stanza to `test/fixtures/events/`, which settles what WhatsApp sends there); own-message status in a DM and through group receipts; a READ from another device lowering `unread_count` once; merged `chats.update` counts; a sent message's upsert of type `append`; a history chunk over the cap; `status@broadcast` skipped. The same map written twice writes 0 rows the second time.
 - [ ] Budget: rows written per stored message through ingest, in a 100-message map. Pass: at most 4.1 counted per text message.
 - [ ] Live: none. Record `skip: nothing connects`. PR 7a proves it against WhatsApp.
 
@@ -654,7 +655,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [ ] Unit: the interval parser; the done rule (quiet extended by activity, no end while buffering, the deadline); the flush reaching ingest before `end()`; each outcome row and its alarm time; one socket for concurrent `sync` calls and alarms; `conflict` and `budget` without connecting; `ended: 'budget'` mid-run with every emitted event written; `interrupted` from a stale `running_since`; `ensureScheduled()` idempotent; the alarm handler never throws.
 - [ ] Live, first: deploy and let one alarm fire. Pass: the `alarm` log line appears within a minute of `next_sync_at`. If no alarm fires on the Free plan, switch to one Cron Trigger that calls `sync` on each account, and record it here.
 - [ ] Live: busy gap. Pair a secondary number, send about 150 messages while it is offline, run one sync. Pass: all 150 stored. If about 100 arrive, record whether the next sync brings the rest.
-- [ ] Live: 24-hour soak at the default interval, with one deploy in the middle and a message sent during the deploy. Pass: every alarm ran, every sync but the one the deploy cut recorded `ok`, the cut one recorded `interrupted`, the message is in the store after the next sync, and `splitChats` stays near 0. **If WhatsApp does not deliver everything it queued, stop.**
+- [ ] Live: 24-hour soak at the default interval, with one deploy in the middle and a message sent during the deploy. Pass: every alarm ran, every sync but the one the deploy cut recorded `ok`, the cut one recorded `interrupted`, the message is in the store after the next sync, and `splitChats` and `unmatchedUpdates` stay near 0. **If WhatsApp does not deliver everything it queued, stop.**
 - [ ] Live: leave the account unsynced for at least 24 hours with messages sent. Pass: the next sync stores all of them.
 - [ ] Perf: duration of one sync from the logs after a quiet gap and after the busy gap, and billed GB-s per day from the dashboard. Pass: a quiet-gap sync under 10 s, and so under 120 GB-s a day at 15 minutes. Correct [Cost and offline limits](#cost-and-offline-limits) with the numbers.
 - [ ] Perf: no timer outlives `end()`: billed duration over idle intervals minus logged sync durations × 0.125 GB is about 0.
@@ -681,7 +682,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 - [ ] Depends on: PRs 4 and 5 for the code; PR 7a for the live check.
 - [ ] Files: `src/commands/chats.ts`, `src/commands/messages.ts`, `src/commands/contacts.ts`, `src/commands/registry.ts`, `src/api/routes.ts`, `test/api-read*.test.ts`, `test/service-mode.test.ts`.
-- [ ] Change: `chats.list`, `chats.get`, `chats.lookup`, `messages.list`, `messages.search`, `messages.get`, `contacts.list`, each with effect `read` and a route, with the response bodies from [Rules](#rules).
+- [ ] Change: `chats.list`, `chats.get`, `chats.lookup`, `messages.list`, `messages.search`, `messages.get`, `contacts.list`, each with effect `read` and a route, with the response bodies from [Rules](#rules). The `unreadCount` field is described as approximate.
 - [ ] Result: a client lists chats, pages through a chat, searches, and finds a chat by phone number, all with JIDs only in bodies.
 - [ ] Unit: each route on fixture rows; `not_found` for an unknown or malformed id; `chats.lookup` with typed separators and a number stored as `alt_jid`; group details; cursors stable while new rows arrive.
 - [ ] Live: on a Preview with a synced account, call each route. Pass: each returns 200, and no invocation log path holds a run of 7 or more digits.
@@ -713,27 +714,28 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - **Events out**: webhooks through Queues (10,000 operations a day, about 3,300 deliveries), one batch per sync.
 - **History backfill**: `fetchMessageHistory` per chat, in counts of 50, inside the budget; needs the phone online.
 - **More commands**: reactions, edits, revokes, read receipts, typing; groups, profile, archive, pin and mute.
-- **Store upkeep**: storage caps, cleanup, stats, and a chat merge if `splitChats` is not near 0.
+- **Store upkeep**: storage caps, cleanup, stats, and a chat merge if `splitChats` or `unmatchedUpdates` is not near 0.
 - **Clients and accounts**: a CLI or MCP server over the REST API; an account registry with a cap.
 
 ## What stays unproven
 
-- **Which CPU limit a Durable Object gets on the Free plan**: 30 s per event (the limits table) or 10 ms (its FAQ). The live results recorded no Durable Object CPU time, so they cannot tell the two apart; they show only that the Noise handshake, the WASM load and `initAuthCreds` were not killed. Code pairing derives its key with 131,072 PBKDF2 rounds, about 106 ms of CPU with no I/O, and any completed pairing generates and uploads 812 pre-keys in one event (`Socket/socket.js` about 414, `Utils/signal.js` about 32). The self-test that lands with `fix-pairing-code-pbkdf2` settles it, and PR 3 reads it. If 10 ms applies, both pairing methods stay (owner decision 8): the key derivation and the pre-key generation are split across invocations, chained by an alarm or successive requests, each well under 10 ms, or the owner decides. History chunks, decryption and media then need the same check. If ordinary message decryption does not fit, the service cannot run on the Free plan, and the owner hears why.
+- **A real phone completing a pairing by code.** The self-test proves the key derivation runs on the edge (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)), not that WhatsApp accepts the result.
+- **The CPU and memory of a completed pairing and of a first history sync.** A completed pairing generates and uploads 812 pre-keys in one event (`Socket/socket.js` about 414, `Utils/signal.js` about 32). The 10 ms limit does not apply; the documented 30 s is not measured. PR 7b measures both on the edge.
 - **Whether alarms run on the Free plan.** PR 7a's first live check settles it. Fallback: one Cron Trigger calls `sync` on each account.
 - **Whether WhatsApp tolerates this client from Cloudflare's network over weeks**, with 96 short connections a day. PR 1 tested only acceptance.
 - **Whether WhatsApp delivers everything it queued for a device that is offline most of the time, and for how long.** PR 7a tests gaps up to the longest one it waits for.
 - **Whether closing after the done rule ever loses a message.** The flush before `end()` covers processed events, not a message still being decrypted.
-- **Whether a first history sync fits in 128 MB and the CPU limit.** PR 7b tests it once.
 - **Real billed duration and rows per day**, including FTS5 shadow rows and whether outbound WebSocket frames bill as requests. PR 5 and PR 7a measure them.
 - **What the service sees when a daily allowance runs out**, and whether auth state survives a failed write. The budget stop exists so this never happens.
 - **Storage per object**: 1 GB or 10 GB. The plan assumes 1 GB.
-- Also open, each in its section: gateway CPU in `workerd`, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
+- Also open, each in its section: which form `remoteJidAlt` carries on self-sent stanzas, whether the phone sends `markChatAsRead`, gateway CPU in `workerd`, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
 
 ## How this plan changed
 
 - **Start.** A faithful port of wacli, checked against the Go code by a fixture oracle, with an always-open socket.
 - **2026-12-13.** The owner's decisions above: a scheduled sync (an open WebSocket all day is 10,800 GB-s of the 13,000), logs, service mode, the Free plan (wacli's schema writes 19 to 23 rows a message), Baileys and REST instead of the port, Baileys before custom code.
-- **2026-12-13, fact check.** An independent reader checked the plan against the code and Baileys' source, and an audit ran each Baileys replacement on `workerd`. Corrected: the done rule, unread counts, group receipts, the LID design (no merge), search order (time-ordered ids), the budget figure (7 rows a text message), the outbox (cut), PR 3b (now small), and PR 7 (split in three).
+- **2026-12-13, fact check.** An independent reader checked the plan against the code and Baileys' source, and an audit ran each Baileys replacement on `workerd`. Corrected: the done rule, unread counts, group receipts, the LID design (no merge), search order (time-ordered ids), the budget figure (7 rows a text message), the outbox (cut), PR 3b (now small), and the old plan's single sync pull request (split into PRs 7a, 7b and 7c).
+- **2026-12-13, production measurements.** #12's self-test showed a Durable Object on the Free plan running about 1 s of CPU in one event, which closed the CPU-limit question and removed the split-pairing fallback.
 
 `research/` describes wacli and stays as background.
 
