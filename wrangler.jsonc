@@ -7,6 +7,7 @@
     "bindings": [{ "name": "ACCOUNT", "class_name": "Account" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
+  "secrets": { "required": ["API_TOKEN"] },
   "build": { "command": "node scripts/extract-wasm.mjs" },
   "preview_urls": true,
   "previews": {
