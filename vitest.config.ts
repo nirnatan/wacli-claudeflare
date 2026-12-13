@@ -19,6 +19,13 @@ const gatewayAliases = [
 
 export default defineConfig({
 	test: {
+		coverage: {
+			provider: 'istanbul', // the Workers pool cannot use v8 coverage
+			include: ['src/**/*.ts'],
+			exclude: ['src/gen/**', 'src/**/*.generated.ts'],
+			reporter: ['text'],
+			thresholds: { 'src/store/**': { lines: 100, functions: 100, statements: 100, branches: 100 } },
+		},
 		projects: [
 			{
 				plugins: [workers()],
@@ -31,12 +38,17 @@ export default defineConfig({
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
-				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'] },
+				test: { name: 'unit-gateway', include: ['test/gateway.test.ts'], testTimeout: 30_000 }, // the first request cold-starts the Worker
 			},
 			{
 				plugins: [workers()],
 				resolve: { alias: gatewayAliases },
 				test: { name: 'canary', include: ['test/handshake.test.ts'], testTimeout: 60_000 },
+			},
+			{
+				plugins: [workers()],
+				resolve: { alias: gatewayAliases },
+				test: { name: 'unit-store', include: ['test/store/*.test.ts'] },
 			},
 		],
 	},

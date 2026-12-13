@@ -212,7 +212,7 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 - [x] Change: a Worker and an `Account` Durable Object with one internal route that opens a Baileys socket and returns whether WhatsApp issued a pairing ref. Every route requires a bearer token until Cloudflare Access is set up.
 - [x] Result: `GET /internal/handshake` returns `{"ok":true}`.
 - [x] Unit: the `ws` shim passes open, binary message, close, and error cases against a local WebSocket server. `npm test` runs 10 tests.
-- [x] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.** Result on 2026-12-13: 6 of 6 production calls passed over 34 minutes (366 to 827 ms), and 2 of 2 passed on a CI-built Preview. The operator accepted that result and merged before the last 4 calls ran.
+- [x] Live: deploy, call the route 10 times over an hour. Pass: 10 of 10 return a pairing ref. This check answers the shared-IP, `CF-Worker`, `Origin`, and production WASM questions. **If it fails, stop and take the Container path.** Result on 2026-12-13: 10 of 10 production calls passed over 61 minutes (366 to 856 ms), and 2 of 2 passed on a CI-built Preview. The operator merged after 6 calls, and the last 4 also passed.
 - [x] Perf: startup time from the deploy output under 400 ms. Bundle under 10 MiB. Measured at deploy: 36 ms startup, 6.2 MiB bundle.
 
 ### PR 2: session and pairing
@@ -237,13 +237,44 @@ Every live check runs against a deployed Worker, driven with `curl`. Every perf 
 
 ### PR 4: store
 
-- [ ] Depends on: PR 1.
-- [ ] Files: `migrations/0002_wacli_schema.sql`, `src/store/*.ts`, `test/store/*.test.ts`, `test/fixtures/`.
-- [ ] Change: wacli's schema, migrations, and the queries in `internal/store/sqlc/queries.sql`, ported one for one. Search forces FTS-first.
-- [ ] Result: every store query has a JavaScript function with the same inputs and row shape.
-- [ ] Unit: golden tests. Generate fixtures by running the Go `wacli` binary against a seeded database and saving its `--json` output. The port must produce the same JSON from the same seed.
-- [ ] Live: load the 100,000-message seed into a deployed object. Pass: search returns the fixture's rows.
+The store is 135 exported Go methods, so it lands in two slices. Both use the same oracle: `tools/fixtures/fixturegen.go` replays a scenario of store calls through wacli's real Go store, and the tests replay the same calls through the port. Every return value, every error message, and the full dump of every table must be equal. `npm run fixtures` regenerates the goldens and needs Go. The tests do not.
+
+The schema is one generated creation step, not wacli's 46 historical migrations. No Durable Object has an old store to upgrade. The generator dumps the schema that real wacli creates: 41 tables, 41 indexes, and 45 triggers.
+
+#### PR 4a: oracle, schema, and the core tables
+
+- [x] Depends on: PR 1.
+- [x] Files: `tools/fixtures/**`, `src/store/**`, `test/store/**`, `test/fixtures/store/**`.
+- [x] Change: the oracle tooling, the generated schema, and the methods from `chats.go`, `contacts.go`, `groups.go`, `messages.go`, `search.go`, `starred.go`, and `unread.go`. Search forces FTS-first.
+- [x] Result: 67 of 135 methods ported. `test/store/methods.ts` lists all 135, with the rest marked `'todo'`.
+- [x] Unit: 35 scenarios with 1,370 oracle calls pass. A parity test fails if the method table drifts from the Go method list. Planted bugs in the upsert rules and in the default page size are caught.
+- [ ] Live and perf: not in this slice. The store is not wired into the `Account` object yet.
+
+#### PR 4b: the remaining 68 methods
+
+- [ ] Depends on: PR 4a.
+- [ ] Change: polls, calls, receipts, read receipts, locations, status messages, media, labels, member labels, mentions, edit history, the change journal, arrivals, retrieval, app state, history coverage, and diagnostics.
+- [ ] Result: no `'todo'` left in `test/store/methods.ts`.
+- [ ] Unit: scenarios for every method, including the cases 4a could not reach: receipt counts, diagnostics, local media paths, and the poll and location cascades in `DeleteChat` and `PurgeMessage`.
+- [ ] Live: load a 100,000-message seed into a deployed object. Pass: search returns the fixture's rows.
 - [ ] Perf: metric is search time with a chat filter at 100,000 messages. Baseline measured locally: 0.6 to 1.8 s with wacli's plan. Fails above 100 ms.
+
+Carried from the review of 4a:
+
+- Decide how rows of verbatim SQL are read: by position, like Go's `Scan`, or always through aliases. Then remove keys that are expression text, such as `r.int('COUNT(1)')`.
+- Split `messages-query.ts`, and reuse its query builder in `chats.ts` and `groups.ts`.
+- Name the repeated SQL fragments.
+- Move the params types into their domain files.
+- Mask wall-clock columns when goldens are written, so goldens are deterministic and `tools/` stops importing `test/`.
+- The comparison cannot tell a Go nil slice from an empty one. This matters when JSON output is ported.
+- `ensureSchema` returns as soon as `schema_migrations` exists, so a later schema change needs a version check.
+- `goQuote` escapes less than Go's `%q` for non-printable Unicode.
+- Table dumps cannot tell REAL from INTEGER.
+- Search with the FTS index forced first is unmeasured at 100,000 messages.
+- `attachMessageDiagnostics` and `attachMessageMentions` run two queries per returned row, as in Go: 101 statements for a page of 50.
+- Rows that only Go or unported methods write are tested by planting them with the `$exec` scenario step. If an import of an existing wacli database is built, add scenarios for the legacy rows that migration code leaves behind.
+- `messageContext` attaches the extras to the target message twice.
+- `deleteChatsOlderThan` recomputes the stale-chat grouping five times, once per statement.
 
 ### PR 5: ingest
 

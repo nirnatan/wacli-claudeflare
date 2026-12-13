@@ -1,0 +1,15 @@
+[
+ {"method":"UpsertChat","args":["111@s.whatsapp.net","dm","Alice","2026-01-02T03:04:05Z"]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"m","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:00:00Z","text":"t-m"}]},
+ {"method":"UpsertMessage","args":[{"chatJID":"111@s.whatsapp.net","msgID":"other","senderJID":"222@s.whatsapp.net","timestamp":"2026-01-02T03:01:00Z","text":"t-other"}]},
+ {"method":"$exec","args":["UPDATE messages SET local_path = ? WHERE chat_jid = ? AND msg_id = ?",["b/main.jpg","111@s.whatsapp.net","m"]]},
+ {"method":"$exec","args":["UPDATE messages SET local_path = ? WHERE chat_jid = ? AND msg_id = ?",["z/other.jpg","111@s.whatsapp.net","other"]]},
+ {"method":"$exec","args":["INSERT INTO message_local_media_aliases(chat_jid, msg_id, local_path) VALUES (?, ?, ?)",["111@s.whatsapp.net","m","a/alias.jpg"]]},
+ {"method":"$exec","args":["INSERT INTO message_local_media_aliases(chat_jid, msg_id, local_path) VALUES (?, ?, ?)",["111@s.whatsapp.net","m","b/main.jpg"]]},
+ {"method":"$exec","args":["INSERT INTO message_local_media_aliases(chat_jid, msg_id, local_path) VALUES (?, ?, ?)",["111@s.whatsapp.net","m",""]]},
+ {"method":"MessageLocalMediaPaths","args":["111@s.whatsapp.net","m"]},
+ {"method":"MessageLocalMediaPaths","args":[" 111@s.whatsapp.net "," m "]},
+ {"method":"MessageLocalMediaPaths","args":["111@s.whatsapp.net","other"]},
+ {"method":"MessageLocalMediaPaths","args":["111@s.whatsapp.net","missing"]},
+ {"method":"GetMessage","args":["111@s.whatsapp.net","m"]}
+]

@@ -1,0 +1,244 @@
+[
+ {
+  "method": "UpsertChat",
+  "args": [
+   "old@s.whatsapp.net",
+   "dm",
+   "Old",
+   "2025-11-01T00:00:00Z"
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "old@s.whatsapp.net",
+    "MsgID": "m1",
+    "Timestamp": "2025-11-02T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "old@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "old@s.whatsapp.net",
+    "MsgID": "m2",
+    "Timestamp": "2025-11-03T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "old@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "SetStarred",
+  "args": [
+   {
+    "ChatJID": "old@s.whatsapp.net",
+    "MsgID": "m1",
+    "SenderJID": "old@s.whatsapp.net",
+    "FromMe": false,
+    "Starred": true,
+    "StarredAt": "2025-11-03T00:00:00Z"
+   }
+  ]
+ },
+ {
+  "method": "UpsertChat",
+  "args": [
+   "msgnew@s.whatsapp.net",
+   "dm",
+   "Msg Newer",
+   "2025-11-01T00:00:00Z"
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "msgnew@s.whatsapp.net",
+    "MsgID": "m1",
+    "Timestamp": "2025-12-31T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "msgnew@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "SetStarred",
+  "args": [
+   {
+    "ChatJID": "msgnew@s.whatsapp.net",
+    "MsgID": "m1",
+    "SenderJID": "msgnew@s.whatsapp.net",
+    "FromMe": false,
+    "Starred": true,
+    "StarredAt": "2025-11-03T00:00:00Z"
+   }
+  ]
+ },
+ {
+  "method": "UpsertChat",
+  "args": [
+   "keep@s.whatsapp.net",
+   "dm",
+   "Keep",
+   "2025-12-30T00:00:00Z"
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "keep@s.whatsapp.net",
+    "MsgID": "m1",
+    "Timestamp": "2025-11-01T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "keep@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "SetStarred",
+  "args": [
+   {
+    "ChatJID": "keep@s.whatsapp.net",
+    "MsgID": "m1",
+    "SenderJID": "keep@s.whatsapp.net",
+    "FromMe": false,
+    "Starred": true,
+    "StarredAt": "2025-11-03T00:00:00Z"
+   }
+  ]
+ },
+ {
+  "method": "UpsertChat",
+  "args": [
+   "onlymsg@s.whatsapp.net",
+   "dm",
+   "",
+   "0001-01-01T00:00:00Z"
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "onlymsg@s.whatsapp.net",
+    "MsgID": "m1",
+    "Timestamp": "2025-11-01T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "onlymsg@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "UpsertMessage",
+  "args": [
+   {
+    "ChatJID": "nochat@s.whatsapp.net",
+    "MsgID": "m1",
+    "Timestamp": "2025-10-01T00:00:00Z",
+    "Text": "hi",
+    "SenderJID": "nochat@s.whatsapp.net"
+   }
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "old@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "msgnew@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   " keep@s.whatsapp.net "
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "nochat@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "ListChatsOlderThan",
+  "args": [
+   30
+  ]
+ },
+ {
+  "method": "ListChatsOlderThan",
+  "args": [
+   40
+  ]
+ },
+ {
+  "method": "ListChatsOlderThan",
+  "args": [
+   1
+  ]
+ },
+ {
+  "method": "DeleteChatsOlderThan",
+  "args": [
+   30
+  ]
+ },
+ {
+  "method": "ListChats",
+  "args": [
+   "",
+   0
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "old@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "onlymsg@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "DeleteChat",
+  "args": [
+   "keep@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "GetChat",
+  "args": [
+   "keep@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "CountChatMessages",
+  "args": [
+   "keep@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "DeleteChat",
+  "args": [
+   "msgnew@s.whatsapp.net"
+  ]
+ },
+ {
+  "method": "CountChats",
+  "args": []
+ }
+]

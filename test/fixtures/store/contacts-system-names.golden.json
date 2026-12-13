@@ -1,0 +1,510 @@
+{
+ "generatedAt": 1797168717,
+ "results": [
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "contact not found: 1@s.whatsapp.net"
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "jid is required"
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "jid is required"
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "system name is required"
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "system name is required"
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "jid is required"
+  },
+  {
+   "method": "UpsertContact",
+   "returns": []
+  },
+  {
+   "method": "UpsertContact",
+   "returns": []
+  },
+  {
+   "method": "UpsertContact",
+   "returns": []
+  },
+  {
+   "method": "CountSystemNames",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "SetSystemName",
+   "returns": []
+  },
+  {
+   "method": "GetContact",
+   "returns": [
+    {
+     "Alias": "",
+     "JID": "1@s.whatsapp.net",
+     "Name": "Sys One",
+     "Phone": "111",
+     "SystemName": "Sys One",
+     "Tags": null,
+     "UpdatedAt": "2026-01-01T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "SetSystemName",
+   "returns": []
+  },
+  {
+   "method": "SetSystemName",
+   "returns": []
+  },
+  {
+   "method": "GetContact",
+   "returns": [
+    {
+     "Alias": "",
+     "JID": "1@s.whatsapp.net",
+     "Name": "Sys One Renamed",
+     "Phone": "111",
+     "SystemName": "Sys One Renamed",
+     "Tags": null,
+     "UpdatedAt": "2026-01-01T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "CountSystemNames",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "SetSystemName",
+   "returns": [],
+   "error": "contact not found: 9@s.whatsapp.net"
+  },
+  {
+   "method": "ListContacts",
+   "returns": [
+    [
+     {
+      "Alias": "",
+      "JID": "3@s.whatsapp.net",
+      "Name": "",
+      "Phone": "",
+      "SystemName": "",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "Alias": "",
+      "JID": "1@s.whatsapp.net",
+      "Name": "Sys One Renamed",
+      "Phone": "111",
+      "SystemName": "Sys One Renamed",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "Alias": "",
+      "JID": "2@s.whatsapp.net",
+      "Name": "Sys Two",
+      "Phone": "222",
+      "SystemName": "Sys Two",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  },
+  {
+   "method": "UpsertContact",
+   "returns": []
+  },
+  {
+   "method": "GetContact",
+   "returns": [
+    {
+     "Alias": "",
+     "JID": "1@s.whatsapp.net",
+     "Name": "Sys One Renamed",
+     "Phone": "111",
+     "SystemName": "Sys One Renamed",
+     "Tags": null,
+     "UpdatedAt": "2026-01-01T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "ClearAllSystemNames",
+   "returns": [
+    2
+   ]
+  },
+  {
+   "method": "CountSystemNames",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "GetContact",
+   "returns": [
+    {
+     "Alias": "",
+     "JID": "1@s.whatsapp.net",
+     "Name": "Push",
+     "Phone": "111",
+     "SystemName": "",
+     "Tags": null,
+     "UpdatedAt": "2026-01-01T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "method": "ClearAllSystemNames",
+   "returns": [
+    0
+   ]
+  },
+  {
+   "method": "ListContacts",
+   "returns": [
+    [
+     {
+      "Alias": "",
+      "JID": "3@s.whatsapp.net",
+      "Name": "",
+      "Phone": "",
+      "SystemName": "",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "Alias": "",
+      "JID": "2@s.whatsapp.net",
+      "Name": "Full Two",
+      "Phone": "222",
+      "SystemName": "",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "Alias": "",
+      "JID": "1@s.whatsapp.net",
+      "Name": "Push",
+      "Phone": "111",
+      "SystemName": "",
+      "Tags": null,
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+     }
+    ]
+   ]
+  }
+ ],
+ "tables": {
+  "app_state_full_sync_broken": [],
+  "app_state_recovery_intents": [],
+  "arrival_state": [
+   {
+    "floor": 0,
+    "id": 1
+   }
+  ],
+  "call_events": [],
+  "change_state": [
+   {
+    "floor": 0,
+    "id": 1,
+    "retained_count": 0,
+    "suppress": 0
+   }
+  ],
+  "chat_archive_setting": [],
+  "chats": [],
+  "contact_aliases": [],
+  "contact_tags": [],
+  "contacts": [
+   {
+    "business_name": null,
+    "first_name": null,
+    "full_name": null,
+    "jid": "1@s.whatsapp.net",
+    "phone": "111",
+    "push_name": "Push",
+    "system_name": null,
+    "updated_at": 1767225600
+   },
+   {
+    "business_name": null,
+    "first_name": null,
+    "full_name": "Full Two",
+    "jid": "2@s.whatsapp.net",
+    "phone": "222",
+    "push_name": null,
+    "system_name": null,
+    "updated_at": 1767225600
+   },
+   {
+    "business_name": null,
+    "first_name": null,
+    "full_name": null,
+    "jid": "3@s.whatsapp.net",
+    "phone": null,
+    "push_name": null,
+    "system_name": null,
+    "updated_at": 1767225600
+   }
+  ],
+  "group_member_labels": [],
+  "group_participants": [],
+  "groups": [],
+  "label_associations": [],
+  "labels": [],
+  "local_send_intents": [],
+  "message_arrivals": [],
+  "message_changes": [],
+  "message_diagnostics": [],
+  "message_edit_history": [],
+  "message_local_media_aliases": [],
+  "message_locations": [],
+  "message_mentions": [],
+  "message_origins": [],
+  "message_payload_purges": [],
+  "message_receipts": [],
+  "messages": [],
+  "messages_fts": [],
+  "poll_votes": [],
+  "polls": [],
+  "retrieval_state": [
+   {
+    "id": 1,
+    "last_sync_at": null,
+    "revision": 9,
+    "store_id": "<store_id>"
+   }
+  ],
+  "schema_migrations": [
+   {
+    "applied_at": 1767225600,
+    "name": "core schema",
+    "version": 1
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages display_text column",
+    "version": 2
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages fts",
+    "version": 3
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "groups left_at column",
+    "version": 4
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages forwarded columns",
+    "version": 5
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages reaction columns",
+    "version": 6
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "starred messages",
+    "version": 7
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages revoked column",
+    "version": 8
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages deleted_for_me column",
+    "version": 9
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat state columns",
+    "version": 10
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group hierarchy columns",
+    "version": 11
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "contacts system_name column",
+    "version": 12
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages buttons column",
+    "version": 13
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "polls and poll_votes",
+    "version": 14
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "call events",
+    "version": 15
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages edited columns",
+    "version": 16
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "status messages",
+    "version": 17
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "chat unread count column",
+    "version": 18
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages quoted columns",
+    "version": 19
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "messages media_unavailable_at column",
+    "version": 20
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message tombstone metadata",
+    "version": 21
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message local media aliases",
+    "version": 22
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery markers",
+    "version": 23
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "app state recovery intents",
+    "version": 24
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message locations",
+    "version": 25
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message identity indexes and selective fts updates",
+    "version": 26
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "repair placeholder chat activity",
+    "version": 27
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "unavailable app state keys",
+    "version": 28
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipts",
+    "version": 29
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "retrieval identity, revision and sync state",
+    "version": 30
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "content-free message change journal",
+    "version": 31
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message receipt retrieval revisions",
+    "version": 32
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered chat auto-unarchive",
+    "version": 33
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message content freshness timestamp",
+    "version": 40
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "observed WhatsApp Lists",
+    "version": 41
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "group member labels",
+    "version": 42
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message diagnostics",
+    "version": 43
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "ordered message mentions",
+    "version": 44
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "bounded message edit history",
+    "version": 45
+   },
+   {
+    "applied_at": 1767225600,
+    "name": "message arrival journal and send provenance",
+    "version": 46
+   }
+  ],
+  "starred": [],
+  "status_messages": [],
+  "unavailable_app_state_keys": []
+ }
+}

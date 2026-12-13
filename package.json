@@ -7,20 +7,22 @@
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
-    "test": "npm run gen && vitest run --project 'unit-*'",
-    "test:canary": "npm run gen && vitest run --project canary"
+    "test": "npm run gen && vitest run --project 'unit-*' --coverage",
+    "test:canary": "npm run gen && vitest run --project canary",
+    "fixtures": "node tools/fixtures/run.mjs"
   },
   "dependencies": {
     "baileys": "7.0.0-rc14"
   },
   "devDependencies": {
-    "wrangler": "4.168.0",
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
+    "@vitest/coverage-istanbul": "4.1.11",
     "typescript": "7.0.2",
     "vitest": "4.1.11",
-    "@cloudflare/vitest-pool-workers": "0.23.0",
-    "ws": "8.23.1",
-    "@types/ws": "8.18.2",
-    "@types/node": "26.6.11"
+    "wrangler": "4.168.0",
+    "ws": "8.23.1"
   },
   "overrides": {
     "workerd": "1.20261123.1"
