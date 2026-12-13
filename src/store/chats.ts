@@ -123,14 +123,14 @@ ON CONFLICT(jid) DO UPDATE SET
 	)
 }
 
+/** What Go deletes before a chat's row; its messages go by foreign-key cascade. */
+export const CHAT_CHILD_TABLES = ['poll_votes', 'polls', 'message_locations', 'starred'] as const // Go's DeleteChat, DeleteChatsOlderThan, DeleteGroupLocalData
+
 export function deleteChat(db: StoreDb, jidArg: string): void {
 	const jid = trimSpace(jidArg)
 	if (jid === '') throw new Error('chat JID is required')
 	db.transaction(() => {
-		db.run('DELETE FROM poll_votes WHERE chat_jid = ?', jid)
-		db.run('DELETE FROM polls WHERE chat_jid = ?', jid)
-		db.run('DELETE FROM message_locations WHERE chat_jid = ?', jid)
-		db.run('DELETE FROM starred WHERE chat_jid = ?', jid)
+		for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid = ?`, jid)
 		db.run(sqlc.DeleteChat, jid)
 	})
 }
@@ -158,9 +158,7 @@ export function deleteChatsOlderThan(db: StoreDb, days: number): number {
 	requirePositiveDays(days)
 	const cutoff = daysAgoUnix(db.now(), days)
 	return db.transaction(() => {
-		for (const table of ['poll_votes', 'polls', 'starred', 'message_locations']) {
-			db.run(`DELETE FROM ${table} WHERE chat_jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
-		}
+		for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
 		return db.run(`DELETE FROM chats WHERE jid IN (${STALE_CHAT_JIDS_SQL})`, cutoff)
 	})
 }

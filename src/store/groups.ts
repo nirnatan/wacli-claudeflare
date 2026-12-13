@@ -1,3 +1,4 @@
+import { CHAT_CHILD_TABLES } from './chats'
 import type { Row, StoreDb } from './db'
 import * as sqlc from './sqlc.generated'
 import type { Group, GroupParticipant } from './types'
@@ -135,10 +136,7 @@ export const deleteGroupLocalData = (db: StoreDb, jid: string): void => {
 	if (trimmed === '') throw new Error(GROUP_REQUIRED)
 	db.transaction(() => {
 		db.run(sqlc.DeleteGroup, trimmed)
-		db.run('DELETE FROM poll_votes WHERE chat_jid = ?', trimmed)
-		db.run('DELETE FROM polls WHERE chat_jid = ?', trimmed)
-		db.run('DELETE FROM message_locations WHERE chat_jid = ?', trimmed)
-		db.run('DELETE FROM starred WHERE chat_jid = ?', trimmed)
+		for (const table of CHAT_CHILD_TABLES) db.run(`DELETE FROM ${table} WHERE chat_jid = ?`, trimmed)
 		db.run(sqlc.DeleteChat, trimmed)
 	})
 }
