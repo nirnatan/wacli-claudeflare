@@ -1,7 +1,7 @@
-import makeWASocket, { initAuthCreds } from 'baileys'
+import { initAuthCreds } from 'baileys'
 import type { SignalDataTypeMap, SignalKeyStore } from 'baileys'
 import { describeError } from './errors'
-import { fetchWaVersion, silentLogger } from './socket-options'
+import { createWaSocket } from './socket-options'
 import type { WaVersion } from './socket-options'
 
 export type HandshakeResult =
@@ -40,22 +40,9 @@ export async function probeHandshake(timeoutMs: number): Promise<HandshakeResult
 		ms: Date.now() - startedAt,
 	})
 
-	const latest = await fetchWaVersion()
-	if (!latest.ok) return fail('version', latest.error)
-	const { version } = latest
-
-	let socket: ReturnType<typeof makeWASocket>
-	try {
-		socket = makeWASocket({
-			version,
-			auth: { creds: initAuthCreds(), keys: memoryKeyStore() },
-			logger: silentLogger,
-			syncFullHistory: false,
-			markOnlineOnConnect: false,
-		})
-	} catch (err) {
-		return fail('socket', describeError(err))
-	}
+	const created = await createWaSocket({ creds: initAuthCreds(), keys: memoryKeyStore() })
+	if (!created.ok) return fail(created.stage, created.error)
+	const { socket, version } = created
 
 	let timer: ReturnType<typeof setTimeout> | undefined
 	try {
