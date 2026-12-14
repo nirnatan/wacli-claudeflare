@@ -1,46 +1,30 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { api, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { inObject } from './ui-helpers'
 
-const post = (path: string, body?: string, token?: string | null) => api(path, { method: 'POST', body, token })
+const status = (account = 'acct') => api(`/v1/accounts/${account}/status`)
+const start = (body: unknown, account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
+const cancel = (account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'DELETE' })
+const logout = (account = 'acct', query = '') => api(`/v1/accounts/${account}/session${query}`, { method: 'DELETE' })
 
-const command = (name: string, body: unknown, account = 'acct') =>
-	post(`/v1/accounts/${account}/commands/${name}`, JSON.stringify(body))
-
-describe('command route', () => {
+describe('auth.start over POST /pairing', () => {
 	it('returns 401 without a token', async () => {
-		const res = await post('/v1/accounts/acct/commands/auth.status', '{}', null)
-		expect(res.status).toBe(401)
-	})
-
-	it('returns 404 for an unknown command, including inherited object names', async () => {
-		for (const name of ['nope', 'toString', '__proto__']) {
-			const res = await command(name, {})
-			expect(res.status, name).toBe(404)
-			expect(await res.json()).toEqual({ error: 'not found' })
-		}
-	})
-
-	it.each(['Upper', '-lead', 'under_score', 'a'.repeat(33), 'dot.dot', '972501234567', 'work-1234567'])('returns 404 for the account name %s', async (account) => {
-		expect((await command('auth.status', {}, account)).status).toBe(404)
-	})
-
-	it('returns 404 for a non-POST request', async () => {
-		const res = await api('/v1/accounts/acct/commands/auth.status')
-		expect(res.status).toBe(404)
+		expect((await api('/v1/accounts/acct/pairing', { method: 'POST', body: '{"method":"qr"}', token: null })).status).toBe(401)
 	})
 
 	it('returns 400 for malformed JSON and non-object bodies', async () => {
 		for (const body of ['{oops', '[]', 'null', '"text"', '7']) {
-			expect((await post('/v1/accounts/acct/commands/auth.status', body)).status, body).toBe(400)
+			const res = await start(body)
+			expect(res.status, body).toBe(400)
+			expect(await res.json(), body).toEqual(failure('params'))
 		}
 	})
 
-	it('treats a missing or empty body as no parameters', async () => {
-		const noBody = await post('/v1/accounts/acct/commands/auth.status')
-		expect(noBody.status).toBe(200)
-		expect(await noBody.json()).toEqual({ state: { kind: 'unpaired' } })
-		expect((await post('/v1/accounts/acct/commands/auth.logout', '')).status).toBe(200)
+	it('treats an empty body as no parameters, which the schema refuses', async () => {
+		const res = await start('')
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'method must be "qr" or "code"'))
 	})
 
 	it.each([
@@ -53,65 +37,72 @@ describe('command route', () => {
 		{ method: 'code', phone: '1234567890123456' },
 		{ method: 'code', phone: 972501234567 },
 		{ method: 'code', phone: '97250abc4567' },
-	])('returns 400 for auth.start body %j', async (body) => {
-		const res = await command('auth.start', body)
+	])('returns 400 for the body %j', async (body) => {
+		const res = await start(body)
 		expect(res.status).toBe(400)
-		expect(await res.json()).toHaveProperty('error')
-	})
-
-	it('returns 400 with the schema message for a non-boolean connect', async () => {
-		const res = await command('auth.status', { connect: 'yes' })
-		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual({ error: 'connect must be a boolean' })
-	})
-
-	it('returns 400 for a non-boolean force', async () => {
-		expect((await command('auth.logout', { force: 1 })).status).toBe(400)
+		expect(await res.json()).toEqual(failure('params'))
 	})
 
 	it('names the phone rule when the phone is malformed', async () => {
-		const res = await command('auth.start', { method: 'code', phone: '97250abc4567' })
-		expect(await res.json()).toEqual({ error: 'phone must be 7 to 15 digits with the country code' })
+		const res = await start({ method: 'code', phone: '97250abc4567' })
+		expect(await res.json()).toEqual(failure('params', 'phone must be 7 to 15 digits with the country code'))
 	})
 
 	it('accepts a phone number the way people write it and sends only the digits', async () => {
 		const wa = new FakeWhatsApp()
 		await useFake('acct-phone', wa, (socket) => later(() => socket.offerQr('ref-1')))
-		const res = await command('auth.start', { method: 'code', phone: '+972 (50) 123-45.67' }, 'acct-phone')
+		const res = await start({ method: 'code', phone: '+972 (50) 123-45.67' }, 'acct-phone')
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({ method: 'code', code: 'ABCD1234' })
 		expect(wa.last.calls).toContain('code:972501234567')
 	})
 })
 
-describe('auth commands on a fresh account', () => {
+describe('the auth routes on a fresh account', () => {
 	it('reports unpaired', async () => {
-		const res = await command('auth.status', {}, 'fresh')
+		const res = await status('fresh')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ state: { kind: 'unpaired' } })
-	})
-
-	it('does not connect or pair when asked to connect while unpaired', async () => {
-		const res = await command('auth.status', { connect: true }, 'fresh')
 		expect(await res.json()).toEqual({ state: { kind: 'unpaired' } })
 	})
 
 	it('logs out idempotently', async () => {
 		for (let i = 0; i < 2; i++) {
-			const res = await command('auth.logout', {}, 'fresh')
+			const res = await logout('fresh')
 			expect(res.status).toBe(200)
 			expect(await res.json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
 		}
 	})
+
+	it('cancels nothing, and says so', async () => {
+		const res = await cancel('fresh')
+		expect(res.status).toBe(200)
+		expect(await res.json()).toEqual({ cancelled: false, state: { kind: 'unpaired' } })
+	})
+
+	it.each(['true', 'false'])('accepts force=%s as text', async (value) => {
+		expect(await (await logout('fresh', `?force=${value}`)).json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
+	})
+
+	it.each(['1', 'yes', 'TRUE', ''])('refuses force=%j', async (value) => {
+		const res = await logout('fresh', `?force=${value}`)
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'force must be true or false'))
+	})
 })
 
-describe('auth commands on a paired account', () => {
-	it('refuses auth.start with 409 and leaves the pairing alone', async () => {
+describe('the auth routes on a paired account', () => {
+	it('refuses a pairing with 409 and leaves the pairing alone', async () => {
 		await seedPaired('paired-start')
-		const res = await command('auth.start', { method: 'qr' }, 'paired-start')
+		const res = await start({ method: 'qr' }, 'paired-start')
 		expect(res.status).toBe(409)
-		expect(await res.json()).toEqual({ error: 'already paired; run auth.logout first' })
-		expect(await (await command('auth.status', {}, 'paired-start')).json()).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 } })
+		expect(await res.json()).toEqual(failure('conflict', 'already paired; run auth.logout first'))
+		expect(await (await status('paired-start')).json()).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 } })
+	})
+
+	it('cancels nothing and keeps the device', async () => {
+		await seedPaired('paired-cancel')
+		const res = await cancel('paired-cancel')
+		expect(await res.json()).toEqual({ cancelled: false, state: { kind: 'paired', jid: JID, pairedAt: 1 } })
 	})
 
 	it('answers 500 without leaking the cause when the stored creds are unreadable', async () => {
@@ -120,10 +111,25 @@ describe('auth commands on a paired account', () => {
 			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
 		const logged = captureLogs()
-		const res = await command('auth.status', { connect: true }, 'broken-creds')
+		const res = await logout('broken-creds')
 		expect(res.status).toBe(500)
-		expect(await res.json()).toEqual({ error: 'internal error' })
-		expect(logged).toEqual([expect.objectContaining({ kind: 'command', outcome: 'error', error: { code: 'internal', message: expect.stringContaining('JSON') } })])
+		expect(await res.json()).toEqual(failure('internal', 'internal error'))
+		expect(logged).toEqual([expect.objectContaining({ kind: 'command', name: 'auth.logout', outcome: 'error', error: { code: 'internal', message: expect.stringContaining('JSON') } })])
 		vi.restoreAllMocks()
+	})
+})
+
+describe('DELETE /pairing once the phone accepted', () => {
+	it('refuses with 409 over HTTP, and the device keeps linking', async () => {
+		const name = 'rest-linking'
+		const wa = new FakeWhatsApp()
+		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
+		await start({ method: 'qr' }, name)
+		await inObject(name, () => wa.last.accept(JID))
+
+		const res = await cancel(name)
+		expect(res.status).toBe(409)
+		expect(await res.json()).toEqual(failure('conflict', expect.stringContaining('already accepted')))
+		expect(await (await status(name)).json()).toMatchObject({ state: { kind: 'pairing', jid: JID }, pairing: { stage: 'linking' } })
 	})
 })

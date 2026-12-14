@@ -25,6 +25,11 @@ export const authCommands = {
 		params: v.object({ connect: v.optional(v.boolean('connect must be a boolean'), false) }),
 		run: ({ session }, { connect }) => session.status({ connect }),
 	}),
+	'auth.cancel': defineCommand({
+		effect: 'session',
+		params: v.object({}),
+		run: ({ session }) => Promise.resolve(session.cancel()),
+	}),
 	'auth.logout': defineCommand({
 		effect: 'session',
 		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),

@@ -4,11 +4,14 @@ import { defineConfig } from 'vitest/config'
 
 const path = (relative: string) => resolve(import.meta.dirname, relative)
 
-const workers = () =>
+const workers = (miniflare = {}) =>
 	cloudflareTest({
 		wrangler: { configPath: './wrangler.jsonc' },
-		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only' } }, // pinned, so switching the deploy's mode in wrangler.jsonc leaves the tests as they are
+		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only' }, ...miniflare }, // pinned, so switching the deploy's mode in wrangler.jsonc leaves the tests as they are
 	})
+
+// Every fetch the Worker makes, and so every WebSocket Baileys opens through the ws shim, ends here and never leaves the machine.
+const noNetwork = { outboundService: () => new Response(null, { status: 502, statusText: 'unit tests have no network', headers: { Connection: 'close' } }) } // without close, a refused WebSocket upgrade hung the next request to that host
 
 // The pool ignores wrangler's `alias`, so projects that load the gateway repeat it here.
 // The shim project has no alias: its globalSetup needs the real `ws` on the Node side.
@@ -36,7 +39,7 @@ export default defineConfig({
 				},
 			},
 			{
-				plugins: [workers()],
+				plugins: [workers(noNetwork)],
 				resolve: { alias: gatewayAliases },
 				test: {
 					name: 'unit-gateway',

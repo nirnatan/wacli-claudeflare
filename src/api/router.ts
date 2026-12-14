@@ -1,0 +1,118 @@
+import * as v from 'valibot'
+import { ACCOUNT_NAME } from '../account-name'
+import type { CommandName, CommandResult } from '../commands/registry'
+import { errorResponse } from '../http'
+import { QUERY, ROUTES } from './routes'
+import type { QueryName, Route, Source } from './routes'
+
+export type Execute = (account: string, name: CommandName, params: unknown) => Promise<CommandResult<CommandName>>
+
+export const MAX_BODY_BYTES = 4 * 65_536 + 1_024 // a text message of about 65,000 characters (the owner's figure), 4 bytes each, plus its JSON
+export const MAX_DEPTH = 32 // serializing for the Durable Object call overflowed the stack between 2,048 and 4,096 levels
+
+interface Compiled {
+	readonly route: Route
+	readonly pattern: RegExp
+	readonly pathKeys: readonly string[]
+	readonly queryKeys: ReadonlySet<string>
+	readonly bodyKeys: ReadonlySet<string>
+}
+
+const ACCOUNT_PATH = /^\/v1\/accounts\/([^/]+)(\/.*)?$/
+
+const isQueryName = (key: string): key is QueryName => Object.hasOwn(QUERY, key)
+
+const keysFrom = (route: Route, source: Source): Set<string> =>
+	new Set(Object.entries(route.params).flatMap(([key, from]) => (from === source ? [key] : [])))
+
+function compile(route: Route): Compiled {
+	const pathKeys: string[] = []
+	const source = route.path.replace(/:([a-z]+)/g, (_match, key: string) => {
+		pathKeys.push(key)
+		return '([^/]+)'
+	})
+	return { route, pattern: new RegExp(`^${source}$`), pathKeys, queryKeys: keysFrom(route, 'query'), bodyKeys: keysFrom(route, 'body') }
+}
+
+const rejected = (message: string): Response => errorResponse('params', message)
+
+async function readBody(request: Request, limit: number): Promise<string | Response> {
+	const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = request.body?.getReader()
+	if (!reader) return ''
+	const chunks: Uint8Array[] = []
+	let size = 0
+	for (;;) {
+		const chunk = await reader.read().catch(() => undefined) // the client went away mid-upload
+		if (!chunk) return rejected('the body could not be read')
+		if (chunk.done) break
+		size += chunk.value.byteLength // counted, so Content-Length is never trusted
+		if (size > limit) {
+			await reader.cancel()
+			return rejected(limit === 0 ? 'this route takes no body' : `the body is over ${limit} bytes`)
+		}
+		chunks.push(chunk.value)
+	}
+	try {
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(await new Blob(chunks).arrayBuffer())
+	} catch {
+		return rejected('the body must be UTF-8')
+	}
+}
+
+const tooDeep = (value: unknown, depth = 1): boolean =>
+	typeof value === 'object' && value !== null && (depth > MAX_DEPTH || Object.values(value).some((child) => tooDeep(child, depth + 1)))
+
+async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKeys }: Compiled, matched: RegExpExecArray): Promise<Record<string, unknown> | Response> {
+	const raw: Record<string, unknown> = {}
+	pathKeys.forEach((key, index) => (raw[key] = matched[index + 1]))
+
+	for (const key of new Set(url.searchParams.keys())) {
+		if (!isQueryName(key) || !queryKeys.has(key)) return rejected(`this route has no query parameter ${JSON.stringify(key)}`)
+		const values = url.searchParams.getAll(key)
+		if (values.length > 1) return rejected(`query parameter ${key} is repeated`)
+		const decoded = v.safeParse(QUERY[key], values[0])
+		if (!decoded.success) return rejected(decoded.issues.map((issue) => issue.message).join('; '))
+		raw[key] = decoded.output
+	}
+
+	const text = await readBody(request, bodyKeys.size === 0 ? 0 : MAX_BODY_BYTES) // workerd gives a bodiless request an empty stream, not null
+	if (text instanceof Response) return text
+	if (text.trim() === '') return raw
+	let body: unknown
+	try {
+		body = JSON.parse(text)
+	} catch {
+		return rejected('body must be valid JSON')
+	}
+	if (typeof body !== 'object' || body === null || Array.isArray(body)) return rejected('body must be a JSON object')
+	if (tooDeep(body)) return rejected(`the body nests deeper than ${MAX_DEPTH} levels`)
+	for (const [key, value] of Object.entries(body)) {
+		if (!bodyKeys.has(key)) return rejected(`this route has no body parameter ${JSON.stringify(key)}`)
+		raw[key] = value
+	}
+	return raw
+}
+
+export function createRouter(routes: readonly Route[]) {
+	const compiled = routes.map(compile)
+
+	return async (request: Request, execute: Execute): Promise<Response> => {
+		const url = new URL(request.url)
+		const [, account = '', rest = ''] = ACCOUNT_PATH.exec(url.pathname) ?? []
+		if (!ACCOUNT_NAME.test(account)) return errorResponse('not_found', 'there is no such route')
+		const atPath = compiled.flatMap((entry) => {
+			const matched = entry.pattern.exec(rest)
+			return matched ? [{ entry, matched }] : []
+		})
+		if (atPath.length === 0) return errorResponse('not_found', 'there is no such route')
+		const hit = atPath.find(({ entry }) => entry.route.method === request.method)
+		if (!hit) return errorResponse('not_found', `this route does not take ${request.method}; it takes ${atPath.map(({ entry }) => entry.route.method).join(', ')}`)
+
+		const raw = await gather(request, url, hit.entry, hit.matched)
+		if (raw instanceof Response) return raw
+		const result = await execute(account, hit.entry.route.command, raw)
+		return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error)
+	}
+}
+
+export const apiRouter = createRouter(ROUTES)

@@ -40,7 +40,11 @@ export interface CommandContext {
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
 
-export type CommandFailure = { ok: false; code: CommandFailureCode; error: string }
+export interface CommandFailure {
+	ok: false
+	code: CommandFailureCode
+	error: string
+}
 
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema

@@ -2,6 +2,7 @@ import { initAuthCreds } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWaSocket, forgetWaVersion, latestWaVersion, VERSION_CACHE_MS } from '../src/wa/socket-options'
 
+
 const SW_JS = 'self.x={"client_revision":1012345678}'
 
 const serve = (body: string, status = 200) =>

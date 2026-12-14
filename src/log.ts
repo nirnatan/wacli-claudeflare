@@ -10,10 +10,11 @@ interface FailureCodes {
 	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled'>
 	pairing: SessionErrorCode
 	pairingKey: 'failed'
-	page: 'internal'
+	unexpected: 'internal'
 }
 
 type Level = 'warn' | 'error'
+export type Surface = 'api' | 'page'
 
 /** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
 const LEVEL = {
@@ -21,7 +22,7 @@ const LEVEL = {
 	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
 	pairingKey: { failed: 'error' },
-	page: { internal: 'error' },
+	unexpected: { internal: 'error' },
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
 interface Fields {
@@ -29,7 +30,7 @@ interface Fields {
 	connect: { openedBy: ConnectName; ending: ConnectEnding; account: string; openMs?: number; durationMs: number }
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
-	page: object
+	unexpected: { surface: Surface }
 }
 
 interface Failure<Code> {
@@ -92,7 +93,8 @@ export const pairingKeyLine = (account: string, check: PairingKeyCheck): LogLine
 	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
 })
 
-export const pageLine = (message: string): LogLine => ({ kind: 'page', outcome: 'error', error: { code: 'internal', message } })
+/** An error nothing expected, caught where a request enters: the gateway for the API, `handleUi` for the pages. A command that fails is the `command` line. */
+export const unexpectedLine = (surface: Surface, message: string): LogLine => ({ kind: 'unexpected', surface, outcome: 'error', error: { code: 'internal', message } })
 
 /** Writes what a session reports for one account. */
 export const sessionLog =
@@ -128,8 +130,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.pairing[line.error.code]
 		case 'pairingKey':
 			return LEVEL.pairingKey[line.error.code]
-		case 'page':
-			return LEVEL.page[line.error.code]
+		case 'unexpected':
+			return LEVEL.unexpected[line.error.code]
 	}
 }
 

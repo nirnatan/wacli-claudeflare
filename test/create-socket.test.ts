@@ -4,6 +4,7 @@ import type { AuthenticationState } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWaSocket, forgetWaVersion } from '../src/wa/socket-options'
 
+
 const { makeWASocket } = vi.hoisted(() => ({ makeWASocket: vi.fn() }))
 
 vi.mock('baileys', async (importOriginal) => ({ ...(await importOriginal<typeof import('baileys')>()), makeWASocket }))

@@ -55,6 +55,12 @@ describe('the check inside execute', () => {
 		expect(ran).toHaveBeenCalledTimes(1)
 	})
 
+	it.each([[[]], [null], ['text'], [7]])('refuses %j as parameters, since an RPC caller can send what a route never would', async (params) => {
+		const { command, ran } = outbound()
+		await expect(command.execute(inMode('read-send'), params)).rejects.toEqual(refusal('params'))
+		expect(ran).not.toHaveBeenCalled()
+	})
+
 	it.each(['session', 'fetch', 'local', 'read'] as const)('runs a %s command in both modes', async (effect) => {
 		const command = defineCommand({ effect, params: v.object({}), run: async () => ({ done: true }) })
 		for (const mode of SERVICE_MODES) expect(await command.execute(inMode(mode), {})).toEqual({ done: true })
@@ -74,6 +80,7 @@ describe('the registry', () => {
 	const CLASSIFIED: Record<CommandName, CommandEffect> = {
 		'auth.start': 'session',
 		'auth.status': 'session',
+		'auth.cancel': 'session',
 		'auth.logout': 'session',
 	}
 
@@ -83,6 +90,18 @@ describe('the registry', () => {
 
 	it.each(['constructor', '__proto__', 'toString', 'nope'])('refuses the name %s', (name) => {
 		expect(() => commandNamed(name as CommandName)).toThrow(refusal('params'))
+	})
+})
+
+describe('the REST routes in read-only mode', () => {
+	it.each([
+		['GET', '/v1/accounts/mode-routes/status', 200, undefined],
+		['DELETE', '/v1/accounts/mode-routes/pairing', 200, undefined],
+		['DELETE', '/v1/accounts/mode-routes/session', 200, undefined],
+		['POST', '/v1/accounts/mode-routes/pairing', 400, '{"method":"sms"}'], // the mode check comes first, so a bad method reaches the schema only if it passed
+	])('lets %s %s through, because its command is a session command', async (method, path, status, body) => {
+		const res = await api(path, { method, body })
+		expect(res.status).toBe(status)
 	})
 })
 
