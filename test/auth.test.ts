@@ -148,12 +148,20 @@ describe('readAuth', () => {
 		['one character short', a.slice(1), { mode: 'misconfigured', problem: 'too-short' }],
 		['the shortest accepted', a, { mode: 'split' }],
 		['long', `${a}${a}`, { mode: 'split' }],
+		['only whitespace', ' \n\t', { mode: 'shared' }],
+		['with a leading space and a trailing newline', ` ${a}\n`, { mode: 'split' }],
+		['one character short once trimmed', ` ${a.slice(1)} `, { mode: 'misconfigured', problem: 'too-short' }],
+		['the API token with a trailing newline', `${API}\n`, { mode: 'misconfigured', problem: 'same-as-api-token' }],
 	])('reads AGENT_TOKEN %s', (_what, raw, setting) => {
 		expect(readAuth(withEnv({ AGENT_TOKEN: raw }))).toEqual(setting)
 	})
 
 	it('catches an AGENT_TOKEN equal to a long API_TOKEN, which the length rule cannot', () => {
 		expect(readAuth(withEnv({ API_TOKEN: AGENT_TEST_TOKEN, AGENT_TOKEN: AGENT_TEST_TOKEN }))).toEqual({ mode: 'misconfigured', problem: 'same-as-api-token' })
+	})
+
+	it('compares the two secrets trimmed, so a space on the API token hides nothing', () => {
+		expect(readAuth(withEnv({ API_TOKEN: ` ${AGENT_TEST_TOKEN}`, AGENT_TOKEN: `${AGENT_TEST_TOKEN}\r\n` }))).toEqual({ mode: 'misconfigured', problem: 'same-as-api-token' })
 	})
 
 	it('says the same-value problem before the length one, since it gives the agent the pages', () => {
@@ -168,20 +176,20 @@ describe('readAuth', () => {
 })
 
 describe('the scopes a bearer carries', () => {
-	// (deploy, bearer) -> scopes: the whole migration rule.
+	// (deploy, bearer) -> scopes: the whole migration rule. Titled by kind, so no test token reaches a report.
 	it.each([
-		['shared', UNSET, API, AGENT_SCOPES],
-		['shared', UNSET, AGENT_TEST_TOKEN, []],
-		['shared', UNSET, '', []],
-		['shared', UNSET, 'nope', []],
-		['split', SPLIT_ENV, AGENT_TEST_TOKEN, AGENT_SCOPES],
-		['split', SPLIT_ENV, API, []],
-		['split', SPLIT_ENV, '', []],
-		['split', SPLIT_ENV, 'nope', []],
-		['misconfigured (same)', SAME, API, []],
-		['misconfigured (short)', TOO_SHORT, API, []],
-		['misconfigured (short)', TOO_SHORT, SHORT, []],
-	] as const)('in a %s deploy, %#: the bearer carries %j', async (_mode, deploy, bearer, scopes) => {
+		['shared', UNSET, 'the API token', API, AGENT_SCOPES],
+		['shared', UNSET, 'the agent token', AGENT_TEST_TOKEN, []],
+		['shared', UNSET, 'no token', '', []],
+		['shared', UNSET, 'a wrong token', 'nope', []],
+		['split', SPLIT_ENV, 'the agent token', AGENT_TEST_TOKEN, AGENT_SCOPES],
+		['split', SPLIT_ENV, 'the API token', API, []],
+		['split', SPLIT_ENV, 'no token', '', []],
+		['split', SPLIT_ENV, 'a wrong token', 'nope', []],
+		['misconfigured (same)', SAME, 'the API token', API, []],
+		['misconfigured (short)', TOO_SHORT, 'the API token', API, []],
+		['misconfigured (short)', TOO_SHORT, 'the short agent token', SHORT, []],
+	] as const)('in a %s deploy, %s carries the expected scopes', async (_mode, deploy, _bearer, bearer, scopes) => {
 		expect(await bearerScopes(deploy, bearer)).toEqual(scopes)
 	})
 
@@ -199,15 +207,16 @@ describe('the scopes a bearer carries', () => {
 		[TOO_SHORT, SHORT, true],
 		[TOO_SHORT, '', false],
 		[UNSET, '', false],
-	] as const)('knows either configured secret for the version route, %#', async (deploy, bearer, known) => {
+	] as const)('knows either configured secret for the version route, case %#', async (deploy, bearer, known) => {
 		expect(await holdsASecret(deploy, bearer)).toBe(known)
 	})
 })
 
+const concrete = (path: string) => path.replace(':chat', 'chat_1').replace(':message', 'msg_a')
+const call = (route: (typeof ROUTES)[number], init: { token: string | null; env?: Env }) =>
+	api(`/v1/accounts/auth-matrix${concrete(route.path)}`, { method: route.method, body: Object.values(route.params).includes('body') ? '{}' : undefined, ...init })
+
 describe('every route, with each kind of bearer', () => {
-	const concrete = (path: string) => path.replace(':chat', 'chat_1').replace(':message', 'msg_a')
-	const call = (route: (typeof ROUTES)[number], init: { token: string | null; env?: Env }) =>
-		api(`/v1/accounts/auth-matrix${concrete(route.path)}`, { method: route.method, body: route.method === 'POST' ? '{}' : undefined, ...init })
 	const reached = (status: number) => ![401, 403, 500].includes(status) // the command ran, or refused its parameters or the account's state
 
 	it.each(ROUTES.map((route) => [`${route.method} ${route.path}`, route] as const))('%s: the API token in a shared deploy', async (_name, route) => {
@@ -226,19 +235,29 @@ describe('every route, with each kind of bearer', () => {
 	})
 
 	it.each([
-		['the same as the API token', SAME],
-		['too short', TOO_SHORT],
-	])('refuses every bearer on every route when the agent token is %s, and says nothing about which was right', async (_what, deploy) => {
+		['the same as the API token', SAME, [API]],
+		['too short', TOO_SHORT, [API, SHORT]],
+	] as const)('refuses every bearer on every route when the agent token is %s, and tells only a holder of a secret why', async (_what, deploy, holders) => {
 		for (const route of ROUTES) {
-			const bodies = []
-			for (const token of [API, AGENT_TEST_TOKEN, SHORT, 'nope', null]) {
+			for (const token of holders) {
 				const res = await call(route, { token, env: deploy })
 				expect(res.status).toBe(500)
-				bodies.push(await res.json())
+				expect(await res.json()).toEqual({ error: { code: 'internal', message: 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why' } })
 			}
-			expect(new Set(bodies.map((body) => JSON.stringify(body))).size).toBe(1)
-			expect(bodies[0]).toEqual({ error: { code: 'internal', message: 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why' } })
+			for (const token of ['nope', null, ...(deploy === SAME ? [AGENT_TEST_TOKEN, SHORT] : [AGENT_TEST_TOKEN])]) {
+				const res = await call(route, { token, env: deploy })
+				expect(res.status, `${route.method} ${route.path}`).toBe(401)
+				expect(await res.json()).toEqual({ error: { code: 'unauthorized', message: 'a valid bearer token is required' } }) // the answer of every deploy: nothing about this one
+			}
 		}
+	})
+
+	it('accepts a bearer whose secret was set with surrounding whitespace, since the header loses it', async () => {
+		const spaced = withEnv({ API_TOKEN: `${API}\n`, AGENT_TOKEN: ` ${AGENT_TEST_TOKEN}\n` })
+		const res = await api('/v1/accounts/auth-spaced/chats', { token: AGENT_TEST_TOKEN, env: spaced })
+		expect(res.status).toBe(200)
+		expect((await api('/v1/version', { token: API, env: spaced })).status).toBe(200)
+		expect((await api('/v1/accounts/auth-spaced/chats', { token: API, env: withEnv({ API_TOKEN: ` ${API} ` }) })).status).toBe(200)
 	})
 
 	it('answers 401 for an unknown path before it says whether one exists, in a split deploy too', async () => {
@@ -259,6 +278,69 @@ describe('every route, with each kind of bearer', () => {
 
 	it('serves the agent helper the same as a raw call', async () => {
 		expect((await asAgent('/v1/accounts/auth-matrix/status')).status).toBe(200)
+	})
+})
+
+describe('the scopes the gateway hands the account', () => {
+	// The MCP endpoint will make the same call, and needs the same test: no REST route reaches a command that needs more than an agent holds,
+	// so a gateway that granted every scope to every bearer passed every other test.
+	const recording = (deploy: Env) => {
+		const handed: unknown[] = []
+		const execute = async (_name: string, _params: unknown, scopes: unknown) => {
+			handed.push(scopes)
+			return { ok: true, value: {} }
+		}
+		return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute }) } as unknown as Env['ACCOUNT'] } }
+	}
+
+	it.each([
+		['shared', UNSET, 'the API token', API],
+		['split', SPLIT_ENV, 'the agent token', AGENT_TEST_TOKEN],
+	] as const)('is exactly read and sync on every route, in a %s deploy, %#', async (_mode, base, _bearer, token) => {
+		const { handed, deploy } = recording(base)
+		for (const route of ROUTES) await call(route, { token, env: deploy })
+		expect(handed).toHaveLength(ROUTES.length)
+		for (const scopes of handed) expect(scopes).toEqual(['read', 'sync']) // literal, so widening AGENT_SCOPES fails here too
+	})
+})
+
+describe('the options a command takes, and the scope each needs', () => {
+	// An option that does more than its command's scope allows must be checked inside `run`, as `auth.status` checks `connect`. A new option is written here first.
+	const OPTIONS: Record<CommandName, Record<string, Scope>> = {
+		'auth.start': { method: 'admin', phone: 'admin' },
+		'auth.status': { connect: 'admin', drawQr: 'read' },
+		'auth.cancel': {},
+		'auth.logout': { force: 'admin' },
+		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
+		'chats.get': { chat: 'read' },
+		'chats.lookup': { phone: 'read' },
+		'chats.find': { name: 'read', limit: 'read' },
+		'messages.list': { chat: 'read', cursor: 'read', limit: 'read' },
+		'messages.search': { query: 'read', chat: 'read', cursor: 'read', limit: 'read' },
+		'messages.since': { since: 'read', after: 'read', incoming: 'read', cursor: 'read', limit: 'read' },
+		'messages.get': { message: 'read' },
+		'contacts.list': { cursor: 'read', limit: 'read' },
+		sync: {},
+	}
+	type Schema = { entries?: Record<string, unknown>; options?: Schema[] }
+	const keysOf = (schema: Schema): string[] => [...new Set([...Object.keys(schema.entries ?? {}), ...(schema.options ?? []).flatMap(keysOf)])].sort()
+
+	it.each(Object.keys(OPTIONS) as CommandName[])('%s: every option is in the table', (name) => {
+		expect(keysOf(commandNamed(name).params as Schema)).toEqual(Object.keys(OPTIONS[name]).sort())
+	})
+
+	it('has one option that needs more than its command, and the command refuses it to a reader', () => {
+		const above = Object.entries(OPTIONS).flatMap(([name, options]) => Object.entries(options).filter(([, scope]) => scope !== commandNamed(name as CommandName).scope).map(([option]) => `${name} ${option}`))
+		expect(above).toEqual(['auth.status connect']) // refused to a bearer in 'refuses a connection check to a reader'
+	})
+})
+
+describe('who reads the secrets', () => {
+	const sources = import.meta.glob<string>(['../src/**/*.ts', '!../src/gen/**'], { eager: true, query: '?raw', import: 'default' })
+
+	it('is src/auth.ts alone, so every reader gets them trimmed', () => {
+		const readers = Object.entries(sources).filter(([, text]) => /\bAPI_TOKEN\b(?!['`])|\.AGENT_TOKEN\b/.test(text.replace(/(['`]).*?\1/g, ''))).map(([path]) => path)
+		expect(readers).toEqual(['../src/auth.ts'])
 	})
 })
 

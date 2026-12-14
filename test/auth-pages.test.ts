@@ -61,13 +61,23 @@ describe('the pages, when AGENT_TOKEN is too short', () => {
 })
 
 describe('the pages, when AGENT_TOKEN is the API token', () => {
-	it('closes every page, so a holder of the agent token cannot sign in, and says why', async () => {
+	it('closes every page, so a holder of the agent token cannot sign in, and tells a visitor only that the deploy is misconfigured', async () => {
 		for (const [path, init] of [['/ui', {}], ['/ui/login', { method: 'POST', form: { token: 'test-token' } }], ['/ui/accounts/page-same', { cookie: await signIn() }]] as const) {
 			const res = await ui(path, init, SAME)
 			expect(res.status, path).toBe(500)
 			const page = await readPage(res)
-			expect(page.text).toContain('AGENT_TOKEN is the same value as API_TOKEN, so an agent holding it could sign in here.')
+			expect(page.text).toContain('This deploy is misconfigured, so the pages are closed. Its owner can read why from GET /v1/version with the API token.')
+			for (const secret of ['AGENT_TOKEN', 'API_TOKEN', 'same value']) expect(page.text).not.toContain(secret)
 			expect(res.headers.get('Set-Cookie')).toBeNull()
 		}
+	})
+})
+
+describe('the pages, when a secret was set with surrounding whitespace', () => {
+	it('signs in with the token as typed, and keeps the session', async () => {
+		const spaced = withEnv({ API_TOKEN: ' test-token\n' })
+		const res = await signInWith('test-token', spaced)
+		expect(res.status).toBe(303)
+		expect((await ui('/ui/accounts/page-spaced', { cookie: cookiePair(res) }, spaced)).status).toBe(200)
 	})
 })

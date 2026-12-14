@@ -2,7 +2,7 @@ import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput } from '../commands/registry'
 import { runCommand } from '../commands/run'
-import { MISCONFIGURED_TEXT, readAuth } from '../auth'
+import { readAuth, secretsOf } from '../auth'
 import type { AuthSetting } from '../auth'
 import { ALL_SCOPES } from '../scopes'
 import { readServiceMode } from '../service-mode'
@@ -90,8 +90,8 @@ const ROUTES: Route[] = [
 		pattern: /^\/ui\/login$/,
 		access: 'public',
 		handle: async ({ env, form, now }) =>
-			(await tokenMatches(form.get('token') ?? '', env.API_TOKEN))
-				? redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(env.API_TOKEN, now))
+			(await tokenMatches((form.get('token') ?? '').trim(), secretsOf(env).api))
+				? redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(secretsOf(env).api, now))
 				: reply(401, signInPage('That token was not accepted.')),
 	},
 	{ method: 'POST', pattern: /^\/ui\/logout-session$/, access: 'public', handle: () => redirect('/ui', clearedSession) },
@@ -145,10 +145,11 @@ function sameOrigin(request: Request, origin: string): boolean {
 }
 
 async function respond(request: Request, env: Env): Promise<Response> {
-	if (!env.API_TOKEN) return reply(500, noticePage({ title: 'Server misconfigured', text: 'The API token is not set on this Worker.', signedIn: false }))
+	const { api } = secretsOf(env)
+	if (!api) return reply(500, noticePage({ title: 'Server misconfigured', text: 'The API token is not set on this Worker.', signedIn: false }))
 	const auth = readAuth(env)
 	if (auth.mode === 'misconfigured' && auth.problem === 'same-as-api-token') {
-		return reply(500, noticePage({ title: 'Server misconfigured', text: `${MISCONFIGURED_TEXT[auth.problem]}, so an agent holding it could sign in here. The pages stay closed until AGENT_TOKEN is changed or deleted.`, signedIn: false }))
+		return reply(500, noticePage({ title: 'Server misconfigured', text: 'This deploy is misconfigured, so the pages are closed. Its owner can read why from GET /v1/version with the API token.', signedIn: false })) // a visitor is not told which secret is wrong
 	}
 	const url = new URL(request.url)
 	const route = ROUTES.find(({ method, pattern }) => method === request.method && pattern.test(url.pathname))
@@ -157,7 +158,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	if (posting && !sameOrigin(request, url.origin)) return reply(403, noticePage({ title: 'Forbidden', text: 'This request did not come from this site.', signedIn: false }))
 
 	const now = Date.now()
-	const signedIn = await hasSession(request, env.API_TOKEN, now)
+	const signedIn = await hasSession(request, api, now)
 	if (route.access === 'session' && !signedIn) return reply(401, signInPage('Sign in to continue.'))
 	const account = route.pattern.exec(url.pathname)?.[1] ?? ''
 	if (account !== '' && !ACCOUNT_NAME.test(account)) return reply(400, invalidAccountPage(account))
