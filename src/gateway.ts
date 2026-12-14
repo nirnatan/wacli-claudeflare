@@ -36,6 +36,7 @@ export default {
 	async fetch(request, env): Promise<Response> {
 		const { pathname } = new URL(request.url)
 		if (pathname === '/ui' || pathname.startsWith('/ui/')) return handleUi(request, env)
+		if (pathname === '/' && request.method === 'GET') return new Response(null, { status: 302, headers: { Location: '/ui' } }) // a browser opening the bare address
 		try {
 			return await serveApi(request, env, pathname)
 		} catch (err) {

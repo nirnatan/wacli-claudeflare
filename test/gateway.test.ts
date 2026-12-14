@@ -38,6 +38,22 @@ describe('gateway auth', () => {
 		for (const path of ['/v1/accounts/acct/nope', '/v1/accounts/acct/commands/auth.status', '/nope']) expect((await api(path, { token: null })).status, path).toBe(401)
 	})
 
+	it('sends a browser that opens the bare address to the sign-in page, with or without a token', async () => {
+		for (const token of [null, 'test-token']) {
+			const res = await api('/', { token })
+			expect(res.status).toBe(302)
+			expect(res.headers.get('Location')).toBe('/ui')
+			expect(await res.text()).toBe('')
+		}
+	})
+
+	it('keeps every other method on the bare address behind the token', async () => {
+		expect((await api('/', { method: 'POST', token: null })).status).toBe(401)
+		const res = await api('/', { method: 'POST' })
+		expect(res.status).toBe(404)
+		expect(await res.json()).toEqual({ error: { code: 'not_found', message: expect.any(String) } })
+	})
+
 	it('serves the retired RPC route as an unknown route', async () => {
 		const res = await api('/v1/accounts/acct/commands/auth.status', { method: 'POST', body: '{}' })
 		expect(res.status).toBe(404)
