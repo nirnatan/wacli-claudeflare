@@ -100,9 +100,6 @@ const NOT_PAIRED = {
 	revoked: 'the session was revoked; run auth.logout and pair again',
 } as const
 
-/** How long a check that found the alarm right is trusted by a request. A read asked the alarm API on every call before; now it asks at most once in this time. */
-export const SCHEDULE_TRUST_MS = 60_000
-
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
 const internal = (err: unknown): RunEnd => ({ kind: 'failed', code: 'internal', message: describeError(err) })
@@ -151,7 +148,6 @@ export class SyncRunner implements SyncPort {
 	#overdueFrom: number | null = null // the `next_sync_at` that `alarmAt` moved forward because it had passed: a run is late from it, not from the moved time
 	#looking = false
 	#scheduling: Promise<unknown> = Promise.resolve()
-	#trustedUntil = 0 // until when a request may skip `ensureScheduled`: set by a check that left the alarm right, cleared when one starts or fails
 
 	constructor(deps: SyncDeps) {
 		this.#deps = deps
@@ -222,19 +218,9 @@ export class SyncRunner implements SyncPort {
 
 	/** Makes the alarm match the state: at `next_sync_at` for a paired account, none for any other. Never throws: a failure is an `alarm` line and `false`. */
 	ensureScheduled(): Promise<boolean> {
-		this.#trustedUntil = 0 // a check in flight is not yet an answer
-		const turn = this.#scheduling.then(async () => {
-			const ok = await this.#schedule() // one at a time: two that interleave around their awaits can leave the alarm and the state apart
-			this.#trustedUntil = ok ? Date.now() + SCHEDULE_TRUST_MS : 0
-			return ok
-		})
+		const turn = this.#scheduling.then(() => this.#schedule()) // one at a time: two that interleave around their awaits can leave the alarm and the state apart
 		this.#scheduling = turn
 		return turn
-	}
-
-	/** Whether a request may skip `ensureScheduled`: a run in flight sets the alarm itself, and a check that found it right a moment ago still holds. A failed check is never trusted, so the next request repeats it. */
-	scheduleTrusted(): boolean {
-		return this.#active !== undefined || Date.now() < this.#trustedUntil
 	}
 
 	async #schedule(): Promise<boolean> {

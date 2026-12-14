@@ -669,6 +669,18 @@ describe('the schedule', () => {
 			expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
 		}))
 
+	it('checks the alarm before every command, a read too, so the first request after it went missing puts it back', () =>
+		inAccount('sched-every', async (h) => {
+			const next = h.state().nextSyncAt
+			const getAlarm = vi.spyOn(h.storage, 'getAlarm')
+			await h.storage.deleteAlarm()
+			await h.account.execute('chats.list', {})
+			expect(await h.storage.getAlarm()).toBe(next)
+			getAlarm.mockClear()
+			for (let i = 0; i < 3; i++) await h.account.execute('chats.list', {})
+			expect(getAlarm).toHaveBeenCalledTimes(3)
+		}))
+
 	it('says so in an alarm line when the alarm cannot be set, and sets it on the next request', () =>
 		inAccount('sched-fail', async (h) => {
 			const lines = captureLogs()
