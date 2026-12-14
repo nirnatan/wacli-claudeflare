@@ -40,7 +40,7 @@ export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T
 }
 
 /** Starts a sync and lets the socket be built. The run itself is in `run`: awaiting it waits for the whole sync. */
-export async function startRun(h: Harness, trigger: 'alarm' | 'command' | 'connect' = 'command') {
+export async function startRun(h: Harness, trigger: 'alarm' | 'command' = 'command') {
 	const run = h.account.sync.run(trigger)
 	await flush()
 	return { run }

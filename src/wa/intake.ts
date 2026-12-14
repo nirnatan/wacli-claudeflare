@@ -2,47 +2,18 @@ import { proto } from 'baileys'
 import type { AuthenticationCreds } from 'baileys'
 import type { Sql } from '../db/sql'
 import { ingest } from '../ingest/ingest'
-import type { HistoryStop, IngestEvents } from '../ingest/types'
+import { addIngest, emptyResult } from '../ingest/types'
+import type { IngestEvents, IngestResult } from '../ingest/types'
 import { tapEmitted } from './emitted'
 import type { SocketHooks } from './connection'
 import type { WaSocket } from './socket-options'
 
-/** What the maps of one connection added up to: ingest's counters, and the messages Baileys could not decrypt. */
-export interface Intaken {
-	maps: number
-	events: number
-	messagesStored: number
-	historyStored: number
-	historySkipped: number
-	historyStopped: HistoryStop | null
-	skipped: number
-	unmatchedUpdates: number
-	unknownChats: number
-	splitChats: number
-	splitContacts: number
-	failures: number
-	firstFailure: string | null
-	newestMessageAt: number | null
+/** What the maps of one socket added up to: ingest's counters, and the messages Baileys could not decrypt. */
+export type SyncCounters = IngestResult & {
 	undecrypted: number // messages that arrived as a CIPHERTEXT stub: Baileys asks the sender to send them again
 }
 
-export const emptyIntaken = (): Intaken => ({
-	maps: 0,
-	events: 0,
-	messagesStored: 0,
-	historyStored: 0,
-	historySkipped: 0,
-	historyStopped: null,
-	skipped: 0,
-	unmatchedUpdates: 0,
-	unknownChats: 0,
-	splitChats: 0,
-	splitContacts: 0,
-	failures: 0,
-	firstFailure: null,
-	newestMessageAt: null,
-	undecrypted: 0,
-})
+export const EMPTY_COUNTERS: SyncCounters = { ...emptyResult(), undecrypted: 0 }
 
 const { CIPHERTEXT } = proto.WebMessageInfo.StubType
 
@@ -62,7 +33,7 @@ export const countUndecrypted = (map: IngestEvents): number => {
  * has committed the map it released: that is what makes ending a socket right after one safe.
  */
 export class Intake implements SocketHooks {
-	readonly totals = emptyIntaken()
+	totals = EMPTY_COUNTERS
 	flagAt: number | null = null
 	activityAt = Date.now() // the last map, or the flag
 	readonly #socket: WaSocket
@@ -83,22 +54,7 @@ export class Intake implements SocketHooks {
 				emitted,
 				history: { messages: 0, rows: 0 }, // history is off until PR 7b; a set that arrives anyway writes nothing
 			})
-			const t = this.totals
-			t.maps++
-			t.events += result.events
-			t.messagesStored += result.messagesStored
-			t.historyStored += result.historyStored
-			t.historySkipped += result.historySkipped
-			t.historyStopped ??= result.historyStopped
-			t.skipped += result.skipped
-			t.unmatchedUpdates += result.unmatchedUpdates
-			t.unknownChats += result.unknownChats
-			t.splitChats += result.splitChats
-			t.splitContacts += result.splitContacts
-			t.failures += result.failures
-			t.firstFailure ??= result.firstFailure
-			t.newestMessageAt = Math.max(t.newestMessageAt ?? 0, result.newestMessageAt ?? 0) || null
-			t.undecrypted += countUndecrypted(map)
+			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + countUndecrypted(map) }
 			this.activityAt = Date.now()
 			onChange()
 		})

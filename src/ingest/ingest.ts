@@ -3,8 +3,9 @@ import { describeError } from '../wa/errors'
 import { changeParticipants, removeChat, updateChatFields, updateGroup, upsertChat, upsertGroup } from './chats'
 import { applyMapping, upsertContactItem } from './contacts'
 import { deleteMessage, react, receipt, storeHistory, storeMessage, updateMessage } from './messages'
-import { emptyResult, Run } from './run'
+import { Run } from './run'
 import type { Item, Outcome } from './run'
+import { emptyResult } from './types'
 import type { IngestEvents, IngestOptions, IngestResult } from './types'
 
 const one = <T>(value: T | null | undefined): T[] => (value === undefined || value === null ? [] : [value])

@@ -5,7 +5,7 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
-import { alarmLine, commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
+import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
@@ -20,6 +20,7 @@ import { checkProtobufLongString } from './wa/protobuf-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
+import type { Intake } from './wa/intake'
 import { SyncRunner } from './wa/sync'
 import { syncInterval } from './wa/sync-interval'
 import { SyncStateStore } from './wa/sync-state'
@@ -32,7 +33,7 @@ export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck; p
 const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
 export class Account extends DurableObject<Env> implements CommandContext {
-	readonly session: Session
+	readonly session: Session<Intake>
 	readonly sync: SyncRunner
 	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
@@ -64,16 +65,9 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		})
 	}
 
-	/**
-	 * The scheduled sync. It writes its own `alarm` line, and the run writes a `sync` line. It throws only when the next alarm could not be set: the
-	 * fired alarm is spent, so only Cloudflare's retry (up to 6 times) wakes the object again.
-	 */
+	/** The scheduled sync; its run writes the `sync` line, with how late the alarm fired. It throws only when the next alarm could not be set: the fired alarm is spent, so only Cloudflare's retry (up to 6 times) wakes the object again. */
 	async alarm(): Promise<void> {
-		const startedAt = Date.now()
-		const due = this.sync.nextSyncAt()
-		const report = await this.sync.run('alarm')
-		const error = report.ok || report.failure.code !== 'internal' ? undefined : { code: 'internal' as const, message: report.failure.message }
-		log(alarmLine(this.#account, { step: 'fire', durationMs: Date.now() - startedAt, ...(due === null ? {} : { lateMs: Math.max(0, startedAt - due) }), error }))
+		await this.sync.run('alarm')
 		if (!(await this.sync.ensureScheduled())) throw new Error('the next alarm could not be set')
 	}
 

@@ -17,9 +17,10 @@ afterEach(() => {
 	vi.useRealTimers()
 })
 
-const hooks = () => ({ flag: vi.fn(), beforeEnd: vi.fn() }) satisfies SocketHooks
+const hooks = () => ({ flag: vi.fn(), beforeEnd: vi.fn(), release: vi.fn() }) satisfies SocketHooks
+type Hooks = ReturnType<typeof hooks>
 
-const withPaired = <T>(attach: (() => SocketHooks) | undefined, body: (s: { session: Session; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn> }) => Promise<T>) =>
+const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn> }) => Promise<T>) =>
 	withStore((auth) => {
 		auth.saveCreds(linkedCreds())
 		auth.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
@@ -30,14 +31,14 @@ const withPaired = <T>(attach: (() => SocketHooks) | undefined, body: (s: { sess
 	})
 
 describe('the hooks of a connection', () => {
-	it('attaches once per socket, with the socket and the creds, before anything else can touch it', () =>
+	it('attaches once per socket, with the socket and the creds, before anything else can touch it, and resolves the run to what it attached', () =>
 		withPaired(hooks, async ({ session, wa, attach }) => {
 			const opened = session.openForRun('alarm')
 			await flush()
 			expect(attach).toHaveBeenCalledTimes(1)
 			expect(attach).toHaveBeenCalledWith(wa.last, { creds: expect.objectContaining({ me: { id: JID } }), openedBy: 'alarm' })
 			wa.last.open()
-			expect(await opened).toBe(true)
+			expect(await opened).toBe(attach.mock.results[0]?.value)
 		}))
 
 	it('tells the hooks about the flag, and about the end before it ends the socket', () => {
@@ -49,14 +50,15 @@ describe('the hooks of a connection', () => {
 				const opened = session.openForRun('alarm')
 				await flush()
 				mine.beforeEnd.mockImplementation(() => order.push(`beforeEnd, closed: ${wa.last.closed}`))
+				mine.release.mockImplementation(() => order.push(`release, closed: ${wa.last.closed}`))
 				wa.last.open()
 				await opened
 				wa.last.ev.emit('connection.update', { receivedPendingNotifications: false })
 				expect(mine.flag).not.toHaveBeenCalled() // Baileys announces `false` when it connects
 				wa.last.queueSent()
 				expect(mine.flag).toHaveBeenCalledTimes(1)
-				session.concludeRun('drained', 'quiet')
-				expect(order).toEqual(['beforeEnd, closed: false'])
+				session.concludeRun(mine)
+				expect(order).toEqual(['beforeEnd, closed: false', 'release, closed: true'])
 			},
 		)
 	})
@@ -73,26 +75,27 @@ describe('the hooks of a connection', () => {
 				await flush()
 				wa.last.open()
 				await opened
-				session.concludeRun('failed', 'x')
+				session.concludeRun(mine)
 				expect(wa.last.calls).toContain('end')
+				expect(mine.release).toHaveBeenCalledTimes(1)
 			},
 		)
 	})
 })
 
 describe('a managed connection', () => {
-	it('has no settle timer, and the run ends it', () =>
+	it('has no settle timer, and the run ends it as cancelled: the run, not the connection, says why it stopped', () =>
 		withPaired(hooks, async ({ session, wa, reports }) => {
 			const opened = session.openForRun('command')
 			await flush()
 			wa.last.open()
-			expect(await opened).toBe(true)
+			const intake = await opened
 			await vi.advanceTimersByTimeAsync(SETTLE_MS * 4)
 			expect(wa.last.closed).toBe(false)
-			session.concludeRun('drained', 'quiet')
+			session.concludeRun(intake!)
 			await flush()
 			expect(wa.last.closed).toBe(true)
-			expect(reports).toEqual([expect.objectContaining({ type: 'ended', openedBy: 'command', ending: 'drained', message: 'quiet' })])
+			expect(reports).toEqual([expect.objectContaining({ type: 'ended', openedBy: 'command', ending: 'cancelled', message: 'the sync ended it' })])
 		}))
 
 	it('takes over a connection that was already open, whose settle timer would have ended it', () =>
@@ -101,14 +104,14 @@ describe('a managed connection', () => {
 			await flush()
 			wa.last.open()
 			await status
-			const joined = session.openForRun('command')
-			expect(await joined).toBe(true)
+			const joined = await session.openForRun('command')
+			expect(joined).toBeDefined()
 			await vi.advanceTimersByTimeAsync(SETTLE_MS * 2)
 			expect(wa.sockets).toHaveLength(1)
 			expect(wa.last.closed).toBe(false)
 			expect(reports).toEqual([])
-			session.concludeRun('deadline', 'late')
-			expect(reports).toEqual([expect.objectContaining({ openedBy: 'status', ending: 'deadline' })]) // the attempt keeps the name of what opened it
+			session.concludeRun(joined!)
+			expect(reports).toEqual([expect.objectContaining({ openedBy: 'status', ending: 'cancelled' })]) // the attempt keeps the name of what opened it
 		}))
 
 	it('stores no credentials that arrive after the run ended the connection', () =>
@@ -121,16 +124,21 @@ describe('a managed connection', () => {
 				const opened = session.openForRun('alarm')
 				await flush()
 				wa.last.open()
-				await opened
-				session.concludeRun('drained', 'quiet')
+				session.concludeRun((await opened)!)
 				wa.last.ev.emit('creds.update', { platform: 'changed-after-the-end' }) // Baileys can still emit while its socket closes
 				expect(auth.loadCreds()?.platform).not.toBe('changed-after-the-end')
 			})()
 		}))
 
-	it('does nothing when there is no connection to end', () =>
-		withPaired(hooks, async ({ session, reports }) => {
-			session.concludeRun('drained', 'nothing open')
+	it('ends only the connection the intake belongs to', () =>
+		withPaired(hooks, async ({ session, wa, reports }) => {
+			session.concludeRun(hooks()) // nothing open
+			const opened = session.openForRun('alarm')
+			await flush()
+			wa.last.open()
+			await opened
+			session.concludeRun(hooks()) // another socket's
+			expect(wa.last.closed).toBe(false)
 			expect(reports).toEqual([])
 		}))
 
@@ -139,10 +147,10 @@ describe('a managed connection', () => {
 			const opened = session.openForRun('alarm')
 			await flush()
 			await vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS)
-			expect(await opened).toBe(false)
+			expect(await opened).toBeUndefined()
 			expect(attach).toHaveBeenCalledTimes(1)
 			wa.fetchVersion = () => Promise.reject(new Error('down'))
-			expect(await Promise.all([session.openForRun('alarm'), vi.advanceTimersByTimeAsync(1)]).then(([ok]) => ok)).toBe(false)
+			expect(await Promise.all([session.openForRun('alarm'), vi.advanceTimersByTimeAsync(1)]).then(([intake]) => intake)).toBeUndefined()
 			expect(attach).toHaveBeenCalledTimes(1)
 		}))
 })
@@ -154,7 +162,7 @@ describe('hooks that go wrong', () => {
 				throw new Error('no handler')
 			},
 			async ({ session, wa, reports }) => {
-				expect(await session.openForRun('alarm')).toBe(false)
+				expect(await session.openForRun('alarm')).toBeUndefined()
 				expect(reports).toEqual([expect.objectContaining({ ending: 'failed', message: expect.stringContaining('no handler') })])
 				expect(wa.last.closed).toBe(true)
 			},

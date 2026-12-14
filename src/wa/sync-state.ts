@@ -1,13 +1,14 @@
 import * as v from 'valibot'
 import type { Sql } from '../db/sql'
 import { nextAttemptAfterBudget } from './budget'
+import type { RunStop } from './sync-run'
 
 /** What starts a run. `pairing` joins with PR 7b, when the connection pairing opens becomes the first sync. */
-export type SyncTrigger = 'alarm' | 'command' | 'connect'
+export type SyncTrigger = 'alarm' | 'command'
 
 export type SyncOutcome = 'ok' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'interrupted'
 
-/** Why a run did not end `ok`. A `skipped` run never connected. */
+/** Why a run did not end `ok`. A `skipped` run never connected; `conflict` names a run a logout cancelled. */
 export type SyncErrorCode = 'conflict' | 'upstream' | 'timeout' | 'budget' | 'revoked' | 'interrupted' | 'internal'
 
 export interface SyncState {
@@ -40,9 +41,7 @@ export const INITIAL_SYNC_STATE: SyncState = {
 
 /** How a run ended, which is all `applyRun` needs to know. */
 export type RunEnd =
-	| { kind: 'drained' }
-	| { kind: 'deadline' }
-	| { kind: 'budget' } // the day's allowance was spent mid-run
+	| { kind: 'stopped'; stop: RunStop } // by its own rule: the done rule, the deadline, or the day's allowance spent mid-run
 	| { kind: 'failed'; code: 'upstream' | 'timeout' | 'internal'; message: string }
 	| { kind: 'revoked'; message: string } // WhatsApp logged the device out
 	| { kind: 'cancelled'; message: string } // a logout ended it
@@ -63,11 +62,7 @@ const SIX_HOURS_MS = 6 * 3_600_000
 /** One interval after the first failure, then doubling, up to 6 hours (or the interval, when that is longer). */
 export const backoffMs = (intervalMs: number, failures: number): number => Math.min(intervalMs * 2 ** Math.max(0, failures - 1), Math.max(SIX_HOURS_MS, intervalMs))
 
-/**
- * The state after a run, and so the next alarm. PLAN.md, "State", has the table this is: a run that ends `ok` or `partial` waits one interval
- * (the budget waits for the next UTC day), a failure backs off, and a revoked, cancelled or skipped run clears the alarm so the account does not
- * connect on its own until something pairs it again.
- */
+/** The state after a run, and so the next alarm: the table in PLAN.md, "State". */
 export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, newestMessageAt, budget }: RunFacts): SyncState & { lastOutcome: SyncOutcome } {
 	const base: SyncState = {
 		...prev,
@@ -85,11 +80,9 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 		nextSyncAt: now + backoffMs(intervalMs, failures),
 	})
 	switch (end.kind) {
-		case 'drained':
-			return { ...base, lastOutcome: 'ok', lastError: null, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs }
-		case 'deadline':
-			return { ...base, lastOutcome: 'partial', lastError: null, nextSyncAt: now + intervalMs }
-		case 'budget':
+		case 'stopped':
+			if (end.stop === 'drained') return { ...base, lastOutcome: 'ok', lastError: null, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs }
+			if (end.stop === 'deadline') return { ...base, lastOutcome: 'partial', lastError: null, nextSyncAt: now + intervalMs }
 			return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: 'the day\'s write budget was spent during the run' }, nextSyncAt: nextAttemptAfterBudget(now) }
 		case 'failed':
 			return failedWith('failed', end.code, end.message, prev.consecutiveFailures + 1)
@@ -125,7 +118,7 @@ const row = v.object({
 	consecutive_failures: v.number(),
 	interrupted_runs: v.number(),
 	running_since: v.nullable(v.number()),
-	running_trigger: v.nullable(v.picklist(['alarm', 'command', 'connect'])),
+	running_trigger: v.nullable(v.picklist(['alarm', 'command'])),
 	next_sync_at: v.nullable(v.number()),
 	newest_message_at: v.nullable(v.number()),
 	budget_day: v.nullable(v.string()),

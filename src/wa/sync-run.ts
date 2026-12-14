@@ -8,23 +8,13 @@ export interface SyncTiming {
 export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, deadlineMs: 60_000, pollMs: 250 }
 
 /**
- * Where a run is. A run goes `connecting`, `draining`, `settling`, `ending` and never back. `draining` is WhatsApp still sending the offline queue;
- * `settling` is the queue sent (`receivedPendingNotifications`) while Baileys still processes it, which it does ten stanzas at a time until the socket closes.
+ * Where an open run is: `draining` while WhatsApp still sends the offline queue, `settling` once it has (`receivedPendingNotifications`) while Baileys
+ * still processes it, ten stanzas at a time until the socket closes.
  */
-export type RunPhase = 'connecting' | 'draining' | 'settling' | 'ending'
+export type OpenPhase = 'draining' | 'settling'
 
 /** What stops a run from the inside. The ways it fails from the outside (a close, a revoke, a logout) are not decisions of the run. */
 export type RunStop = 'drained' | 'deadline' | 'budget'
-
-export type RunEvent = 'opened' | 'flag' | 'stop'
-
-/** A flag that arrives before the socket is reported open (the order of the two is not Baileys' to promise) moves the run on as well. */
-export function advance(phase: RunPhase, event: RunEvent): RunPhase {
-	if (phase === 'ending') return phase
-	if (event === 'stop') return 'ending'
-	if (event === 'flag') return 'settling'
-	return phase === 'connecting' ? 'draining' : phase
-}
 
 export interface Signals {
 	now: number
@@ -40,7 +30,7 @@ export type Verdict = { done: false; recheckAt: number } | { done: true; stop: R
  * The done rule. A run is done when the budget is spent; or when the flag has arrived, Baileys is not buffering, and nothing has happened for `quietMs`;
  * or when `deadlineMs` have passed since it started. Otherwise it says when to look again, one poll later. It needs no timer of its own: the caller sets one for `recheckAt`.
  */
-export function judge(phase: RunPhase, { now, startedAt, activityAt, buffering, budgetSpent }: Signals, timing: SyncTiming): Verdict {
+export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, budgetSpent }: Signals, timing: SyncTiming): Verdict {
 	if (budgetSpent) return { done: true, stop: 'budget' }
 	const deadline = startedAt + timing.deadlineMs
 	if (phase === 'settling' && !buffering && now >= activityAt + timing.quietMs) return { done: true, stop: 'drained' }

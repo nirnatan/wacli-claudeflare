@@ -55,12 +55,12 @@ describe('what a realistic run costs in rows (PLAN.md, "Free tier budget")', () 
 			const report = await run
 			if (!report.ok) throw new Error('the measured run failed')
 			const { result } = report
-			expect(result).toMatchObject({ messagesStored: 130, failures: 0, ended: 'drained' })
+			expect(result).toMatchObject({ messagesStored: 130, counters: { failures: 0 }, ended: 'drained' })
 			const total = rows() - beforeRun
 			// 100 queued messages in one map to 10 chats: 4 a message, 2 a chat, 2 of FTS5 allowance a message = 620. 30 live messages, one to a map: (4 + 2 + 2) each = 240.
 			expect(fixed).toBe(4) // the run's start and end writes of sync_state, and the alarm: 96 runs a day at 15 minutes is 384 rows
 			expect(total - fixed).toBe(620 + 240)
-			expect(result.rowsWritten).toBe(total - 2) // the count in the result stops before the final write of sync_state and the alarm
+			expect(result.counters.rowsWritten).toBe(total - 2) // the count in the result stops before the final write of sync_state and the alarm
 		}))
 	it('costs nothing more when the queue arrives within a tick, and at most the one-message-a-map figure when each tick writes its own map', () =>
 		inAccount('budget-ticks', async (h) => {

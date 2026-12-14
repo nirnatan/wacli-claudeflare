@@ -12,7 +12,7 @@ import type { ConnectionEnded } from '../src/wa/connection'
 import { SessionError } from '../src/wa/errors'
 import { CONNECT_WAIT_MS, PAIRING_DEADLINE_MS, Session } from '../src/wa/session'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, flush, JID, later, linkedCreds, seedAccount, seedPaired, useFake, withStore } from './helpers'
+import { api, captureLogs, flush, JID, later, linkedCreds, noHooks, seedAccount, seedPaired, useFake, withStore } from './helpers'
 
 const outboundCommand = vi.hoisted(() => ({ current: undefined as unknown }))
 
@@ -322,7 +322,7 @@ describe('connect and pairing lines from a session', () => {
 				auth.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 			}
 			const wa = new FakeWhatsApp()
-			return body(new Session(auth, wa.createSocket, sessionLog('acct')), wa, captureLogs())
+			return body(new Session(auth, wa.createSocket, sessionLog('acct'), noHooks), wa, captureLogs())
 		})
 
 	const connected = async (session: Session, wa: FakeWhatsApp, openAfterMs = 0) => {

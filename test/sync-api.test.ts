@@ -41,7 +41,7 @@ describe('POST /sync', () => {
 		})
 		const res = await sync('api-sync-ok')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toMatchObject({ outcome: 'ok', ended: 'drained', trigger: 'command', joined: false, messagesStored: 1, nextSyncAt: expect.any(Number), lastSuccessAt: expect.any(Number) })
+		expect(await res.json()).toMatchObject({ outcome: 'ok', ended: 'drained', joined: false, messagesStored: 1, newestMessageAt: expect.any(Number), nextSyncAt: expect.any(Number), durationMs: expect.any(Number), counters: { failures: 0 } })
 		const status = await (await api('/v1/accounts/api-sync-ok/status')).json()
 		expect(status).toMatchObject({ sync: { lastOutcome: 'ok', running: null } })
 	})

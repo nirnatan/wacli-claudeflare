@@ -6,7 +6,7 @@ import { CONNECT_WAIT_MS, FIRST_PAIRING_DATA_WAIT_MS, PAIRING_DEADLINE_MS, REMOT
 import type { SessionReport } from '../src/wa/session'
 import { fail, FakeWhatsApp, hang } from './fake-whatsapp'
 import type { FakeSocket } from './fake-whatsapp'
-import { flush, JID, linkedCreds, withStore } from './helpers'
+import { flush, JID, linkedCreds, noHooks, withStore } from './helpers'
 
 const PHONE = '15550001111'
 
@@ -22,7 +22,7 @@ const withSession = <T>(body: (harness: Harness) => Promise<T>, prepare?: (auth:
 		prepare?.(auth)
 		const wa = new FakeWhatsApp()
 		const reports: SessionReport[] = []
-		return body({ session: new Session(auth, wa.createSocket, (report) => reports.push(report)), auth, wa, reports })
+		return body({ session: new Session(auth, wa.createSocket, (report) => reports.push(report), noHooks), auth, wa, reports })
 	})
 
 const asPaired = (auth: AuthStore) => {
@@ -605,7 +605,7 @@ describe('a pairing that cannot get a socket', () => {
 		['the factory throws', () => Promise.reject(new Error('exploded')), 'exploded'],
 	])('reports an upstream failure when %s', (_case, createSocket, message) =>
 		withStore(async (auth) => {
-			const session = new Session(auth, createSocket, () => {})
+			const session = new Session(auth, createSocket, () => {}, noHooks)
 			await expect(session.start({ method: 'qr' })).rejects.toMatchObject({ code: 'upstream', message })
 			expect(session.state).toEqual({ kind: 'unpaired' })
 			expect(auth.loadCreds()).toBeNull()
@@ -629,7 +629,7 @@ describe('a pairing that cannot get a socket', () => {
 				const created = await wa.createSocket(given, signal)
 				void session.logout({ force: false })
 				return created
-			}, () => {})
+			}, () => {}, noHooks)
 			const started = outcome(session.start({ method: 'qr' }))
 			await flush()
 			expect(started.error).toMatchObject({ code: 'conflict' })

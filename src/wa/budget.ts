@@ -67,6 +67,11 @@ export class BudgetMeter {
 		return { day: this.#day, rows: this.#rows }
 	}
 
+	/** Every row `Sql` has counted in this object's life: a run's rows are the difference across it. */
+	get written(): number {
+		return rowsOf(this.#sql)
+	}
+
 	/** Rows charged since the stored figure was last written, which a run cut now would lose. */
 	unsaved(): number {
 		return this.#rows - this.#saved

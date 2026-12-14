@@ -5,6 +5,7 @@ import { chatKindOf, ensureChat, findChat, normalizeJids, updateChat } from '../
 import type { ChatId, ChatPatch, ChatRow } from '../store/types'
 import { storedOtherForm } from '../wa/auth-store'
 import { describeError } from '../wa/errors'
+import { emptyResult } from './types'
 import type { HistoryStop, IngestOptions, IngestResult } from './types'
 
 /** What one chat is to change when the call ends: written once, however many items touched it. */
@@ -22,23 +23,6 @@ export type ChatChange = (pending: Pending) => void
 export type Outcome = 'done' | 'stored' | 'skipped' | 'unmatched' | 'unknownChat'
 
 const COUNTER = { skipped: 'skipped', unmatched: 'unmatchedUpdates', unknownChat: 'unknownChats' } as const
-
-export const emptyResult = (): IngestResult => ({
-	events: 0,
-	messagesStored: 0,
-	historyStored: 0,
-	historySkipped: 0,
-	historyStopped: null,
-	skipped: 0,
-	unmatchedUpdates: 0,
-	unknownChats: 0,
-	splitChats: 0,
-	splitContacts: 0,
-	failures: 0,
-	firstFailure: null,
-	newestMessageAt: null,
-	rowsWritten: 0,
-})
 
 /** One item's view of the call. It reads what earlier items committed; what it changes waits here until its own savepoint commits. */
 export class Item {

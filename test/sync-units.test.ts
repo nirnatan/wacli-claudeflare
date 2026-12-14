@@ -2,8 +2,8 @@ import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { BudgetMeter, DEFAULT_ROWS_BUDGET, nextAttemptAfterBudget, rowsBudget, secondsToReset, utcDay } from '../src/wa/budget'
 import { DEFAULT_INTERVAL_MINUTES, syncInterval } from '../src/wa/sync-interval'
-import { advance, judge, SYNC_TIMING } from '../src/wa/sync-run'
-import type { RunPhase, Signals } from '../src/wa/sync-run'
+import { judge, SYNC_TIMING } from '../src/wa/sync-run'
+import type { OpenPhase, Signals } from '../src/wa/sync-run'
 import { alarmAt, applyRun, backoffMs, INITIAL_SYNC_STATE, startRun, SyncStateStore } from '../src/wa/sync-state'
 import type { RecordedEnd, SyncState } from '../src/wa/sync-state'
 import { withStore } from './helpers'
@@ -91,16 +91,16 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 	const failing: SyncState = { ...INITIAL_SYNC_STATE, consecutiveFailures: 2, lastSuccessAt: 5 }
 
 	it('ok: success time, failures reset, one interval', () => {
-		const next = apply({ kind: 'drained' }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
+		const next = apply({ kind: 'stopped', stop: 'drained' }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
 		expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, running: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
 	})
 
 	it('partial at the deadline: failures and success time unchanged, one interval', () => {
-		expect(apply({ kind: 'deadline' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: null, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
+		expect(apply({ kind: 'stopped', stop: 'deadline' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: null, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
 	})
 
 	it('partial at the budget: the next attempt is 00:05 UTC of the next day', () => {
-		expect(apply({ kind: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+		expect(apply({ kind: 'stopped', stop: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
 	})
 
 	it('failed: one more failure, and a backoff that doubles', () => {
@@ -126,12 +126,12 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 	it('interrupted: one more failure and one more interrupted run, which is never reset, and the attempt time stays', () => {
 		const prev: SyncState = { ...failing, interruptedRuns: 4, lastAttemptAt: 77, running: { since: 77, trigger: 'alarm' } }
 		expect(apply({ kind: 'interrupted' }, prev)).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 3, interruptedRuns: 5, lastAttemptAt: 77, running: null, nextSyncAt: NOW + 60 * MIN })
-		expect(apply({ kind: 'drained' }, { ...prev, consecutiveFailures: 0 }).interruptedRuns).toBe(4)
+		expect(apply({ kind: 'stopped', stop: 'drained' }, { ...prev, consecutiveFailures: 0 }).interruptedRuns).toBe(4)
 	})
 
 	it('keeps the newest message time it has seen', () => {
-		expect(apply({ kind: 'drained' }, { ...INITIAL_SYNC_STATE, newestMessageAt: 900 }, { newestMessageAt: 400 }).newestMessageAt).toBe(900)
-		expect(apply({ kind: 'drained' }).newestMessageAt).toBeNull()
+		expect(apply({ kind: 'stopped', stop: 'drained' }, { ...INITIAL_SYNC_STATE, newestMessageAt: 900 }, { newestMessageAt: 400 }).newestMessageAt).toBe(900)
+		expect(apply({ kind: 'stopped', stop: 'drained' }).newestMessageAt).toBeNull()
 	})
 
 	it('marks the start of a run and nothing else', () => {
@@ -203,32 +203,13 @@ describe('SyncStateStore', () => {
 		}))
 })
 
-describe('the run\'s phases', () => {
-	it.each<[RunPhase, 'opened' | 'flag' | 'stop', RunPhase]>([
-		['connecting', 'opened', 'draining'],
-		['connecting', 'flag', 'settling'],
-		['draining', 'flag', 'settling'],
-		['draining', 'opened', 'draining'],
-		['settling', 'opened', 'settling'],
-		['settling', 'flag', 'settling'],
-		['connecting', 'stop', 'ending'],
-		['draining', 'stop', 'ending'],
-		['settling', 'stop', 'ending'],
-		['ending', 'opened', 'ending'],
-		['ending', 'flag', 'ending'],
-		['ending', 'stop', 'ending'],
-	])('%s on %s is %s', (from, event, to) => {
-		expect(advance(from, event)).toBe(to)
-	})
-})
-
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: RunPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
 
 	it('is never done before the flag, however quiet, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + 30_000 })).toEqual({ done: false, recheckAt: 10_000 + 30_000 + T.pollMs })
-		expect(at('connecting', {})).toEqual({ done: false, recheckAt: 10_000 + T.pollMs })
+		expect(at('draining', {})).toEqual({ done: false, recheckAt: 10_000 + T.pollMs })
 	})
 
 	it('is done when the flag arrived, Baileys is not buffering, and the quiet time has passed', () => {
