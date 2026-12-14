@@ -11,17 +11,19 @@ interface FailureCodes {
 	pairing: SessionErrorCode
 	pairingKey: 'failed'
 	page: 'internal'
+	api: 'internal'
 }
 
 type Level = 'warn' | 'error'
 
 /** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
 const LEVEL = {
-	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
+	command: { params: 'warn', forbidden: 'warn', not_found: 'warn', conflict: 'warn', budget: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
 	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
 	pairingKey: { failed: 'error' },
 	page: { internal: 'error' },
+	api: { internal: 'error' },
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
 interface Fields {
@@ -30,6 +32,7 @@ interface Fields {
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	page: object
+	api: object
 }
 
 interface Failure<Code> {
@@ -94,6 +97,9 @@ export const pairingKeyLine = (account: string, check: PairingKeyCheck): LogLine
 
 export const pageLine = (message: string): LogLine => ({ kind: 'page', outcome: 'error', error: { code: 'internal', message } })
 
+/** An API request that threw before it had a command result. A command that fails is the `command` line. */
+export const apiLine = (message: string): LogLine => ({ kind: 'api', outcome: 'error', error: { code: 'internal', message } })
+
 /** Writes what a session reports for one account. */
 export const sessionLog =
 	(account: string) =>
@@ -130,6 +136,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.pairingKey[line.error.code]
 		case 'page':
 			return LEVEL.page[line.error.code]
+		case 'api':
+			return LEVEL.api[line.error.code]
 	}
 }
 
