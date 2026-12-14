@@ -86,6 +86,13 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		'chats.list': 'read',
+		'chats.get': 'read',
+		'chats.lookup': 'read',
+		'messages.list': 'read',
+		'messages.search': 'read',
+		'messages.get': 'read',
+		'contacts.list': 'read',
 		sync: 'fetch', // every run tells WhatsApp the messages were delivered, and read-only mode still syncs: a service that never syncs has nothing to read
 	}
 

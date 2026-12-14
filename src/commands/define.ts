@@ -62,7 +62,7 @@ export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Resul
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
 	readonly params: Schema
-	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<Result>
+	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
 }): Command<Schema, Result> {
 	return {
 		params: spec.params,

@@ -6,7 +6,7 @@ import type { SyncStatus } from '../wa/sync'
 import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
 
-const phone = v.pipe(
+export const phone = v.pipe(
 	v.string('phone must be a string'),
 	v.transform((typed) => typed.replace(/[\s().-]/g, '').replace(/^\+/, '')), // separators people type: +972 (50) 123-4567
 	v.regex(/^[0-9]{7,15}$/, 'phone must be 7 to 15 digits with the country code'),
