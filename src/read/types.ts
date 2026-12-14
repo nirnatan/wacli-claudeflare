@@ -65,14 +65,22 @@ export interface QuotedView {
 	from?: Person
 }
 
+/** One reaction, named, in `messages.get`. */
 export interface ReactionView {
 	emoji: string
 	by: Person
 	time?: IsoTime
 }
 
-/** A message in a list. A field it does not have is left out: absent means none. */
-export interface MessageView {
+/** The reactions with one emoji, in a list: how many, and whether the owner is among them. A list names no reactor; `messages.get` does. */
+export interface ReactionCount {
+	emoji: string
+	count: number
+	byMe?: true
+}
+
+/** What every message view has. A field it does not have is left out: absent means none. */
+interface MessageFields {
 	id: string // msg_ and about 11 letters; opaque
 	chat: string // chat_<n>
 	time: IsoTime // when WhatsApp stamped it
@@ -82,9 +90,13 @@ export interface MessageView {
 	isExcerpt?: true // the text is longer than a list shows and was cut, marked with an ellipsis at each cut end; messages.get has it whole
 	editedAt?: IsoTime // the text shown is an edit
 	revokedAt?: IsoTime // the sender deleted it for everyone; the text is gone
-	media?: MediaView
 	quoted?: QuotedView
-	reactions?: ReactionView[] // a removed reaction is not shown
+}
+
+/** A message in a list. */
+export interface MessageView extends MessageFields {
+	media?: MediaView
+	reactions?: ReactionCount[] // most first; a removed reaction is not counted
 }
 
 /** A message away from its chat's page: it says which chat. */
@@ -92,9 +104,11 @@ export interface MessageInChat extends MessageView {
 	chatName?: string
 }
 
-/** One message on its own (`messages.get`), with the details a list leaves out. */
-export interface MessageDetail extends MessageInChat {
+/** One message on its own (`messages.get`), with the details a list leaves out: the whole text, the media size, and who reacted when. */
+export interface MessageDetail extends MessageFields {
+	chatName?: string
 	media?: MediaDetail
+	reactions?: ReactionView[] // a removed reaction is not shown
 }
 
 /** A search hit: a long text is cut around the first word found rather than from its start. */

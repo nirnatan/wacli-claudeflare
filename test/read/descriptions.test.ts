@@ -19,4 +19,10 @@ describe('the descriptions an agent chooses a read command by', () => {
 		expect(commandNamed('chats.get').description).toMatch(/`group` is null/)
 		expect(commandNamed('messages.list').description).toMatch(/messages\.get/)
 	})
+
+	it('says that a list counts reactions and messages.get names who reacted', () => {
+		expect(commandNamed('messages.list').description).toMatch(/count per emoji.*names who reacted/s)
+		expect(commandNamed('messages.search').description).toMatch(/count per emoji/)
+		expect(commandNamed('messages.get').description).toMatch(/who reacted/)
+	})
 })

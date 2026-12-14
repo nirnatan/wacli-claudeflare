@@ -20,7 +20,7 @@ const GROUP = '120363000000000001@g.us'
 const name = `read-budget-${crypto.randomUUID()}`
 let group: ChatId
 let dm: ChatId
-let heavy: ChatId // 400 messages, each quoting the one 200 before it and carrying 50 reactions
+let heavy: ChatId // 400 messages, each quoting the one 200 before it and carrying 50 reactions in 5 emojis, one of them the owner's
 let crowd: ChatId // a group of 1,024 members, each with a LID and a phone number
 let lastMessage: number
 
@@ -43,8 +43,9 @@ beforeAll(async () => {
 		updateChat(sql, group, { name: 'Big group', groupMeta: meta }, 2)
 		lastMessage = (sql.all<{ id: number }>('SELECT max(id) AS id FROM messages')[0] as { id: number }).id
 		heavy = ensureChat(sql, ['120363000000000002@g.us'], 1).row.id
-		const reactions = (first: number) => JSON.stringify(Array.from({ length: 50 }, (_, j) => ({ key: { fromMe: false, participant: pn(first + j), id: `R${j}` }, text: '👍', senderTimestampMs: 1 })))
-		const heavyRows = Array.from({ length: 400 }, (_, i) => [(1_800_000_000 + i) * 1_000_000, `H${i}`, (1_800_000_000 + i) * 1000, pn(i % 30), i >= 200 ? `H${i - 200}` : null, reactions(i >= 200 ? 0 : 100)]) // the page's reactors are one set of members, the quoted messages' another
+		const EMOJIS = ['👍', '❤️', '😂', '🙏', '😮']
+		const reactions = (i: number) => JSON.stringify(Array.from({ length: 50 }, (_, j) => ({ key: j === 0 ? { fromMe: true, id: 'R0' } : { fromMe: false, participant: pn((i * 49 + j) % 1_000), id: `R${j}` }, text: EMOJIS[j % 5], senderTimestampMs: 1 })))
+		const heavyRows = Array.from({ length: 400 }, (_, i) => [(1_800_000_000 + i) * 1_000_000, `H${i}`, (1_800_000_000 + i) * 1000, pn(i % 30), i >= 200 ? `H${i - 200}` : null, reactions(i)]) // reactors spread over all 1,000 contacts, as in a real group, and the owner among them
 		sql.run(
 			`INSERT INTO messages (id, chat_id, wa_id, from_me, ts, kind, text, sender_jid, quoted_wa_id, reactions, source)
 			SELECT value ->> 0, ?, value ->> 1, 0, value ->> 2, 'text', 'a reply', value ->> 3, value ->> 4, value ->> 5, 'live' FROM json_each(?)`,
@@ -64,7 +65,7 @@ const measure = async (sql: Sql, command: CommandName, params: object) => {
 	const context = { sql, mode: 'read-only', session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
 	const before = sql.counts.read
 	const result = (await commandNamed(command).execute(context, params)) as { items?: unknown[] }
-	return { read: sql.counts.read - before, returned: result.items?.length ?? 1 }
+	return { read: sql.counts.read - before, returned: result.items?.length ?? 1, bytes: new TextEncoder().encode(JSON.stringify(result)).byteLength }
 }
 
 // Each mark is the figure measured on this fixture (2026-12-14, local workerd), so a change that reads more fails here and must say why in
@@ -81,7 +82,6 @@ const MARKS: [label: string, command: CommandName, params: () => object, returne
 	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 13],
 	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 95],
 	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 56],
-	['200 messages, each quoting another and carrying 50 reactions', 'messages.list', () => ({ chat: chatKey(heavy), limit: 200 }), 200, 953],
 	['50 hits for a word in 20,000 messages of 1,000 chats', 'messages.search', () => ({ query: 'needle', limit: 50 }), 50, 387],
 	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 148],
 	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 48],
@@ -95,6 +95,19 @@ describe('rows read on 100,000 messages', () => {
 			const measured = await measure(sql, command, params())
 			expect(measured.returned).toBe(returned)
 			expect(measured.read).toBeLessThanOrEqual(atMost)
+		}),
+	)
+
+	// A list counts reactions and names no reactor: with them named, these pages read 3,803 and 3,023 rows and returned 1,296,203 and 129,833 bytes.
+	it.each([
+		[200, 200, 893, 95_303],
+		[undefined, 20, 173, 9_743],
+	])('reads and returns at most its marks for a page (limit %s) of messages with 50 reactions each from many people', (limit, returned, atMost, bytes) =>
+		inObject(async (sql) => {
+			const measured = await measure(sql, 'messages.list', { chat: chatKey(heavy), limit })
+			expect(measured.returned).toBe(returned)
+			expect(measured.read).toBeLessThanOrEqual(atMost)
+			expect(measured.bytes).toBeLessThanOrEqual(bytes)
 		}),
 	)
 

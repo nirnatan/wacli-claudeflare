@@ -11,7 +11,7 @@ import { chatJids, chatNameOf, chatView } from './chats'
 import { namesOf } from './names'
 import { isoTime, isoTimeOrNull } from './time'
 import type { NameOf } from './names'
-import type { ChatView, MediaDetail, MessageDetail, MessageView, Person, QuotedView, ReactionView, SearchHit } from './types'
+import type { ChatView, MediaDetail, MessageDetail, MessageView, Person, QuotedView, ReactionCount, ReactionView, SearchHit } from './types'
 
 export const QUOTE_LENGTH = 300 // characters of a quoted message's text
 export const TEXT_BOUND = 2_000 // characters of a text in a list or a search: about 300 words, so only an essay is cut; messages.get has the whole text
@@ -95,6 +95,19 @@ function reactionsOf(row: MessageRow, { names }: Resolution): ReactionView[] | u
 	return shown.length === 0 ? undefined : shown
 }
 
+/** A list's reactions: a count for each emoji, most first, and whether the owner is among them. No reactor is named, so none is looked up. */
+function reactionCounts(row: MessageRow): ReactionCount[] | undefined {
+	const counts = new Map<string, ReactionCount>()
+	for (const { text, key } of row.reactions ?? []) {
+		if (!text) continue // an empty text is a removal
+		const counted = counts.get(text) ?? { emoji: text, count: 0 }
+		counted.count += 1
+		if (key?.fromMe) counted.byMe = true
+		counts.set(text, counted)
+	}
+	return counts.size === 0 ? undefined : [...counts.values()].sort((a, b) => b.count - a.count)
+}
+
 /** The messages these rows quote, from their own chats: one statement for each chat that has a quote. */
 function quotedRows(sql: Sql, rows: readonly MessageRow[]): Map<string, MessageRow> {
 	const wanted = new Map<ChatId, Set<string>>()
@@ -105,14 +118,14 @@ function quotedRows(sql: Sql, rows: readonly MessageRow[]): Map<string, MessageR
 }
 
 /**
- * What a page of messages needs to build its views. The names of every sender, reactor and quoted sender, and of the chats' other sides,
- * come from one contact lookup for the page; the quoted messages from one statement for each chat that has any. A quoted message shows
- * its sender and text only, so its reactors are not looked up.
+ * What a page of messages needs to build its views. The names of every sender and quoted sender, of the chats' other sides, and for
+ * `messages.get` of every reactor, come from one contact lookup; the quoted messages from one statement for each chat that has any. A list
+ * counts reactions instead, because a group's reactors are many people and a name costs about 3 rows read.
  */
-function resolve(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatRow[]): Resolution & { quoted: ReadonlyMap<string, MessageRow> } {
+function resolve(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatRow[], reactorsNamed: boolean): Resolution & { quoted: ReadonlyMap<string, MessageRow> } {
 	const chats = new Map(chatRows.map((chat) => [chat.id, chat]))
 	const quoted = quotedRows(sql, rows)
-	const reactors = rows.flatMap((row) => (row.reactions ?? []).map((reaction) => reactorJid(reaction.key)))
+	const reactors = reactorsNamed ? rows.flatMap((row) => (row.reactions ?? []).map((reaction) => reactorJid(reaction.key))) : []
 	const senders = [...rows, ...quoted.values()].map((row) => row.senderJid)
 	return { chats, quoted, names: namesOf(sql, [...reactors, ...senders, ...chatJids(chatRows)]) }
 }
@@ -125,44 +138,44 @@ function quotedView(row: MessageRow, resolved: Resolved): QuotedView | undefined
 	return target ? { id: messageKey(target.id), text: target.text === null ? undefined : clip(target.text, QUOTE_LENGTH), from: personOf(target, resolved) } : { id: null }
 }
 
-/** A list cuts a long text from its start, a search around the words it found; `messages.get` keeps the text whole and adds what a list leaves out. */
-type Shape = { kind: 'list' } | { kind: 'search'; words: readonly string[] } | { kind: 'detail' }
+const head = (row: MessageRow, resolved: Resolved) => ({ id: messageKey(row.id), chat: chatKey(row.chatId), time: isoTime(row.ts), from: personOf(row, resolved), kind: row.kind })
 
-const messageView = (row: MessageRow, resolved: Resolved, shape: Shape): MessageDetail => ({
-	id: messageKey(row.id),
-	chat: chatKey(row.chatId),
-	time: isoTime(row.ts),
-	from: personOf(row, resolved),
-	kind: row.kind,
-	...(shape.kind === 'detail' ? { text: given(row.text) } : cutText(row.text, shape.kind === 'search' ? shape.words : null)),
-	editedAt: given(isoTimeOrNull(row.editedAt)),
-	revokedAt: given(isoTimeOrNull(row.revokedAt)),
-	media: mediaOf(row, shape.kind === 'detail'),
-	quoted: quotedView(row, resolved),
-	reactions: reactionsOf(row, resolved),
+const tail = (row: MessageRow, resolved: Resolved) => ({ editedAt: given(isoTimeOrNull(row.editedAt)), revokedAt: given(isoTimeOrNull(row.revokedAt)), quoted: quotedView(row, resolved) })
+
+/** A message in a list: a long text cut from its start, or in a search around the words it found, and its reactions counted. */
+const listView = (row: MessageRow, resolved: Resolved, words: readonly string[] | null): MessageView => ({
+	...head(row, resolved),
+	...cutText(row.text, words),
+	...tail(row, resolved),
+	media: mediaOf(row, false),
+	reactions: reactionCounts(row),
 })
 
-/** A message away from its chat's page: it says which chat it is in. */
-function inChat(row: MessageRow, resolved: Resolved, shape: Shape): MessageDetail {
+/** The name of the chat a message is in, for a message away from its chat's page. */
+function chatNameIn(row: MessageRow, resolved: Resolved): string | undefined {
 	const chat = resolved.chats.get(row.chatId)
-	return { ...messageView(row, resolved, shape), chatName: chat ? given(chatNameOf(chat, resolved.names)) : undefined }
+	return chat ? given(chatNameOf(chat, resolved.names)) : undefined
 }
 
-const resolveInChats = (sql: Sql, rows: readonly MessageRow[]): Resolved => resolve(sql, rows, getChats(sql, [...new Set(rows.map((row) => row.chatId))]))
+const resolveInChats = (sql: Sql, rows: readonly MessageRow[], reactorsNamed: boolean): Resolved => resolve(sql, rows, getChats(sql, [...new Set(rows.map((row) => row.chatId))]), reactorsNamed)
 
-export const messageDetail = (sql: Sql, row: MessageRow): MessageDetail => inChat(row, resolveInChats(sql, [row]), { kind: 'detail' })
+/** One message with what a list leaves out: the whole text, the media size, and each reaction with its reactor and time. */
+export function messageDetail(sql: Sql, row: MessageRow): MessageDetail {
+	const resolved = resolveInChats(sql, [row], true)
+	return { ...head(row, resolved), text: given(row.text), ...tail(row, resolved), chatName: chatNameIn(row, resolved), media: mediaOf(row, true), reactions: reactionsOf(row, resolved) }
+}
 
 /** A chat's page of messages, newest first, with the chat itself named by the same contact lookup. */
 export function messagePage(sql: Sql, chat: ChatRow, after: MessageId | null, limit: number): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
 	const page = listMessages(sql, { chatId: chat.id, after, limit })
-	const resolved = resolve(sql, page.items, [chat])
-	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => messageView(row, resolved, { kind: 'list' })), nextCursor: page.nextCursor }
+	const resolved = resolve(sql, page.items, [chat], false)
+	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => listView(row, resolved, null)), nextCursor: page.nextCursor }
 }
 
 /** Hits whose long text is cut around the first of the query's words. */
 export function searchPage(sql: Sql, request: SearchRequest): { items: SearchHit[]; nextCursor: string | null } {
 	const page = searchMessages(sql, request)
-	const resolved = resolveInChats(sql, page.items)
-	const shape: Shape = { kind: 'search', words: wordsOf(request.query) }
-	return { items: page.items.map((row) => inChat(row, resolved, shape)), nextCursor: page.nextCursor }
+	const resolved = resolveInChats(sql, page.items, false)
+	const words = wordsOf(request.query)
+	return { items: page.items.map((row) => ({ ...listView(row, resolved, words), chatName: chatNameIn(row, resolved) })), nextCursor: page.nextCursor }
 }

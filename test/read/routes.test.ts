@@ -4,9 +4,9 @@ import { runInDurableObject } from 'cloudflare:test'
 import { Sql } from '../../src/db/sql'
 import { ensureChat, updateChat } from '../../src/store/chats'
 import { upsertContact } from '../../src/store/contacts'
-import { insertMessage } from '../../src/store/messages'
+import { insertMessage, setMessageReactions } from '../../src/store/messages'
 import { TEXT_BOUND } from '../../src/read/messages'
-import { chatKey, parseChatKey } from '../../src/store/ids'
+import { chatKey, messageKey, parseChatKey } from '../../src/store/ids'
 import { addTransactionCapability } from 'baileys'
 import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
 import { AuthStore } from '../../src/wa/auth-store'
@@ -236,9 +236,9 @@ describe('GET /chats/:chat/messages', () => {
 				text: 'which picnic?',
 				quoted: { id: k.m.hello, text: 'hello from Ann about the picnic', from: person },
 				reactions: [
-					{ emoji: '👍', by: person, time: iso(T + 7_500) },
-					{ emoji: '❤️', by: { me: true }, time: iso(T + 7_600) },
-				],
+					{ emoji: '👍', count: 1 },
+					{ emoji: '❤️', count: 1, byMe: true },
+				], // counted, never named, in a list
 			},
 			{ ...base, id: k.m.photo, time: iso(T + 6_000), from: person, kind: 'image', text: 'the park gate', media: { mime: 'image/jpeg' } }, // the size is in messages.get
 			{ ...base, id: k.m.revoked, time: iso(T + 4_000), from: person, kind: 'text', revokedAt: iso(T + 5_000) }, // the text is gone
@@ -252,8 +252,8 @@ describe('GET /chats/:chat/messages', () => {
 				kind: 'text',
 				text: 'hello from Ann about the picnic',
 				reactions: [
-					{ emoji: '😂', by: { jid: ANN, name: 'Ann Example', me: false }, time: iso(T + 500) }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
-					{ emoji: '🙏', by: { me: false } }, // one with no key and no time; the empty reaction after it was a removal and is not shown
+					{ emoji: '😂', count: 1 },
+					{ emoji: '🙏', count: 1 }, // the empty reaction after it was a removal and is not counted
 				],
 			},
 		])
@@ -416,7 +416,34 @@ describe('GET /messages/:message', () => {
 		const body = await json(await get(ACCOUNT, `/messages/${k.m.quoting}`))
 		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 		expect(body.item).toMatchObject({ id: k.m.quoting, chat: k.ann, chatName: 'Ann Example', text: 'which picnic?', quoted: { id: k.m.hello } })
-		expect(body.item.reactions).toHaveLength(2)
+		expect(body.item.reactions).toEqual([
+			{ emoji: '👍', by: { jid: ANN_LID, name: 'Ann Example', me: false }, time: iso(T + 7_500) },
+			{ emoji: '❤️', by: { me: true }, time: iso(T + 7_600) },
+		])
+	})
+
+	it('names each reactor, from either form of the person, with the time', async () => {
+		expect((await json(await get(ACCOUNT, `/messages/${k.m.hello}`))).item.reactions).toEqual([
+			{ emoji: '😂', by: { jid: ANN, name: 'Ann Example', me: false }, time: iso(T + 500) }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
+			{ emoji: '🙏', by: { me: false } }, // one with no key and no time; the empty reaction after it was a removal and is not shown
+		])
+	})
+
+	it('counts the reactions of a list per emoji, most first, says whether the owner is among them, and names them only in messages.get', async () => {
+		const account = 'read-reaction-counts'
+		const id = await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			const chatId = ensureChat(sql, [GROUP], 1).row.id
+			const row = insertMessage(sql, { chatId, waId: 'R', fromMe: false, ts: T as EpochMs, kind: 'text', text: 'lunch at the picnic tables', senderJid: BOB, source: 'live' })
+			const by = (participant: string | null, text: string, at: number) => ({ key: participant === null ? { remoteJid: GROUP, fromMe: true, id: `R${at}` } : { remoteJid: GROUP, fromMe: false, participant, id: `R${at}` }, text, senderTimestampMs: T + at })
+			setMessageReactions(sql, chatId, 'R', [by(ANN_LID, '❤️', 1), by(BOB, '👍', 2), by(STRANGER_LID, '👍', 3), by(null, '👍', 4), by(CY, '', 5)])
+			return messageKey(row.id)
+		})
+		const counted = [{ emoji: '👍', count: 3, byMe: true }, { emoji: '❤️', count: 1 }]
+		expect((await json(await post(account, '/messages/search', { query: 'picnic' }))).items[0].reactions).toEqual(counted)
+		const listed = await json(await get(account, `/chats/${(await json(await get(account, '/chats'))).items[0].id}/messages`))
+		expect(listed.items[0].reactions).toEqual(counted)
+		expect((await json(await get(account, `/messages/${id}`))).item.reactions.map((r: { emoji: string; by: { me: boolean } }) => [r.emoji, r.by.me])).toEqual([['❤️', false], ['👍', false], ['👍', false], ['👍', true]])
 	})
 
 	it('carries what a page leaves out: the media size and nothing for what is absent', async () => {
