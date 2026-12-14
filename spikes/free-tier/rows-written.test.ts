@@ -1,6 +1,7 @@
 import { it } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
+import { realConsole } from '../src/log' // the console guard drops a plain console.log
 
 type Counter = { written: () => number; reset: () => void; exec: (sql: string, ...b: SqlStorageValue[]) => void }
 
@@ -51,5 +52,5 @@ it('measures rows written by the lean schema', async () => {
 		r['plain FTS5 shadow rows added by one autocommit insert (data,idx,docsize,content)'] = Number(after.map((a, i) => a - (before[i] ?? 0)).join(''))
 		return r
 	})
-	console.log('ROWS_WRITTEN', JSON.stringify(out, null, 1))
+	realConsole.log(`ROWS_WRITTEN ${JSON.stringify(out, null, 1)}`)
 })
