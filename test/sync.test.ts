@@ -4,7 +4,7 @@ import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
-import { captureLogs, flush } from './helpers'
+import { captureLogs, flush, JID } from './helpers'
 import { inAccount, io, openQueue, settle, startRun, stored } from './sync-helpers'
 
 const INTERVAL = 15 * 60_000
@@ -37,7 +37,7 @@ describe('a run that drains', () => {
 			expect(socket.calls.slice(-2)).toEqual(['flush', 'end']) // the buffer was released into ingest before the socket was ended
 			expect(vi.getTimerCount()).toBe(0)
 			const state = h.state()
-			expect(state).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, runningSince: null, runningTrigger: null, newestMessageAt: (T0 + 1) * 1000 })
+			expect(state).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, running: null, newestMessageAt: (T0 + 1) * 1000 })
 			expect(state.nextSyncAt).toBe(state.lastAttemptAt! + INTERVAL)
 			expect(await h.storage.getAlarm()).toBe(state.nextSyncAt)
 			expect(lines.map((l) => l.kind)).toEqual(['connect', 'sync'])
@@ -415,6 +415,34 @@ describe('the schedule', () => {
 			{ paired: false },
 		))
 
+	it('keeps the record of a run that starts while it waits for the alarm', () =>
+		inAccount(
+			'sched-race',
+			async (h) => {
+				const started = h.account.session.start({ method: 'qr' })
+				await flush()
+				h.wa.last.offerQr('QR-1')
+				await started
+				h.wa.last.accept(JID)
+				h.wa.last.close(DisconnectReason.restartRequired)
+				await flush()
+				const held = Promise.withResolvers<number | null>()
+				vi.spyOn(h.storage, 'getAlarm').mockReturnValueOnce(held.promise)
+				h.wa.last.open() // paired: the schedule follows, and waits for the alarm
+				await flush()
+				const run = h.account.sync.run('command')
+				await flush()
+				held.resolve(null)
+				await flush()
+				await io()
+				expect(h.state().running).toEqual({ since: expect.any(Number), trigger: 'command' })
+				h.wa.last.queueSent()
+				await settle(3_000)
+				expect(await run).toMatchObject({ ok: true })
+			},
+			{ paired: false },
+		))
+
 	it('does not touch the alarm while a run is in flight: the run sets the next one', () =>
 		inAccount('sched-active', async (h) => {
 			const { run } = await startRun(h)
@@ -439,6 +467,21 @@ describe('the schedule', () => {
 })
 
 describe('the alarm', () => {
+	it('moves forward and backs off when the state can never be written, so it cannot fire in a loop', () =>
+		inAccount('alarm-full', async (h) => {
+			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementation(() => {
+				throw new Error('database or disk is full: SQLITE_FULL')
+			})
+			const waits: number[] = []
+			for (let fire = 0; fire < 3; fire++) {
+				vi.setSystemTime(Math.max(Date.now(), (await h.storage.getAlarm()) ?? 0) + 1_000)
+				const firedAt = Date.now()
+				await h.account.alarm()
+				waits.push(((await h.storage.getAlarm()) ?? 0) - firedAt)
+			}
+			expect(waits).toEqual([INTERVAL, 2 * INTERVAL, 4 * INTERVAL])
+		}))
+
 	it('runs a sync, writes its own line beside the run\'s, and leaves the next alarm set', () =>
 		inAccount('alarm-run', async (h) => {
 			const lines = captureLogs()
@@ -499,11 +542,11 @@ describe('a run the last instance did not finish', () => {
 		await inAccount(
 			'interrupted',
 			async (h) => {
-				expect(h.state()).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 1, interruptedRuns: 1, runningSince: null, runningTrigger: null })
+				expect(h.state()).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 1, interruptedRuns: 1, running: null })
 				expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
 				expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 			},
-			{ seed: (sql) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, runningSince: Date.now() - 5_000, runningTrigger: 'alarm', consecutiveFailures: 0, lastAttemptAt: Date.now() - 5_000 }) },
+			{ seed: (sql) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, running: { since: Date.now() - 5_000, trigger: 'alarm' }, consecutiveFailures: 0, lastAttemptAt: Date.now() - 5_000 }) },
 		)
 		expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', run: 'interrupted', outcome: 'error', error: { code: 'interrupted' } })
 	})
@@ -522,7 +565,7 @@ describe('a run that breaks inside', () => {
 			})
 			await settle(3_000)
 			expect(await run).toEqual({ ok: false, failure: { code: 'internal', message: 'disk I/O error' } })
-			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'internal' }, runningSince: null })
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'internal' }, running: null })
 			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ outcome: 'error', error: { code: 'internal', message: 'disk I/O error' } })
 			expect(vi.getTimerCount()).toBe(0)
@@ -609,14 +652,16 @@ describe('odd starts', () => {
 			expect(vi.getTimerCount()).toBe(0)
 		}))
 
-	it('reports a run in flight whose trigger was lost as an alarm, and records an interrupted one the same way', () =>
-		inAccount('odd-trigger', async (h) => {
-			const { SyncStateStore: Store, INITIAL_SYNC_STATE: initial } = await import('../src/wa/sync-state')
-			new Store(h.sql).save({ ...initial, runningSince: 5, runningTrigger: null, nextSyncAt: 9 })
-			expect(h.account.sync.status().running).toEqual({ since: 5, trigger: 'alarm' })
-			h.account.sync.recover()
-			expect(h.state()).toMatchObject({ lastOutcome: 'interrupted', runningSince: null })
-		}))
+	it('reports the run in flight in the status, and reads a damaged running record as none', () =>
+		inAccount('odd-running', async (h) => {
+			expect(h.state()).toMatchObject({ lastOutcome: null, running: null })
+			const { run } = await startRun(h)
+			expect(h.account.sync.status().running).toEqual({ since: Date.now(), trigger: 'command' })
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await run
+		}, { seed: (sql) => sql.run('INSERT OR REPLACE INTO sync_state (id, running_since, running_trigger) VALUES (1, 5, NULL)') }))
 })
 
 describe('a run that crashes, seen from its callers', () => {

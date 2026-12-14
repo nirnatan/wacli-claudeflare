@@ -17,8 +17,7 @@ export interface SyncState {
 	lastError: { code: SyncErrorCode; message: string } | null
 	consecutiveFailures: number
 	interruptedRuns: number // never reset
-	runningSince: number | null // set while a run is in flight; one still set at startup means the run died with the old instance
-	runningTrigger: SyncTrigger | null
+	running: { since: number; trigger: SyncTrigger } | null // set while a run is in flight; one still set at startup means the run died with the old instance
 	nextSyncAt: number | null // null when the account is not paired
 	newestMessageAt: number | null
 	budgetDay: string | null // UTC date of `budgetRows`
@@ -32,8 +31,7 @@ export const INITIAL_SYNC_STATE: SyncState = {
 	lastError: null,
 	consecutiveFailures: 0,
 	interruptedRuns: 0,
-	runningSince: null,
-	runningTrigger: null,
+	running: null,
 	nextSyncAt: null,
 	newestMessageAt: null,
 	budgetDay: null,
@@ -74,8 +72,7 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 	const base: SyncState = {
 		...prev,
 		lastAttemptAt: end.kind === 'interrupted' ? prev.lastAttemptAt : now,
-		runningSince: null,
-		runningTrigger: null,
+		running: null,
 		newestMessageAt: Math.max(prev.newestMessageAt ?? 0, newestMessageAt ?? 0) || null,
 		budgetDay: budget.day,
 		budgetRows: budget.rows,
@@ -107,8 +104,14 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 	}
 }
 
+/** When the alarm of a paired account goes off: at `next_sync_at`, but never at or before now, or a fire that cannot record itself would fire again at once. */
+export function alarmAt(state: SyncState, now: number, intervalMs: number): number {
+	const due = state.nextSyncAt ?? now + intervalMs
+	return due > now ? due : now + backoffMs(intervalMs, state.consecutiveFailures)
+}
+
 /** A run has started: nothing else about the state changes until it ends. */
-export const startRun = (prev: SyncState, trigger: SyncTrigger, now: number): SyncState => ({ ...prev, lastAttemptAt: now, runningSince: now, runningTrigger: trigger })
+export const startRun = (prev: SyncState, trigger: SyncTrigger, now: number): SyncState => ({ ...prev, lastAttemptAt: now, running: { since: now, trigger } })
 
 const row = v.object({
 	last_success_at: v.nullable(v.number()),
@@ -153,8 +156,7 @@ export class SyncStateStore {
 			lastError: r.last_error_code === null ? null : { code: r.last_error_code, message: r.last_error_message ?? '' },
 			consecutiveFailures: r.consecutive_failures,
 			interruptedRuns: r.interrupted_runs,
-			runningSince: r.running_since,
-			runningTrigger: r.running_trigger,
+			running: r.running_since === null || r.running_trigger === null ? null : { since: r.running_since, trigger: r.running_trigger },
 			nextSyncAt: r.next_sync_at,
 			newestMessageAt: r.newest_message_at,
 			budgetDay: r.budget_day,
@@ -174,8 +176,8 @@ export class SyncStateStore {
 			s.lastError?.message ?? null,
 			s.consecutiveFailures,
 			s.interruptedRuns,
-			s.runningSince,
-			s.runningTrigger,
+			s.running?.since ?? null,
+			s.running?.trigger ?? null,
 			s.nextSyncAt,
 			s.newestMessageAt,
 			s.budgetDay,

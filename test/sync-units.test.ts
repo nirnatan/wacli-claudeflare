@@ -4,7 +4,7 @@ import { BudgetMeter, DEFAULT_ROWS_BUDGET, nextAttemptAfterBudget, rowsBudget, s
 import { DEFAULT_INTERVAL_MINUTES, syncInterval } from '../src/wa/sync-interval'
 import { advance, judge, SYNC_TIMING } from '../src/wa/sync-run'
 import type { RunPhase, Signals } from '../src/wa/sync-run'
-import { applyRun, backoffMs, INITIAL_SYNC_STATE, startRun, SyncStateStore } from '../src/wa/sync-state'
+import { alarmAt, applyRun, backoffMs, INITIAL_SYNC_STATE, startRun, SyncStateStore } from '../src/wa/sync-state'
 import type { RecordedEnd, SyncState } from '../src/wa/sync-state'
 import { withStore } from './helpers'
 
@@ -92,7 +92,7 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 
 	it('ok: success time, failures reset, one interval', () => {
 		const next = apply({ kind: 'drained' }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
-		expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, runningSince: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
+		expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, running: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
 	})
 
 	it('partial at the deadline: failures and success time unchanged, one interval', () => {
@@ -122,8 +122,8 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 	})
 
 	it('interrupted: one more failure and one more interrupted run, which is never reset, and the attempt time stays', () => {
-		const prev: SyncState = { ...failing, interruptedRuns: 4, lastAttemptAt: 77, runningSince: 77, runningTrigger: 'alarm' }
-		expect(apply({ kind: 'interrupted' }, prev)).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 3, interruptedRuns: 5, lastAttemptAt: 77, runningSince: null, runningTrigger: null, nextSyncAt: NOW + 60 * MIN })
+		const prev: SyncState = { ...failing, interruptedRuns: 4, lastAttemptAt: 77, running: { since: 77, trigger: 'alarm' } }
+		expect(apply({ kind: 'interrupted' }, prev)).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 3, interruptedRuns: 5, lastAttemptAt: 77, running: null, nextSyncAt: NOW + 60 * MIN })
 		expect(apply({ kind: 'drained' }, { ...prev, consecutiveFailures: 0 }).interruptedRuns).toBe(4)
 	})
 
@@ -133,7 +133,7 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 	})
 
 	it('marks the start of a run and nothing else', () => {
-		expect(startRun(failing, 'command', 55)).toEqual({ ...failing, lastAttemptAt: 55, runningSince: 55, runningTrigger: 'command' })
+		expect(startRun(failing, 'command', 55)).toEqual({ ...failing, lastAttemptAt: 55, running: { since: 55, trigger: 'command' } })
 	})
 
 	it.each([
@@ -149,12 +149,21 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 	})
 })
 
+describe('the alarm time', () => {
+	it('is next_sync_at while that is ahead, one interval for a state with none, and never at or before now', () => {
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW + 1 }, NOW, 15 * MIN)).toBe(NOW + 1)
+		expect(alarmAt(INITIAL_SYNC_STATE, NOW, 15 * MIN)).toBe(NOW + 15 * MIN)
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW }, NOW, 15 * MIN)).toBe(NOW + 15 * MIN)
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW - 5, consecutiveFailures: 3 }, NOW, 15 * MIN)).toBe(NOW + 60 * MIN) // backs off as a failed run would
+	})
+})
+
 describe('SyncStateStore', () => {
 	it('starts with the initial state, writes no row to read it, and round-trips every field', () =>
 		withStore((_store, sql) => {
 			const store = new SyncStateStore(sql)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
-			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, runningSince: 5, runningTrigger: 'connect', nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
+			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'command' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
 			store.save(full)
 			expect(store.load()).toEqual(full)
 			store.save(INITIAL_SYNC_STATE)
