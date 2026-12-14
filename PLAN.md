@@ -292,7 +292,7 @@ Ingest calls these Baileys `7.0.0-rc14` exports and parses no message or JID sha
 - Identity: `signalRepository.lidMapping` (**read from source**, not run). The store takes the JIDs ingest resolves from it and never calls it.
 - Ran in the Workers test pool in PR 5, through the store's tests and fixtures: `jidNormalizedUser` (it drops the device and turns an invalid JID into `''`), `isLidUser`, `isPnUser`, `isJidGroup`, `isJidNewsletter`, `isJidBroadcast`, `getContentType`, `extractMessageContent`, `toNumber`, `proto.Reaction` (the store keeps reactions as `proto.IReaction[]`, times as numbers), `proto.WebMessageInfo.Status` (the type of `status`), and `proto.WebMessageInfo.encode` and `decode` once the buffer shim is on. `waTimestampMs` reads a `Long` itself, because `toNumber`'s parameter names another `Long` class than `proto`'s, which oxlint refuses.
 - History: Baileys itself runs `downloadAndProcessHistorySyncNotification` and `processHistoryMessage` and emits `messaging-history.set`.
-- The raw payload: `proto.WebMessageInfo.encode` and `decode`; in local workerd encoding needs `src/wa/buffer-shim.ts`, on the edge it is not verified (see [Tables](#tables)).
+- The raw payload: `proto.WebMessageInfo.encode` and `decode`; encoding needs `src/wa/buffer-shim.ts` in local workerd and on the edge (**measured** on a Preview, 2026-12-14; see [Tables](#tables)).
 
 ### Lessons carried from the port
 
@@ -625,12 +625,13 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [x] Perf: storage (**measured**, 2026-12-14, `test/store/storage.test.ts`): 295 bytes a message without `raw`, 688 with it (the payload is 358), for 1,000 messages built with Baileys `proto`; days to 1 GB at 10,000 messages a day: 364 and 156, in [Tables](#tables).
 - [x] Perf: bundle (**measured**, 2026-12-14, `wrangler deploy --dry-run`): 6410.86 KiB on `main` (9d1918e) and 6414.86 KiB with the store, 4.0 KiB more (gzip 1062.29 to 1063.93 KiB). After the review's changes, 6415.01 KiB (gzip 1063.88 KiB).
 - Measured by `spikes/free-tier/store-budget.test.ts` (README has the command): the rows written per case, the shadow rows, the rows read and the time, and the storage. Real tests hold the pass marks: `test/store/budget.test.ts`, `test/store/reads.test.ts`, `test/store/storage.test.ts`.
+- [x] Live: on this pull request's Preview on 2026-12-14, a fresh account answered `GET /status` with 200, so the schema step ran on the edge: FTS5 with `contentless_delete=1` and `remove_diacritics 2` is supported there. The four routes, the refusals and the pairing page behaved as before.
 
 ### PR 6: ingest
 
 - [ ] Depends on: PR 5.
 - [ ] Files: `src/ingest/*.ts`, `test/ingest/*.test.ts`, `test/fixtures/events/*.ts`. The real ingest function replaces the preview of this mapping in `test/store/baileys-messages.ts` (`KIND_OF` and the text extraction), and the storage fixture should then build its rows through ingest.
-- [ ] First: read `protobufLongString` from `GET /internal/handshake` on a deployed Preview. `ok: false` with `out of range`: the edge has workerd's bug, so `Account` installs `src/wa/buffer-shim.ts` before ingest encodes `raw`. `ok: true`: the shim moves out of `src/` into test setup.
+- [x] First: read `protobufLongString` from `GET /internal/handshake` on a deployed Preview. Read on PR 5's Preview on 2026-12-14: `ok: false`, `out of range`, 3 of 3, so the edge has the bug and `Account` installs the shim in this pull request. The rule was: `ok: false` with `out of range`: the edge has workerd's bug, so `Account` installs `src/wa/buffer-shim.ts` before ingest encodes `raw`. `ok: true`: the shim moves out of `src/` into test setup.
 - [ ] Carried from PR 5's second review (2026-12-14, each run in the test pool), to settle here because ingest is the first caller:
   - An edit or a revoke that arrives before its message is lost: `editMessage` and `revokeMessage` return null for a message not stored, and the store keeps no tombstone. In the order revoke, original, the revoked message is stored with its text and indexed. Ingest must hold such an event until its message arrives in the same map, or record it. Whether WhatsApp's history delivers a revoke before its original is not verified.
   - `waTimestampMs` passes a far-future time through: a value already in milliseconds becomes the year 55840, and the id is clamped while `ts` keeps the value, so that chat's `last_message_at` sorts first for good. Cap it at the receive time plus a margin. A plain `{ low, high, unsigned }` object without `toNumber` throws; Baileys' exported `toNumber` handles it.
@@ -725,8 +726,8 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - **Real billed duration and rows per day**, including whether FTS5 shadow rows bill (PR 5 counted them: 1.15 an entry) and whether outbound WebSocket frames bill as requests. PR 7a measures them.
 - **What the service sees when a daily allowance runs out**, and whether auth state survives a failed write. The budget stop exists so this never happens.
 - **Storage per object**: 1 GB or 10 GB. The plan assumes 1 GB.
-- **Whether the edge's `Buffer.prototype.utf8Write` has local workerd's bug**, which breaks protobuf encoding of a string of 40 characters or more. `protobufLongString` in `GET /internal/handshake` answers it on a Preview; PR 6 acts on the answer.
-- Also open, each in its section: which form `remoteJidAlt` carries on self-sent stanzas, whether the phone sends `markChatAsRead`, the QR page's gateway CPU on the edge after the `Account` took over drawing the QR, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
+- **Baileys sending a text of 40 characters or more from the edge.** The edge's protobuf encoder fails on such a string without `src/wa/buffer-shim.ts` (**measured** on a Preview, 2026-12-14, `protobufLongString`). PR 6 installs the shim, and PR 9 proves a long send.
+- Also open, each in its section: which form `remoteJidAlt` carries on self-sent stanzas, whether the phone sends `markChatAsRead`, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
 
 ## How this plan changed
 
