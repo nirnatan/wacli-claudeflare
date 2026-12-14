@@ -87,7 +87,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
-		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
+		if (!this.sync.scheduleTrusted()) await this.sync.ensureScheduled() // a request repairs an alarm that could not be set, and a read does not wait for the alarm API when a check found it right in the last minute
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
