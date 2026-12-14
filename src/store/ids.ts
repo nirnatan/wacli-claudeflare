@@ -56,7 +56,7 @@ export interface ChatCursor {
 
 export const chatCursor = {
 	encode: ({ lastMessageAt, id }: ChatCursor): string => encodeCursor('c', lastMessageAt, id),
-	decode(text: string): ChatCursor | null {
+	decode: (text: string): ChatCursor | null => {
 		const key = decodeCursor('c', 2, text) as [number, number] | null // decodeCursor checked the arity
 		return key === null ? null : { lastMessageAt: key[0], id: key[1] as ChatId }
 	},
@@ -64,7 +64,7 @@ export const chatCursor = {
 
 const idCursor = <Id extends number>(tag: Tag) => ({
 	encode: (id: Id): string => encodeCursor(tag, id),
-	decode(text: string): Id | null {
+	decode: (text: string): Id | null => {
 		const key = decodeCursor(tag, 1, text) as [number] | null // decodeCursor checked the arity
 		return key === null ? null : (key[0] as Id)
 	},

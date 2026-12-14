@@ -16,6 +16,10 @@ describe('clip', () => {
 })
 
 describe('excerptOf', () => {
+	it('has nothing to cut in a message with no text', () => {
+		expect(excerptOf(null, ['lorem'])).toEqual({ text: null, isExcerpt: false })
+	})
+
 	it('keeps a text of the excerpt length whole', () => {
 		const text = filler(EXCERPT_LENGTH)
 		expect(excerptOf(text, ['lorem'])).toEqual({ text, isExcerpt: false })

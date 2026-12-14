@@ -31,8 +31,8 @@ const cut = (text: string, start: number, end: number): string => {
 export const clip = (text: string, length: number): string => (text.length <= length ? text : `${cut(text, 0, length)}…`)
 
 /** A text of at most `EXCERPT_LENGTH` characters whole; a longer one cut to that length, starting just before the first of the words it holds, and marked with an ellipsis at each cut end. */
-export function excerptOf(text: string, words: readonly string[]): { text: string; isExcerpt: boolean } {
-	if (text.length <= EXCERPT_LENGTH) return { text, isExcerpt: false }
+export function excerptOf<Text extends string | null>(text: Text, words: readonly string[]): { text: Text | string; isExcerpt: boolean } {
+	if (text === null || text.length <= EXCERPT_LENGTH) return { text, isExcerpt: false }
 	const lower = text.toLowerCase()
 	const found = lower.length === text.length ? words.flatMap((word) => lower.indexOf(word.toLowerCase())).filter((at) => at >= 0) : [] // indices only line up when lowercasing kept the length
 	const start = found.length === 0 ? 0 : Math.max(Math.min(...found) - EXCERPT_LEAD, 0)
@@ -82,71 +82,60 @@ function quotedRows(sql: Sql, rows: readonly MessageRow[]): Map<string, MessageR
 	return found
 }
 
-export interface Resolved {
-	views: MessageView[]
-	names: NameOf
-	chats: ReadonlyMap<ChatId, ChatRow>
-}
-
 /**
- * The views of a page of messages. The names of every sender, quoted sender and reactor, and of the chats' other sides, come from one
- * contact lookup for the page; the quoted messages from one statement for each chat that has any.
+ * What a page of messages needs to build its views. The names of every sender, quoted sender and reactor, and of the chats' other sides,
+ * come from one contact lookup for the page; the quoted messages from one statement for each chat that has any.
  */
-export function messageViews(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatRow[]): Resolved {
+function resolve(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatRow[]): Resolution & { quoted: ReadonlyMap<string, MessageRow> } {
 	const chats = new Map(chatRows.map((chat) => [chat.id, chat]))
 	const quoted = quotedRows(sql, rows)
 	const jids = [...rows, ...quoted.values()].flatMap((row) => (row.reactions ?? []).map((reaction) => reactorJid(reaction.key)).concat(row.senderJid))
-	const names = namesOf(sql, jids.concat(chatJids(chatRows)))
-	const resolution: Resolution = { chats, names }
-	const quotedView = (row: MessageRow): QuotedView | null => {
-		if (row.quotedWaId === null) return null
-		const target = quoted.get(quoteKey(row.chatId, row.quotedWaId))
-		return target ? { id: messageKey(target.id), text: target.text === null ? null : clip(target.text, QUOTE_LENGTH), from: personOf(target, resolution) } : { id: null, text: null, from: null }
-	}
-	const views = rows.map(
-		(row): MessageView => ({
-			id: messageKey(row.id),
-			chat: chatKey(row.chatId),
-			time: row.ts,
-			from: personOf(row, resolution),
-			kind: row.kind,
-			text: row.text,
-			editedAt: row.editedAt,
-			revokedAt: row.revokedAt,
-			media: mediaOf(row),
-			quoted: quotedView(row),
-			reactions: reactionsOf(row, resolution),
-		}),
-	)
-	return { views, names, chats }
+	return { chats, quoted, names: namesOf(sql, jids.concat(chatJids(chatRows))) }
 }
 
-/** Messages that leave their chat's page, so each says which chat it is in. */
-export function messagesInChats(sql: Sql, rows: readonly MessageRow[]): MessageInChat[] {
-	const { views, names, chats } = messageViews(sql, rows, getChats(sql, [...new Set(rows.map((row) => row.chatId))]))
-	return views.map((view, at) => {
-		const chat = chats.get((rows[at] as MessageRow).chatId) // the row at the same position
-		return Object.assign(view, { chatName: chat ? chatNameOf(chat, names) : null }) // the view is this call's own
-	})
+type Resolved = ReturnType<typeof resolve>
+
+function quotedView(row: MessageRow, resolved: Resolved): QuotedView | null {
+	if (row.quotedWaId === null) return null
+	const target = resolved.quoted.get(quoteKey(row.chatId, row.quotedWaId))
+	return target ? { id: messageKey(target.id), text: target.text === null ? null : clip(target.text, QUOTE_LENGTH), from: personOf(target, resolved) } : { id: null, text: null, from: null }
 }
 
-/** Hits whose text is cut to an excerpt around the first of the query's words when it is long. */
-export function searchHits(sql: Sql, rows: readonly MessageRow[], query: string): SearchHit[] {
-	const words = wordsOf(query)
-	return messagesInChats(sql, rows).map((message) => {
-		const { text, isExcerpt } = excerptOf(message.text as string, words) // only a message with text is indexed, so a hit has some
-		return Object.assign(message, { text, isExcerpt }) // the message is this call's own
-	})
+const messageView = (row: MessageRow, resolved: Resolved): MessageView => ({
+	id: messageKey(row.id),
+	chat: chatKey(row.chatId),
+	time: row.ts,
+	from: personOf(row, resolved),
+	kind: row.kind,
+	text: row.text,
+	editedAt: row.editedAt,
+	revokedAt: row.revokedAt,
+	media: mediaOf(row),
+	quoted: quotedView(row, resolved),
+	reactions: reactionsOf(row, resolved),
+})
+
+/** A message away from its chat's page: it says which chat it is in. */
+function inChat(row: MessageRow, resolved: Resolved): MessageInChat {
+	const chat = resolved.chats.get(row.chatId)
+	return { ...messageView(row, resolved), chatName: chat ? chatNameOf(chat, resolved.names) : null }
 }
+
+const resolveInChats = (sql: Sql, rows: readonly MessageRow[]): Resolved => resolve(sql, rows, getChats(sql, [...new Set(rows.map((row) => row.chatId))]))
+
+export const messageInChat = (sql: Sql, row: MessageRow): MessageInChat => inChat(row, resolveInChats(sql, [row]))
 
 /** A chat's page of messages, newest first, with the chat itself named by the same contact lookup. */
 export function messagePage(sql: Sql, chat: ChatRow, after: MessageId | null, limit: number): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
 	const page = listMessages(sql, { chatId: chat.id, after, limit })
-	const { views, names } = messageViews(sql, page.items, [chat])
-	return { chat: chatView(chat, names), items: views, nextCursor: page.nextCursor }
+	const resolved = resolve(sql, page.items, [chat])
+	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => messageView(row, resolved)), nextCursor: page.nextCursor }
 }
 
+/** Hits whose text is cut to an excerpt around the first of the query's words when it is long. */
 export function searchPage(sql: Sql, request: SearchRequest): { items: SearchHit[]; nextCursor: string | null } {
 	const page = searchMessages(sql, request)
-	return { items: searchHits(sql, page.items, request.query), nextCursor: page.nextCursor }
+	const resolved = resolveInChats(sql, page.items)
+	const words = wordsOf(request.query)
+	return { items: page.items.map((row) => ({ ...inChat(row, resolved), ...excerptOf(row.text, words) })), nextCursor: page.nextCursor }
 }

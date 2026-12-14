@@ -97,24 +97,26 @@ export interface ContactView {
 	verifiedName: string | null
 }
 
-/** `syncedAt` is the time of the last successful sync, so a caller can tell how stale the data is; null before the first one. */
 export interface Listed<T> {
 	items: T[]
 	nextCursor: string | null // pass it back as `cursor` for the next page; null on the last page
-	syncedAt: Millis | null
 }
 
 export interface One<T> {
 	item: T
+}
+
+/** What every read result carries besides its own fields: the time of the last successful sync, so a caller can tell how stale the data is; null before the first one. */
+export interface Synced {
 	syncedAt: Millis | null
 }
 
+/** What each read command returns; `defineRead` adds `Synced` to every one. */
 export type ChatsListResult = Listed<ChatView>
 export type ChatsGetResult = One<ChatDetail>
 export interface ChatsLookupResult {
 	items: ChatView[] // the one-to-one chats held under the number or under the LID the contact has for it, newest activity first; empty when there is none
 	contact: ContactView | null
-	syncedAt: Millis | null
 }
 export type MessagesListResult = Listed<MessageView> & { chat: ChatView }
 export type MessagesSearchResult = Listed<SearchHit>
