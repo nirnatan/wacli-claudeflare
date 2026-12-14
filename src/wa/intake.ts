@@ -1,12 +1,12 @@
-import { proto } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap } from 'baileys'
+import { getAllBinaryNodeChildren, proto } from 'baileys'
+import type { BaileysEventMap, BinaryNode, MessageUpsertType } from 'baileys'
 import type { Sql } from '../db/sql'
 import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
 import type { IngestEvents, IngestResult } from '../ingest/types'
 import { tapEmitted } from './emitted'
-import type { SocketHooks } from './connection'
-import type { WaSocket } from './socket-options'
+import type { SocketContext, SocketHooks } from './connection'
+import type { LoggerTally, WaSocket } from './socket-options'
 
 /** What the maps of one socket added up to: ingest's counters, and the messages Baileys could not decrypt. */
 export type SyncCounters = IngestResult & {
@@ -57,6 +57,33 @@ export type MapEventName = keyof BaileysEventMap | 'other'
 
 const mapEventName = (key: string): MapEventName => (Object.hasOwn(MAP_EVENT_NAMES, key) ? (key as keyof BaileysEventMap) : 'other')
 
+/** The `ib` children Baileys 7.0.0-rc14 handles (`Socket/socket.js`, `Socket/chats.js`). Anything else counts as `other`. */
+const IB_TAGS = ['offline_preview', 'offline', 'dirty', 'edge_routing', 'downgrade_webclient'] as const
+
+export type IbTag = (typeof IB_TAGS)[number] | 'other'
+
+const ibTag = (tag: string): IbTag => IB_TAGS.find((known) => known === tag) ?? 'other'
+
+const COUNTED_ATTRS: ReadonlySet<IbTag> = new Set(['offline_preview', 'offline'])
+const ATTR_NAME = /^[a-z_]{1,32}$/ // no digit, no `@`: a JID or a phone number cannot be a key
+
+/** The attributes of a stanza that read as numbers: counts and times. Anything else, a JID included, is dropped. */
+const numericAttrs = (attrs: BinaryNode['attrs']): Record<string, number> =>
+	Object.fromEntries(
+		Object.entries(attrs)
+			.filter(([name, value]) => ATTR_NAME.test(name) && value.trim() !== '' && Number.isFinite(Number(value)))
+			.slice(0, 8)
+			.map(([name, value]) => [name, Number(value)]),
+	)
+
+/** The `ib` stanzas that carried one child tag. */
+export interface IbSeen {
+	count: number
+	firstMs: number // the first one, from the socket's open; negative when it came before
+	notFirst: number // stanzas that carried it after another child: Baileys dispatches `CB:ib,,<tag>` on the first child only, so its handler never ran for these
+	attrs?: Record<string, number> // `offline_preview` and `offline` only: the first one's numeric attributes
+}
+
 /** What decided when a run stopped, for its `sync` line: the signals `activityAt` is made of, and what the maps carried. Read before the final flush. */
 export interface DrainReport {
 	flagMs: number | null // from the socket's open to `receivedPendingNotifications`; null when it never arrived
@@ -65,7 +92,12 @@ export interface DrainReport {
 	lastBufferingMs: number | null // how long before the read a tick last saw Baileys buffering; null when none did
 	buffering: boolean // what `ev.isBuffering()` read
 	mapEvents: Partial<Record<MapEventName, number>> // how many maps carried each event
+	upserts: Partial<Record<MessageUpsertType | 'other', number>> // `messages.upsert` maps by type: `append` for a stanza WhatsApp marked offline, `notify` for a live one
+	ib: Partial<Record<IbTag, IbSeen>> // the `ib` stanzas WhatsApp sent, by child tag; the flag comes only from an `offline` child that leads its stanza
+	logger: LoggerTally // `dependency` lines Baileys' logger wrote for this socket, and how many the cap held back
 }
+
+type IbRecord = Omit<IbSeen, 'firstMs'> & { firstAt: number }
 
 const { CIPHERTEXT } = proto.WebMessageInfo.StubType
 
@@ -81,6 +113,11 @@ export const countUndecrypted = (map: IngestEvents): number => {
 
 const since = (now: number, at: number | null): number | null => (at === null ? null : now - at)
 
+const upsertType = (map: IngestEvents): MessageUpsertType | 'other' | undefined => {
+	const type = map['messages.upsert']?.type // Baileys' consolidated maps are plain objects
+	return type === undefined || type === 'append' || type === 'notify' ? type : 'other'
+}
+
 /**
  * Everything one socket needs so that what it receives is stored: the tap, and a handler that writes each map `ev.process` hands over. A connection
  * that receives without one acknowledges messages to WhatsApp and then drops them. The handler is synchronous, so a `flush()` returns after ingest
@@ -95,14 +132,19 @@ export class Intake implements SocketHooks {
 	readonly #createdAt = Date.now()
 	readonly #socket: WaSocket
 	readonly #onChange: () => void
+	readonly #logged: LoggerTally
 	#maps = 0
 	readonly #mapEvents: Partial<Record<MapEventName, number>> = {}
+	readonly #upserts: Partial<Record<MessageUpsertType | 'other', number>> = {}
+	readonly #ib: Partial<Record<IbTag, IbRecord>> = {}
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
-	constructor(socket: WaSocket, creds: AuthenticationCreds, sql: Sql, onChange: () => void) {
+	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void) {
 		const emitted = tapEmitted(socket.ev)
 		this.#socket = socket
 		this.#onChange = onChange
+		this.#logged = logged
+		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
 		socket.ev.process((map) => { // Baileys' `end()` removes it when it destroys the buffer, so what it emits while it closes is stored
 			const result = ingest(sql, map, {
 				receivedAt: Date.now(),
@@ -156,11 +198,28 @@ export class Intake implements SocketHooks {
 			lastBufferingMs: since(now, this.bufferingAt),
 			buffering: this.#socket.ev.isBuffering(),
 			mapEvents: { ...this.#mapEvents },
+			upserts: { ...this.#upserts },
+			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),
+			logger: { ...this.#logged },
 		}
+	}
+
+	/** Runs inside Baileys' frame decoder, so it must never throw: a throw there would drop the rest of the frames in that chunk. */
+	#seeIb(node: BinaryNode): void {
+		try {
+			const children = getAllBinaryNodeChildren(node)
+			for (const [position, child] of (children.length > 0 ? children : [{ tag: '', attrs: {} }]).entries()) {
+				const tag = ibTag(child.tag)
+				const seen = this.#ib[tag] ?? { count: 0, firstAt: Date.now(), notFirst: 0, ...(COUNTED_ATTRS.has(tag) ? { attrs: numericAttrs(child.attrs) } : {}) }
+				this.#ib[tag] = { ...seen, count: seen.count + 1, notFirst: seen.notFirst + (position > 0 ? 1 : 0) }
+			}
+		} catch {} // what it cannot read it leaves uncounted
 	}
 
 	#count(map: IngestEvents): void {
 		this.#maps++
+		const type = upsertType(map)
+		if (type) this.#upserts[type] = (this.#upserts[type] ?? 0) + 1
 		for (const key of Object.keys(map)) {
 			const name = mapEventName(key)
 			this.#mapEvents[name] = (this.#mapEvents[name] ?? 0) + 1

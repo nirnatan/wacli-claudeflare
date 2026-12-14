@@ -6,7 +6,7 @@ import { ingest } from '../../../src/ingest/ingest'
 import type { IngestEvents, IngestOptions, IngestResult } from '../../../src/ingest/types'
 import { AuthStore } from '../../../src/wa/auth-store'
 import { tapEmitted } from '../../../src/wa/emitted'
-import { silentLogger } from '../../../src/wa/socket-options'
+import { silentLogger } from '../../silent-logger'
 
 /** Test numbers only: the 555 range and a made-up LID. */
 export const ME = '15559990000@s.whatsapp.net'

@@ -2,7 +2,7 @@ import { makeEventBuffer, proto } from 'baileys'
 import type { BaileysEventMap, WAMessage } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import { tapEmitted } from '../src/wa/emitted'
-import { silentLogger } from '../src/wa/socket-options'
+import { silentLogger } from './silent-logger'
 
 const T0 = 1_765_584_000
 const message = (id: string, at: number): WAMessage => proto.WebMessageInfo.fromObject({ key: { remoteJid: '15550001111@s.whatsapp.net', id }, messageTimestamp: T0 + at, message: { conversation: 'x' } }) as WAMessage

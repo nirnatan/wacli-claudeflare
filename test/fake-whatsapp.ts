@@ -1,8 +1,9 @@
+import { EventEmitter } from 'node:events'
 import { DisconnectReason, makeEventBuffer } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, WAMessage } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
-import { silentLogger } from '../src/wa/socket-options'
-import type { CreateSocket, WaSocket } from '../src/wa/socket-options'
+import { socketLogger } from '../src/wa/socket-options'
+import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
@@ -20,7 +21,10 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
  */
 export class FakeSocket implements WaSocket {
-	readonly ev = makeEventBuffer(silentLogger)
+	readonly logged: LoggerTally = { written: 0, dropped: 0 }
+	readonly logger = socketLogger(this.logged) // the logger the service gives Baileys: a test calls it as Baileys' socket code would
+	readonly ev = makeEventBuffer(this.logger) // so the buffer's own warnings are real lines
+	readonly ws = new EventEmitter() // Baileys' frame emitter: only the `CB:ib` the service listens to is played
 	readonly calls: string[] = []
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
@@ -98,8 +102,14 @@ export class FakeSocket implements WaSocket {
 		this.ev.emit(event, data)
 	}
 
-	/** The server has sent the whole queue: `CB:ib,,offline` flushes, then announces `receivedPendingNotifications` (`Socket/socket.js` about 832-840). */
-	queueSent(): void {
+	/** An `ib` stanza with these children, as Baileys' frame decoder emits it after its own handlers. */
+	ib(...children: BinaryNode[]): void {
+		this.ws.emit('CB:ib', { tag: 'ib', attrs: { from: 's.whatsapp.net' }, content: children })
+	}
+
+	/** The server has sent the whole queue: `CB:ib,,offline` flushes, then announces `receivedPendingNotifications` (`Socket/socket.js` about 832-840). Production never saw it (2026-12-14). */
+	queueSent(count = 0): void {
+		this.ib({ tag: 'offline', attrs: { count: String(count) } })
 		this.ev.flush()
 		this.ev.emit('connection.update', { receivedPendingNotifications: true })
 	}
@@ -137,7 +147,7 @@ export class FakeWhatsApp {
 		signal.throwIfAborted()
 		const socket = new FakeSocket(creds)
 		this.sockets.push(socket)
-		return { ok: true, socket, version: [2, 3000, 1] }
+		return { ok: true, socket, version: [2, 3000, 1], logged: socket.logged }
 	}
 
 	get last(): FakeSocket {
