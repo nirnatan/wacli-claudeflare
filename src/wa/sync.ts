@@ -130,6 +130,7 @@ export class SyncRunner implements SyncPort {
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
 	#active: Active | undefined
+	#overdueFrom: number | null = null // the `next_sync_at` that `alarmAt` moved forward because it had passed: a run is late from it, not from the moved time
 	#looking = false
 	#scheduling: Promise<unknown> = Promise.resolve()
 
@@ -153,7 +154,8 @@ export class SyncRunner implements SyncPort {
 		const { kind } = this.#deps.session.state
 		if (kind !== 'paired') return Promise.resolve(this.#refuse(trigger, NOT_PAIRED[kind]))
 		const now = Date.now()
-		const due = this.#state.nextSyncAt
+		const due = this.#overdueFrom ?? this.#state.nextSyncAt
+		this.#overdueFrom = null
 		const run: Active = {
 			trigger,
 			startedAt: now,
@@ -213,13 +215,19 @@ export class SyncRunner implements SyncPort {
 			const alarm = await sql.getAlarm()
 			const state = this.#state // read after the await, so a run that started meanwhile keeps its record
 			if (session.state.kind !== 'paired') {
+				this.#overdueFrom = null
 				if (alarm !== null) await sql.deleteAlarm()
 				if (state.nextSyncAt !== null) this.#keep({ ...state, nextSyncAt: null })
 				return true
 			}
-			const due = alarmAt(state, Date.now(), interval.ms)
+			const now = Date.now()
+			if (alarm !== null && alarm <= now && alarm === state.nextSyncAt) return true // due and not yet delivered: Cloudflare fires it. Inside `alarm()` `getAlarm()` reads null
+			const due = alarmAt(state, now, interval.ms)
 			if (alarm !== due) await sql.setAlarm(due)
-			if (due !== state.nextSyncAt) this.#keep({ ...state, nextSyncAt: due })
+			if (due !== state.nextSyncAt) {
+				this.#overdueFrom = state.nextSyncAt // past, or null for a first schedule
+				this.#keep({ ...state, nextSyncAt: due })
+			}
 			return true
 		} catch (err) {
 			log(alarmLine(this.#deps.account, Date.now() - startedAt, describeError(err)))

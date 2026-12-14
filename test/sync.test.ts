@@ -1,11 +1,17 @@
+import { env } from 'cloudflare:workers'
+import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import { DisconnectReason, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
-import { captureLogs, flush, JID } from './helpers'
+import { FakeWhatsApp } from './fake-whatsapp'
+import { captureLogs, flush, JID, seedPaired } from './helpers'
 import { inAccount, io, openQueue, settle, startRun, stored } from './sync-helpers'
+import type { Harness } from './sync-helpers'
+import { Sql } from '../src/db/sql'
+import type { Account } from '../src/gateway'
 
 const INTERVAL = 15 * 60_000
 
@@ -517,6 +523,27 @@ describe('the schedule', () => {
 			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 		}))
 
+	it('leaves an alarm that is due and not yet delivered: a request in that window writes nothing and the alarm fires at its time', () =>
+		inAccount('sched-due', async (h) => {
+			const lines = captureLogs()
+			const due = h.state().nextSyncAt!
+			vi.setSystemTime(due + 1_000)
+			const rows = h.account.sync.status().budget.rows
+			expect(await h.account.execute('auth.status', {})).toMatchObject({ ok: true })
+			expect(h.account.sync.status().budget.rows).toBe(rows)
+			expect(h.state().nextSyncAt).toBe(due)
+			expect(await h.storage.getAlarm()).toBe(due)
+			const fired = h.account.alarm()
+			await flush()
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await fired
+			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', run: 'ok', lateMs: 1_000 })
+			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+			expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
+		}))
+
 	it('says so in an alarm line when the alarm cannot be set, and sets it on the next request', () =>
 		inAccount('sched-fail', async (h) => {
 			const lines = captureLogs()
@@ -541,6 +568,7 @@ describe('the alarm', () => {
 			const waits: number[] = []
 			for (let fire = 0; fire < 3; fire++) {
 				vi.setSystemTime(Math.max(Date.now(), (await h.storage.getAlarm()) ?? 0) + 1_000)
+				await h.account.execute('auth.status', {}) // a request between the due time and the fire leaves the alarm alone
 				const firedAt = Date.now()
 				await h.account.alarm()
 				waits.push(((await h.storage.getAlarm()) ?? 0) - firedAt)
@@ -609,6 +637,56 @@ describe('the alarm', () => {
 			await settle(3_000)
 			await Promise.all([command, fired])
 			expect(h.wa.sockets).toHaveLength(1)
+		}))
+})
+
+describe('an object woken by its alarm', () => {
+	/** A paired account whose `next_sync_at` passed 90 s ago, and a fresh object whose constructor reads the alarm as `alarm`: the due one it was woken for, or null. */
+	async function wake(name: string, alarm: (due: number) => number | null, body: (h: Harness, due: number) => Promise<void>): Promise<void> {
+		vi.useRealTimers()
+		const due = Date.now() - 90_000
+		await seedPaired(name)
+		await runInDurableObject(env.ACCOUNT.getByName(name), async (instance: Account, state) => {
+			await instance.ready // its own schedule would write over the row
+			new SyncStateStore(new Sql(state.storage)).save({ ...INITIAL_SYNC_STATE, nextSyncAt: due, lastAttemptAt: due - INTERVAL, lastOutcome: 'ok' })
+		})
+		await abortAllDurableObjects()
+		vi.spyOn(Sql.prototype, 'getAlarm').mockResolvedValueOnce(alarm(due))
+		await runInDurableObject(env.ACCOUNT.getByName(name), async (account: Account, state) => {
+			const wa = new FakeWhatsApp()
+			account.createSocket = wa.createSocket
+			await account.ready
+			vi.useFakeTimers()
+			const sql = new Sql(state.storage)
+			await body({ account, wa, sql, storage: state.storage, state: () => new SyncStateStore(sql).load() }, due)
+		})
+	}
+
+	const fireAlarm = async (h: Harness) => {
+		const lines = captureLogs()
+		const firedAt = Date.now()
+		const fired = h.account.alarm()
+		await flush()
+		await openQueue(h)
+		h.wa.last.queueSent()
+		await settle(3_000)
+		await fired
+		return { firedAt, line: lines.find((l) => l.kind === 'sync') }
+	}
+
+	it('leaves the due alarm alone in the constructor, and measures lateMs from next_sync_at', () =>
+		wake('wake-pending', (due) => due, async (h, due) => {
+			expect(h.state().nextSyncAt).toBe(due)
+			const { firedAt, line } = await fireAlarm(h)
+			expect(line).toMatchObject({ trigger: 'alarm', run: 'ok', lateMs: firedAt - due })
+		}))
+
+	it('measures lateMs from the due time even when the constructor, reading no alarm, moved it forward', () =>
+		wake('wake-null', () => null, async (h, due) => {
+			expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
+			const { firedAt, line } = await fireAlarm(h)
+			expect(line).toMatchObject({ trigger: 'alarm', run: 'ok', lateMs: firedAt - due })
+			expect(firedAt - due).toBeGreaterThanOrEqual(90_000)
 		}))
 })
 
