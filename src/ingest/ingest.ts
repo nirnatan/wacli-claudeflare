@@ -57,6 +57,8 @@ export const ingest = (sql: Sql, events: IngestEvents, options: IngestOptions): 
 		each(map['chats.delete'], (id) => removeChat(run, id))
 		run.flush()
 	})
+	run.result.splitChats = run.splitChats.size
+	run.result.splitContacts = run.splitContacts.size
 	run.result.rowsWritten = run.rowsSpent()
 	return run.result
 }

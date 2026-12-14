@@ -12,7 +12,7 @@ export const upsertContactItem = (run: Run, contact: Partial<Contact>): void => 
 	const names = { savedName: contact.name || undefined, pushName: contact.notify || undefined, verifiedName: contact.verifiedName || undefined }
 	if (jids.length === 0 || !(names.savedName || names.pushName || names.verifiedName)) return run.skip()
 	const { row, split } = upsertContact(run.sql, { jids, ...names }, run.now)
-	if (split) run.markSplitContact(row.id)
+	if (split) run.splitContacts.add(row.id)
 	const [lid, pn] = [jids.find((jid) => isLidUser(jid)), jids.find((jid) => isPnUser(jid))]
 	if (lid && pn) run.map(lid, pn)
 }
@@ -21,7 +21,7 @@ export const upsertContactItem = (run: Run, contact: Partial<Contact>): void => 
 export const applyMapping = (run: Run, { lid, pn }: { lid: string; pn: string }): void => {
 	if (!run.map(lid, pn)) return run.skip()
 	const chat = fillChatJids(run.sql, { lid, pn }, run.now)
-	if (chat?.split) run.markSplitChat(chat.row.id)
+	if (chat?.split) run.splitChats.add(chat.row.id)
 	const contact = fillContactJids(run.sql, { lid, pn }, run.now)
-	if (contact?.split) run.markSplitContact(contact.row.id)
+	if (contact?.split) run.splitContacts.add(contact.row.id)
 }

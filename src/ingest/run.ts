@@ -40,8 +40,8 @@ export class Run {
 	readonly #pending = new Map<ChatId, Pending>()
 	readonly #pnOfLid = new Map<string, string>()
 	readonly #lidOfPn = new Map<string, string>()
-	readonly #splitChats = new Set<number>()
-	readonly #splitContacts = new Set<number>()
+	readonly splitChats = new Set<number>() // rows, so a chat that many items name is counted once
+	readonly splitContacts = new Set<number>()
 	readonly #start: number
 	readonly me: ReadonlySet<string>
 
@@ -122,29 +122,15 @@ export class Run {
 	/** The stored chat of these JIDs, or null. */
 	find(jids: readonly string[]): ChatRow | null {
 		const found = findChat(this.sql, jids)
-		if (found?.split) this.#markSplit(this.#splitChats, found.row.id)
+		if (found?.split) this.splitChats.add(found.row.id)
 		return found?.row ?? null
 	}
 
 	/** The chat of these JIDs, created when missing. */
 	ensure(jids: readonly string[]): ChatRow {
 		const { row, split } = ensureChat(this.sql, jids, this.now)
-		if (split) this.#markSplit(this.#splitChats, row.id)
+		if (split) this.splitChats.add(row.id)
 		return row
-	}
-
-	markSplitContact(id: number): void {
-		this.#markSplit(this.#splitContacts, id)
-	}
-
-	markSplitChat(id: number): void {
-		this.#markSplit(this.#splitChats, id)
-	}
-
-	#markSplit(seen: Set<number>, id: number): void {
-		seen.add(id)
-		this.result.splitChats = this.#splitChats.size
-		this.result.splitContacts = this.#splitContacts.size
 	}
 
 	/** The chat's update for this call. */
