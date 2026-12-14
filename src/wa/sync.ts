@@ -6,7 +6,7 @@ import type { RowsBudget } from './budget'
 import type { ConnectionEnded, SocketContext } from './connection'
 import { describeError } from './errors'
 import { EMPTY_COUNTERS, Intake } from './intake'
-import type { SyncCounters } from './intake'
+import type { DrainReport, SyncCounters } from './intake'
 import type { Session } from './session'
 import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
@@ -252,7 +252,7 @@ export class SyncRunner implements SyncPort {
 		return applyRun(prev, end, { now, intervalMs: this.#deps.interval.ms, newestMessageAt, budget: this.#meter.charge(now) })
 	}
 
-	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, lateMs }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; lateMs?: number }): SyncLogged {
+	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, lateMs, drain }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; lateMs?: number; drain?: DrainReport }): SyncLogged {
 		const { budget, interval } = this.#deps
 		return {
 			trigger,
@@ -262,6 +262,7 @@ export class SyncRunner implements SyncPort {
 			...(lateMs === undefined ? {} : { lateMs }),
 			error: state.lastError ?? undefined,
 			counters,
+			...(drain ? { drain } : {}),
 			consecutiveFailures: state.consecutiveFailures,
 			budgetRows: state.budgetRows,
 			budgetLimit: budget.limit,
@@ -317,7 +318,6 @@ export class SyncRunner implements SyncPort {
 		const now = Date.now()
 		if (intake.flagAt !== null) stage.phase = 'settling'
 		const buffering = intake.writeHeld()
-		if (buffering) intake.activityAt = now
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
 		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
@@ -331,6 +331,7 @@ export class SyncRunner implements SyncPort {
 		if (stage.phase === 'done') return
 		run.stage = { phase: 'done' }
 		const intake = stage.phase === 'connecting' ? undefined : stage.intake
+		const drain = intake?.drain(Date.now()) // before the final flush, which would make every run's last map its own
 		if (stage.phase !== 'connecting') {
 			clearTimeout(stage.timer)
 			this.#deps.session.concludeRun(stage.intake)
@@ -348,7 +349,7 @@ export class SyncRunner implements SyncPort {
 		}
 		const durationMs = now - run.startedAt
 		const ended = recorded.kind === 'stopped' ? recorded.stop : undefined
-		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs })))
+		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain })))
 		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
 		await this.ensureScheduled()
 		run.result.resolve(

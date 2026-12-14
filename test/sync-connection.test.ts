@@ -17,7 +17,7 @@ afterEach(() => {
 	vi.useRealTimers()
 })
 
-const hooks = () => ({ flag: vi.fn(), beforeEnd: vi.fn() }) satisfies SocketHooks
+const hooks = () => ({ open: vi.fn(), flag: vi.fn(), beforeEnd: vi.fn() }) satisfies SocketHooks
 type Hooks = ReturnType<typeof hooks>
 
 const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn> }) => Promise<T>) =>

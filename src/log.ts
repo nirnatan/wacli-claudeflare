@@ -4,7 +4,7 @@ import type { SessionErrorCode } from './wa/errors'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import type { PairingEnded, SessionReport } from './wa/session'
-import type { SyncCounters } from './wa/intake'
+import type { DrainReport, SyncCounters } from './wa/intake'
 import type { RunStop } from './wa/sync-run'
 import type { SyncErrorCode, SyncOutcome, SyncTrigger } from './wa/sync-state'
 
@@ -43,7 +43,7 @@ interface Fields {
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	protobuf: { account: string }
-	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; lateMs?: number; counters: SyncCounters; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true }
+	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; lateMs?: number; counters: SyncCounters; drain?: DrainReport; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true }
 	alarm: { account: string; durationMs: number }
 	unexpected: { surface: Surface }
 	dependency: { method: Level }
@@ -124,6 +124,7 @@ export interface SyncLogged {
 	lateMs?: number // how long after `next_sync_at` the alarm that started the run fired
 	error?: { code: SyncErrorCode; message: string } // why the run did not end ok, as `sync_state` records it
 	counters: SyncCounters
+	drain?: DrainReport // what decided when an opened run stopped; absent when it never opened
 	consecutiveFailures: number
 	budgetRows: number
 	budgetLimit: number
@@ -140,7 +141,7 @@ function syncFailure({ run, error, counters }: SyncLogged): Failure<FailureCodes
 }
 
 export const syncLine = (account: string, logged: SyncLogged): LogLine => {
-	const { trigger, run, durationMs, ended, lateMs, counters, consecutiveFailures, budgetRows, budgetLimit, budgetFallback, intervalFallback } = logged
+	const { trigger, run, durationMs, ended, lateMs, counters, drain, consecutiveFailures, budgetRows, budgetLimit, budgetFallback, intervalFallback } = logged
 	return {
 		kind: 'sync',
 		trigger,
@@ -150,6 +151,7 @@ export const syncLine = (account: string, logged: SyncLogged): LogLine => {
 		...(ended ? { ended } : {}),
 		...(lateMs === undefined ? {} : { lateMs }),
 		counters,
+		...(drain ? { drain } : {}),
 		consecutiveFailures,
 		budgetRows,
 		budgetLimit,
