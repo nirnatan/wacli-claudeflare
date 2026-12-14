@@ -8,7 +8,7 @@ import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN, BOB, GROUP } from './fixtures/events'
 import { fail } from './fake-whatsapp'
 import { captureLogs, flush } from './helpers'
-import { inAccount, openQueue, pastCooldown, settle, startRun } from './sync-helpers'
+import { inAccount, openQueue, pastCooldown, ran, settle, startRun } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 import { ALL_SCOPES } from '../src/scopes'
 
@@ -233,7 +233,7 @@ describe('the group query of a run', () => {
 				await settle(3 * GROUP_QUERY.holdMs)
 				const report = await run
 				expect(report).toMatchObject({ ok: true, result: { groupFetch: { result: 'ok', count: 2 } } })
-				expect(report.ok && report.result.groupFetch?.ms).toBeGreaterThan(GROUP_QUERY.holdMs)
+				expect(ran(report).groupFetch?.ms).toBeGreaterThan(GROUP_QUERY.holdMs)
 				expect(groupRow(h.sql, GROUP)?.name).toBe('Trip planning')
 				expect(lastOf(h)?.retry).toBeNull()
 			},
@@ -253,7 +253,7 @@ describe('the group query of a run', () => {
 				const report = await run
 				expect(report).toMatchObject({ ok: true, result: { outcome: 'partial', ended: 'deadline', groupFetch: { why: 'first', result: 'timeout' } } })
 				expect(report).not.toHaveProperty('result.groupFetch.count')
-				expect(report.ok && report.result.counters.unknownChats).toBe(0) // no groups.update at all, empty or not
+				expect(ran(report).counters.unknownChats).toBe(0) // no groups.update at all, empty or not
 				expect(lastOf(h)?.retry).toBe('unanswered')
 				await flush()
 				expect(vi.getTimerCount()).toBe(0)

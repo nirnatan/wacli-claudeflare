@@ -1,4 +1,6 @@
 import type { Sql } from '../db/sql'
+import { isoTime } from '../read/time'
+import type { IsoTime } from '../read/types'
 import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
 import { BudgetMeter, RESERVE_ROWS, secondsToReset } from './budget'
@@ -17,8 +19,8 @@ import type { SyncInterval } from './sync-interval'
 import { alarmAt, applyRun, startRun } from './sync-state'
 import type { RecordedEnd, RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
 
-/** What a sync returns to its caller, an agent first: what arrived, and when the next run is. */
-export interface SyncResult {
+/** What a run returns to its caller, an agent first: what arrived, and when the next run is. */
+export interface SyncRan {
 	outcome: 'ok' | 'partial'
 	ended: RunStop
 	joined: boolean // this caller joined a run already in flight
@@ -28,8 +30,16 @@ export interface SyncResult {
 	durationMs: number
 	counters: SyncCounters // what ingest counted, for diagnosis; `rowsWritten` is every row the run wrote, before its final `sync_state` write
 	groupFetch?: GroupFetchReport // present when the run asked WhatsApp for the groups the account is in
-	reusedAgoMs?: number // present when no run was made: this is the last run's result, which ended this long ago (`SYNC_TIMING.commandCooldownMs`)
 }
+
+/** A command within `SYNC_TIMING.commandCooldownMs` of a run a command started and that ended `ok`: nothing ran, and the store is as fresh as that run. */
+export interface SyncHeld {
+	outcome: 'held'
+	lastRunEndedAt: IsoTime
+	retryAfterMs: number // until a command runs again
+}
+
+export type SyncResult = SyncRan | SyncHeld
 
 export interface SyncFailure {
 	code: 'conflict' | 'upstream' | 'timeout' | 'budget' | 'internal'
@@ -38,6 +48,8 @@ export interface SyncFailure {
 }
 
 export type SyncReport = { ok: true; result: SyncResult } | { ok: false; failure: SyncFailure }
+
+type RunReport = { ok: true; result: SyncRan } | { ok: false; failure: SyncFailure }
 
 /** What `GET /status` reports about the schedule: the `sync_state`, the day's budget and the database. */
 export interface SyncStatus {
@@ -86,7 +98,7 @@ interface Active {
 	readonly lateMs: number | undefined // how long after `next_sync_at` the alarm that started it fired
 	readonly rowsAtStart: number
 	readonly before: SyncState // the state when it started, which a failed record of its end is recorded against
-	readonly result: PromiseWithResolvers<SyncReport>
+	readonly result: PromiseWithResolvers<RunReport>
 	stage: Stage
 	holds: Hold[]
 	groups?: GroupQuery
@@ -143,7 +155,7 @@ export class SyncRunner implements SyncPort {
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
 	#active: Active | undefined
-	#lastOk: { readonly endedAt: number; readonly result: SyncResult } | undefined // in memory only: a restarted object runs the next command
+	#commandOkAt: number | undefined // when the last run a command started ended `ok`, until any run ends otherwise; in memory only, so a restarted object runs the next command
 	#overdueFrom: number | null = null // the `next_sync_at` that `alarmAt` moved forward because it had passed: a run is late from it, not from the moved time
 	#looking = false
 	#scheduling: Promise<unknown> = Promise.resolve()
@@ -168,8 +180,8 @@ export class SyncRunner implements SyncPort {
 		const { kind } = this.#deps.session.state
 		if (kind !== 'paired') return Promise.resolve(this.#refuse(trigger, NOT_PAIRED[kind]))
 		const now = Date.now()
-		const recent = this.#lastOk
-		if (trigger === 'command' && recent && now - recent.endedAt < this.timing.commandCooldownMs) return Promise.resolve({ ok: true, result: { ...recent.result, reusedAgoMs: now - recent.endedAt } })
+		const okAt = this.#commandOkAt
+		if (trigger === 'command' && okAt !== undefined && now - okAt < this.timing.commandCooldownMs) return Promise.resolve({ ok: true, result: { outcome: 'held', lastRunEndedAt: isoTime(okAt), retryAfterMs: okAt + this.timing.commandCooldownMs - now } })
 		const due = this.#overdueFrom ?? this.#state.nextSyncAt
 		this.#overdueFrom = null
 		const run: Active = {
@@ -233,7 +245,7 @@ export class SyncRunner implements SyncPort {
 			const state = this.#state // read after the await, so a run that started meanwhile keeps its record
 			if (session.state.kind !== 'paired') {
 				this.#overdueFrom = null
-				this.#lastOk = undefined // a run of the old pairing
+				this.#commandOkAt = undefined // a run of the old pairing
 				if (alarm !== null) await sql.deleteAlarm()
 				if (state.nextSyncAt !== null) this.#keep({ ...state, nextSyncAt: null })
 				return true
@@ -414,11 +426,13 @@ export class SyncRunner implements SyncPort {
 		const durationMs = now - run.startedAt
 		const ended = recorded.kind === 'stopped' ? recorded.stop : undefined
 		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain, groupFetch })))
-		const report: SyncReport =
+		const report: RunReport =
 			recorded.kind === 'stopped'
 				? { ok: true, result: { outcome: next.lastOutcome === 'ok' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters, ...(groupFetch ? { groupFetch } : {}) } }
 				: { ok: false, failure: failureOf(recorded, now) }
-		this.#lastOk = report.ok ? { endedAt: now, result: report.result } : undefined
+		const ok = report.ok && report.result.outcome === 'ok'
+		if (!ok) this.#commandOkAt = undefined
+		else if (run.trigger === 'command') this.#commandOkAt = now
 		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
 		await this.ensureScheduled()
 		run.result.resolve(report)

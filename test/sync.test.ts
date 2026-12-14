@@ -9,7 +9,7 @@ import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
 import { ANSWERED, captureLogs, flush, JID, seedPaired } from './helpers'
-import { inAccount, io, openQueue, pastCooldown, settle, startRun, stored } from './sync-helpers'
+import { inAccount, io, openQueue, pastCooldown, ran, settle, startRun, stored } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 import { Sql } from '../src/db/sql'
 import type { Account } from '../src/gateway'
@@ -246,10 +246,10 @@ describe('a run the flag never reaches (production, 2026-12-14: three runs, no f
 			expect(done).toBe(true)
 			const report = await run
 			expect(report).toEqual({ ok: true, result: expect.objectContaining({ outcome: 'ok', ended: 'quiet', messagesStored: 2 }) })
-			if (!report.ok) throw new Error('unreachable')
-			expect(report.result.durationMs).toBeLessThanOrEqual(1_000 + SYNC_TIMING.quietWithoutFlagMs + SYNC_TIMING.pollMs)
+			const result = ran(report)
+			expect(result.durationMs).toBeLessThanOrEqual(1_000 + SYNC_TIMING.quietWithoutFlagMs + SYNC_TIMING.pollMs)
 			expect(stored(h.sql, 'Q2')?.text).toBe('queued later')
-			expect(h.state()).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, lastSuccessAt: report.result.nextSyncAt! - INTERVAL })
+			expect(h.state()).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, lastSuccessAt: result.nextSyncAt! - INTERVAL })
 			const sync = lines.find((l) => l.kind === 'sync')
 			expect(sync).toMatchObject({ run: 'ok', ended: 'quiet', outcome: 'ok', drain: { flagMs: null } })
 			expect(lines.methods[lines.indexOf(sync!)]).toBe('log') // no warning: a run that ends this way did its job

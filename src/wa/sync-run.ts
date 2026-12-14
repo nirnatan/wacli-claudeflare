@@ -4,7 +4,7 @@ export interface SyncTiming {
 	quietWithoutFlagMs: number // the same for a run the flag has not reached: WhatsApp may still be sending, so it waits longer
 	deadlineMs: number // from the start of the run
 	pollMs: number // how often to write what Baileys holds and look at `isBuffering()`, which has no event
-	commandCooldownMs: number // a command this soon after a run that succeeded gets that run's result: an agent, or a prompt injected into it, cannot loop the socket and the day's rows
+	commandCooldownMs: number // a command this soon after a command's run that ended `ok` is held: an agent, or a prompt injected into it, cannot loop the socket and the day's rows
 }
 
 export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_000, deadlineMs: 60_000, pollMs: 250, commandCooldownMs: 120_000 }
