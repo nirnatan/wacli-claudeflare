@@ -7,7 +7,7 @@ const path = (relative: string) => resolve(import.meta.dirname, relative)
 const workers = (miniflare = {}) =>
 	cloudflareTest({
 		wrangler: { configPath: './wrangler.jsonc' },
-		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only' }, ...miniflare }, // pinned, so switching the deploy's mode in wrangler.jsonc leaves the tests as they are
+		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only', SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' }, ...miniflare }, // pinned, so switching the deploy's mode, interval or budget in wrangler.jsonc leaves the tests as they are
 	})
 
 // Every fetch the Worker makes, and so every WebSocket Baileys opens through the ws shim, ends here and never leaves the machine.

@@ -1,0 +1,236 @@
+import { env } from 'cloudflare:workers'
+import { describe, expect, it } from 'vitest'
+import { BudgetMeter, DEFAULT_ROWS_BUDGET, nextAttemptAfterBudget, rowsBudget, secondsToReset, utcDay } from '../src/wa/budget'
+import { DEFAULT_INTERVAL_MINUTES, syncInterval } from '../src/wa/sync-interval'
+import { advance, judge, SYNC_TIMING } from '../src/wa/sync-run'
+import type { RunPhase, Signals } from '../src/wa/sync-run'
+import { applyRun, backoffMs, INITIAL_SYNC_STATE, startRun, SyncStateStore } from '../src/wa/sync-state'
+import type { RecordedEnd, SyncState } from '../src/wa/sync-state'
+import { withStore } from './helpers'
+
+const withVars = (vars: Record<string, unknown>): Env => ({ ...env, ...vars })
+const MIN = 60_000
+const NOW = Date.UTC(2026, 11, 14, 10, 0, 0)
+const facts = { now: NOW, intervalMs: 15 * MIN, newestMessageAt: null as number | null, budget: { day: '2026-12-14', rows: 123 } }
+const apply = (end: RecordedEnd, prev: SyncState = INITIAL_SYNC_STATE, over: Partial<typeof facts> = {}) => applyRun(prev, end, { ...facts, ...over })
+
+describe('the settings', () => {
+	it.each([
+		['15', 15 * MIN, false],
+		['1', MIN, false],
+		['1440', 1440 * MIN, false],
+		['0', 15 * MIN, true],
+		['1441', 15 * MIN, true],
+		['soon', 15 * MIN, true],
+		['', 15 * MIN, true],
+		[' 5', 15 * MIN, true],
+		['5.5', 15 * MIN, true],
+		[7, 15 * MIN, true],
+		[undefined, 15 * MIN, false],
+	])('reads the interval %j as %i ms (fallback %j)', (raw, ms, fallback) => {
+		expect(syncInterval(withVars({ SYNC_INTERVAL_MINUTES: raw }))).toEqual({ ms, fallback })
+		expect(DEFAULT_INTERVAL_MINUTES).toBe(15)
+	})
+
+	it.each([
+		['70000', 70_000, false],
+		['2001', 2_001, false],
+		['100000', 100_000, false],
+		['2000', DEFAULT_ROWS_BUDGET, true],
+		['100001', DEFAULT_ROWS_BUDGET, true],
+		['lots', DEFAULT_ROWS_BUDGET, true],
+		[5000, DEFAULT_ROWS_BUDGET, true],
+		[undefined, DEFAULT_ROWS_BUDGET, false],
+	])('reads the budget %j as %i (fallback %j)', (raw, limit, fallback) => {
+		expect(rowsBudget(withVars({ ROWS_BUDGET: raw }))).toEqual({ limit, fallback })
+	})
+})
+
+describe('the day', () => {
+	it('is the UTC date, and the allowance resets at its midnight', () => {
+		expect(utcDay(Date.UTC(2026, 11, 14, 23, 59, 59))).toBe('2026-12-14')
+		expect(utcDay(Date.UTC(2026, 11, 15, 0, 0, 0))).toBe('2026-12-15')
+		expect(secondsToReset(Date.UTC(2026, 11, 14, 23, 59, 0))).toBe(60)
+		expect(secondsToReset(Date.UTC(2026, 11, 14, 23, 59, 59, 500))).toBe(1) // rounded up
+		expect(secondsToReset(Date.UTC(2026, 11, 15, 0, 0, 0))).toBe(86_400) // at midnight the next one is a day away, never zero or negative
+		expect(nextAttemptAfterBudget(Date.UTC(2026, 11, 14, 23, 0, 0))).toBe(Date.UTC(2026, 11, 15, 0, 5, 0))
+	})
+})
+
+describe('BudgetMeter', () => {
+	it('charges every row `Sql` counted since its last mark, and starts a new day at 0', () =>
+		withStore((_store, sql) => {
+			sql.run('CREATE TABLE IF NOT EXISTS t (a)')
+			const meter = new BudgetMeter(sql, { day: '2026-12-14', rows: 100 }, NOW)
+			expect(meter.charge(NOW)).toEqual({ day: '2026-12-14', rows: 100 })
+			const before = sql.counts
+			sql.run('INSERT INTO t VALUES (1), (2), (3)')
+			sql.fts('INSERT INTO t VALUES (4)') // one row and the allowance of 2
+			const wrote = sql.counts.written - before.written + sql.counts.ftsAllowance - before.ftsAllowance
+			expect(wrote).toBe(3 + 1 + 2)
+			const charged = meter.charge(NOW + 1)
+			expect(charged.rows).toBe(100 + wrote)
+			expect(meter.unsaved()).toBe(wrote)
+			meter.saved()
+			expect(meter.unsaved()).toBe(0)
+			sql.run('INSERT INTO t VALUES (5)')
+			expect(meter.charge(NOW + 2).rows).toBe(100 + wrote + 1)
+			expect(meter.charge(Date.UTC(2026, 11, 15, 0, 0, 1))).toEqual({ day: '2026-12-15', rows: 0 })
+			expect(meter.unsaved()).toBe(0)
+			sql.run('INSERT INTO t VALUES (6)')
+			expect(meter.charge(Date.UTC(2026, 11, 15, 0, 0, 2)).rows).toBe(1)
+		}))
+
+	it('takes today as the day of a fresh account', () =>
+		withStore((_store, sql) => {
+			expect(new BudgetMeter(sql, { day: null, rows: 0 }, NOW).charge(NOW)).toEqual({ day: '2026-12-14', rows: 0 })
+		}))
+})
+
+describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () => {
+	const failing: SyncState = { ...INITIAL_SYNC_STATE, consecutiveFailures: 2, lastSuccessAt: 5 }
+
+	it('ok: success time, failures reset, one interval', () => {
+		const next = apply({ kind: 'drained' }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
+		expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, runningSince: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
+	})
+
+	it('partial at the deadline: failures and success time unchanged, one interval', () => {
+		expect(apply({ kind: 'deadline' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: null, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
+	})
+
+	it('partial at the budget: the next attempt is 00:05 UTC of the next day', () => {
+		expect(apply({ kind: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+	})
+
+	it('failed: one more failure, and a backoff that doubles', () => {
+		expect(apply({ kind: 'failed', code: 'timeout', message: 'slow' })).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'timeout', message: 'slow' }, consecutiveFailures: 1, nextSyncAt: NOW + 15 * MIN })
+		expect(apply({ kind: 'failed', code: 'upstream', message: 'x' }, failing)).toMatchObject({ consecutiveFailures: 3, nextSyncAt: NOW + 60 * MIN })
+	})
+
+	it('revoked: failed with no alarm, failures unchanged', () => {
+		expect(apply({ kind: 'revoked', message: 'logged out' }, failing)).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'revoked' }, consecutiveFailures: 2, nextSyncAt: null })
+	})
+
+	it('cancelled: no alarm, failures unchanged', () => {
+		expect(apply({ kind: 'cancelled', message: 'logout' }, failing)).toMatchObject({ lastOutcome: 'cancelled', consecutiveFailures: 2, nextSyncAt: null })
+	})
+
+	it('skipped: no alarm, or 00:05 UTC for the budget', () => {
+		expect(apply({ kind: 'skipped', code: 'conflict', message: 'not paired' }, failing)).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'conflict' }, consecutiveFailures: 2, nextSyncAt: null })
+		expect(apply({ kind: 'skipped', code: 'budget', message: 'spent' })).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget' }, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+	})
+
+	it('interrupted: one more failure and one more interrupted run, which is never reset, and the attempt time stays', () => {
+		const prev: SyncState = { ...failing, interruptedRuns: 4, lastAttemptAt: 77, runningSince: 77, runningTrigger: 'alarm' }
+		expect(apply({ kind: 'interrupted' }, prev)).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 3, interruptedRuns: 5, lastAttemptAt: 77, runningSince: null, runningTrigger: null, nextSyncAt: NOW + 60 * MIN })
+		expect(apply({ kind: 'drained' }, { ...prev, consecutiveFailures: 0 }).interruptedRuns).toBe(4)
+	})
+
+	it('keeps the newest message time it has seen', () => {
+		expect(apply({ kind: 'drained' }, { ...INITIAL_SYNC_STATE, newestMessageAt: 900 }, { newestMessageAt: 400 }).newestMessageAt).toBe(900)
+		expect(apply({ kind: 'drained' }).newestMessageAt).toBeNull()
+	})
+
+	it('marks the start of a run and nothing else', () => {
+		expect(startRun(failing, 'command', 55)).toEqual({ ...failing, lastAttemptAt: 55, runningSince: 55, runningTrigger: 'command' })
+	})
+
+	it.each([
+		[15 * MIN, 1, 15 * MIN],
+		[15 * MIN, 2, 30 * MIN],
+		[15 * MIN, 5, 240 * MIN],
+		[15 * MIN, 6, 360 * MIN], // capped at 6 hours
+		[15 * MIN, 5_000, 360 * MIN], // 2 ** 4999 is Infinity, and the cap still holds
+		[24 * 60 * MIN, 3, 24 * 60 * MIN], // a longer interval is its own cap
+		[15 * MIN, 0, 15 * MIN],
+	])('waits %i ms after failure number %i for %i ms', (interval, failures, wait) => {
+		expect(backoffMs(interval, failures)).toBe(wait)
+	})
+})
+
+describe('SyncStateStore', () => {
+	it('starts with the initial state, writes no row to read it, and round-trips every field', () =>
+		withStore((_store, sql) => {
+			const store = new SyncStateStore(sql)
+			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
+			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, runningSince: 5, runningTrigger: 'connect', nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
+			store.save(full)
+			expect(store.load()).toEqual(full)
+			store.save(INITIAL_SYNC_STATE)
+			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
+			expect(sql.all('SELECT count(*) AS n FROM sync_state')).toEqual([{ n: 1 }]) // one row, however often it is saved
+		}))
+
+	it('reads a damaged row as the initial state, so it cannot stop the schedule', () =>
+		withStore((_store, sql) => {
+			const store = new SyncStateStore(sql)
+			sql.run("INSERT INTO sync_state (id, last_outcome, last_error_code) VALUES (1, 'exploded', NULL)")
+			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
+		}))
+
+	it('reads an error code with no message as an empty message', () =>
+		withStore((_store, sql) => {
+			const store = new SyncStateStore(sql)
+			sql.run("INSERT INTO sync_state (id, last_error_code) VALUES (1, 'budget')")
+			expect(store.load().lastError).toEqual({ code: 'budget', message: '' })
+		}))
+})
+
+describe('the run\'s phases', () => {
+	it.each<[RunPhase, 'opened' | 'flag' | 'stop', RunPhase]>([
+		['connecting', 'opened', 'draining'],
+		['connecting', 'flag', 'settling'],
+		['draining', 'flag', 'settling'],
+		['draining', 'opened', 'draining'],
+		['settling', 'opened', 'settling'],
+		['settling', 'flag', 'settling'],
+		['connecting', 'stop', 'ending'],
+		['draining', 'stop', 'ending'],
+		['settling', 'stop', 'ending'],
+		['ending', 'opened', 'ending'],
+		['ending', 'flag', 'ending'],
+		['ending', 'stop', 'ending'],
+	])('%s on %s is %s', (from, event, to) => {
+		expect(advance(from, event)).toBe(to)
+	})
+})
+
+describe('the done rule', () => {
+	const T = SYNC_TIMING
+	const at = (phase: RunPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
+
+	it('is never done before the flag, however quiet', () => {
+		expect(at('draining', { now: 10_000 + 30_000 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
+		expect(at('connecting', {})).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
+	})
+
+	it('is done when the flag arrived, Baileys is not buffering, and the quiet time has passed', () => {
+		expect(at('settling', { now: 10_000 + T.quietMs })).toEqual({ done: true, stop: 'drained' })
+		expect(at('settling', { now: 10_000 + T.quietMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs })
+	})
+
+	it('counts the quiet time from the last activity', () => {
+		expect(at('settling', { now: 14_000, activityAt: 13_000 })).toEqual({ done: false, recheckAt: 13_000 + T.quietMs })
+	})
+
+	it('is not done while Baileys buffers, and looks again soon', () => {
+		expect(at('settling', { now: 10_000 + 20_000, activityAt: 10_000, buffering: true })).toEqual({ done: false, recheckAt: 10_000 + 20_000 + T.pollMs })
+	})
+
+	it('ends at the deadline, buffering or not, flag or not', () => {
+		const now = 10_000 + T.deadlineMs
+		expect(at('settling', { now, buffering: true })).toEqual({ done: true, stop: 'deadline' })
+		expect(at('draining', { now })).toEqual({ done: true, stop: 'deadline' })
+	})
+
+	it('prefers draining to the deadline when both hold, and never waits past the deadline for quiet', () => {
+		expect(at('settling', { now: 10_000 + T.deadlineMs, activityAt: 10_000 })).toEqual({ done: true, stop: 'drained' })
+		expect(at('settling', { now: 10_000 + T.deadlineMs - 500, activityAt: 10_000 + T.deadlineMs - 500 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs - 500 + T.pollMs }) // the quiet time would end after the deadline, so it polls
+	})
+
+	it('stops for the budget first of all', () => {
+		expect(at('draining', { budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
+		expect(at('settling', { now: 10_000 + T.quietMs, budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
+	})
+})

@@ -8,11 +8,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
   "secrets": { "required": ["API_TOKEN"] },
-  "vars": { "SERVICE_MODE": "read-only" },
+  "vars": { "SERVICE_MODE": "read-only", "SYNC_INTERVAL_MINUTES": "15", "ROWS_BUDGET": "70000" },
   "build": { "command": "node scripts/extract-wasm.mjs" },
   "preview_urls": true,
   "previews": {
-    "vars": { "SERVICE_MODE": "read-only" },
+    "vars": { "SERVICE_MODE": "read-only", "SYNC_INTERVAL_MINUTES": "15", "ROWS_BUDGET": "70000" },
     "durable_objects": {
       "bindings": [{ "name": "ACCOUNT", "class_name": "Account" }]
     }
