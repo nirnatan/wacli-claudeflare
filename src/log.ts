@@ -2,6 +2,7 @@ import type { CommandFailureCode } from './commands/define'
 import type { ConnectEnding, ConnectionEnded, ConnectName } from './wa/connection'
 import type { SessionErrorCode } from './wa/errors'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
+import type { ProtobufCheck } from './wa/protobuf-check'
 import type { PairingEnded, SessionReport } from './wa/session'
 
 /** The failure codes each kind can carry. A new kind or code fails to compile until `LEVEL` classifies it. */
@@ -10,6 +11,7 @@ interface FailureCodes {
 	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled'>
 	pairing: SessionErrorCode
 	pairingKey: 'failed'
+	protobuf: 'failed'
 	unexpected: 'internal'
 }
 
@@ -22,6 +24,7 @@ const LEVEL = {
 	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
 	pairingKey: { failed: 'error' },
+	protobuf: { failed: 'error' },
 	unexpected: { internal: 'error' },
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
@@ -30,6 +33,7 @@ interface Fields {
 	connect: { openedBy: ConnectName; ending: ConnectEnding; account: string; openMs?: number; durationMs: number }
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
+	protobuf: { account: string }
 	unexpected: { surface: Surface }
 }
 
@@ -93,6 +97,12 @@ export const pairingKeyLine = (account: string, check: PairingKeyCheck): LogLine
 	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
 })
 
+export const protobufLine = (account: string, check: ProtobufCheck): LogLine => ({
+	kind: 'protobuf',
+	account,
+	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
+})
+
 /** An error nothing expected, caught where a request enters: the gateway for the API, `handleUi` for the pages. A command that fails is the `command` line. */
 export const unexpectedLine = (surface: Surface, message: string): LogLine => ({ kind: 'unexpected', surface, outcome: 'error', error: { code: 'internal', message } })
 
@@ -130,6 +140,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.pairing[line.error.code]
 		case 'pairingKey':
 			return LEVEL.pairingKey[line.error.code]
+		case 'protobuf':
+			return LEVEL.protobuf[line.error.code]
 		case 'unexpected':
 			return LEVEL.unexpected[line.error.code]
 	}

@@ -5,23 +5,24 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
-import { commandLine, connectLine, log, pairingKeyLine, sessionLog } from './log'
+import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
-import { installBufferShim } from './wa/buffer-shim'
 import { describeError, SessionError } from './wa/errors'
 import { checkPairingKey } from './wa/pairing-key-check'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
+import { checkProtobufLongString } from './wa/protobuf-check'
+import type { ProtobufCheck } from './wa/protobuf-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
-export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck }
+export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck; protobufLongString: ProtobufCheck }
 
 const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
@@ -35,7 +36,6 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		super(ctx, env)
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
-		installBufferShim() // protobufjs, which encodes every message the store keeps and the socket sends, needs it for strings of 40 characters or more
 		const sql = new Sql(ctx.storage)
 		ensureStoreSchema(sql)
 		this.session = new Session(new AuthStore(sql), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
@@ -47,7 +47,9 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
 		const pairingKey = await checkPairingKey()
 		log(pairingKeyLine(this.#account, pairingKey))
-		return { ...result, pairingKey }
+		const protobufLongString = checkProtobufLongString()
+		log(protobufLine(this.#account, protobufLongString))
+		return { ...result, pairingKey, protobufLongString }
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {

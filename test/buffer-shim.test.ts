@@ -33,11 +33,11 @@ describe('the runtime', () => {
 })
 
 describe('an account object', () => {
-	it('installs the shim when it starts, for the messages it encodes and sends', async () => {
+	it('does not install the shim: where it goes waits for the edge\'s answer to the handshake probe', async () => {
 		removeShim()
-		expect(() => encode(message(300))).toThrow('The value of "length" is out of range')
 		await runInDurableObject(env.ACCOUNT.getByName(`shim-${crypto.randomUUID()}`), () => {})
-		expect(proto.WebMessageInfo.decode(encode(message(300))).message?.conversation).toBe('h'.repeat(300))
+		expect(runtimePrototype.utf8Write).toBe(RUNTIME_UTF8_WRITE)
+		expect(() => encode(message(300))).toThrow('The value of "length" is out of range')
 	})
 })
 

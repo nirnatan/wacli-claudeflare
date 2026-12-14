@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import gateway from '../src/gateway'
+import { installBufferShim } from '../src/wa/buffer-shim'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, captureLogs, later, useFake } from './helpers'
 import { signIn } from './ui-helpers'
@@ -106,8 +107,29 @@ describe('/internal/handshake', () => {
 		await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
 		const res = await api('/internal/handshake')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ ok: true, waVersion: [2, 3000, 1], ms: expect.any(Number), pairingKey: { ok: true, ms: expect.any(Number), capped: true } })
+		expect(await res.json()).toEqual({
+			ok: true,
+			waVersion: [2, 3000, 1],
+			ms: expect.any(Number),
+			pairingKey: { ok: true, ms: expect.any(Number), capped: true },
+			protobufLongString: { ok: false, error: expect.stringContaining('The value of "length" is out of range') }, // the test pool has the bug; the status does not depend on it
+		})
 		expect(wa.last.closed).toBe(true)
+	})
+
+	it('reports the protobuf probe passing on a runtime that encodes long strings, and logs it at ok', async () => {
+		const restore = installBufferShim() // stands in for an edge without workerd's bug
+		try {
+			const wa = new FakeWhatsApp()
+			await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
+			const lines = captureLogs()
+			const res = await api('/internal/handshake')
+			expect(res.status).toBe(200)
+			expect(await res.json()).toMatchObject({ ok: true, pairingKey: { ok: true }, protobufLongString: { ok: true } })
+			expect(lines.at(-1)).toEqual({ kind: 'protobuf', account: 'default', outcome: 'ok' })
+		} finally {
+			restore()
+		}
 	})
 
 	it('answers 502 with the failing stage when the handshake fails', async () => {
@@ -128,8 +150,8 @@ describe('/internal/handshake', () => {
 		const res = await api('/internal/handshake')
 		expect(res.status).toBe(502)
 		expect(await res.json()).toMatchObject({ ok: true, pairingKey: { ok: false, error: 'refused code ABCD1234' } })
-		expect(lines.at(-1)).toEqual({ kind: 'pairingKey', account: 'default', outcome: 'error', error: { code: 'failed', message: 'refused code <code>' } })
-		expect(lines.methods.at(-1)).toBe('error')
+		expect(lines.at(-2)).toEqual({ kind: 'pairingKey', account: 'default', outcome: 'error', error: { code: 'failed', message: 'refused code <code>' } })
+		expect(lines.methods.at(-2)).toBe('error')
 	})
 
 	it('answers 401 without a token', async () => {

@@ -270,13 +270,14 @@ describe('the account name', () => {
 
 describe('handshake lines', () => {
 	const pairingKeyOk = (account: string) => ({ kind: 'pairingKey', account, capped: true, durationMs: expect.any(Number), outcome: 'ok' })
+	const protobufUnshimmed = (account: string) => ({ kind: 'protobuf', account, outcome: 'error', error: { code: 'failed', message: expect.stringContaining('out of range') } }) // the test pool's workerd has the bug and nothing installs the shim
 
 	it('logs an ok connect line opened by handshake when a pairing ref arrives', async () => {
 		const wa = new FakeWhatsApp()
 		await useFake('hs-ok', wa, (socket) => later(() => socket.offerQr('ref-1')))
 		const lines = captureLogs()
 		expect((await env.ACCOUNT.getByName('hs-ok').handshake()).ok).toBe(true)
-		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'cancelled', account: 'hs-ok', outcome: 'ok', durationMs: expect.any(Number) }, pairingKeyOk('hs-ok')])
+		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'cancelled', account: 'hs-ok', outcome: 'ok', durationMs: expect.any(Number) }, pairingKeyOk('hs-ok'), protobufUnshimmed('hs-ok')])
 	})
 
 	it('logs a failed line when the version cannot be fetched', async () => {
@@ -285,8 +286,8 @@ describe('handshake lines', () => {
 		await useFake('hs-fail', wa)
 		const lines = captureLogs()
 		expect((await env.ACCOUNT.getByName('hs-fail').handshake()).ok).toBe(false)
-		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'failed', account: 'hs-fail', outcome: 'error', durationMs: expect.any(Number), error: { code: 'failed', message: 'sw.js unavailable' } }, pairingKeyOk('hs-fail')])
-		expect(lines.methods).toEqual(['error', 'log'])
+		expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'failed', account: 'hs-fail', outcome: 'error', durationMs: expect.any(Number), error: { code: 'failed', message: 'sw.js unavailable' } }, pairingKeyOk('hs-fail'), protobufUnshimmed('hs-fail')])
+		expect(lines.methods).toEqual(['error', 'log', 'error'])
 	})
 
 	it('logs a timeout when no pairing ref comes in time', () =>
@@ -299,7 +300,7 @@ describe('handshake lines', () => {
 				await flush()
 				await vi.advanceTimersByTimeAsync(25_000)
 				await probe
-				expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'timeout', account: 'hs-slow', outcome: 'error', durationMs: 25_000, error: { code: 'timeout', message: 'no pairing ref within 25000 ms' } }, pairingKeyOk('hs-slow')])
+				expect(lines).toEqual([{ kind: 'connect', openedBy: 'handshake', ending: 'timeout', account: 'hs-slow', outcome: 'error', durationMs: 25_000, error: { code: 'timeout', message: 'no pairing ref within 25000 ms' } }, pairingKeyOk('hs-slow'), protobufUnshimmed('hs-slow')])
 			} finally {
 				vi.useRealTimers()
 			}
