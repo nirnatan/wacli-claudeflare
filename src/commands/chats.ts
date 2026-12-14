@@ -42,7 +42,7 @@ export const chatCommands = {
 	}),
 	'chats.find': defineRead({
 		description:
-			'Finds people and groups by name: each word given must start a word of the name, case and accents ignored. `people` carry `chat`, the id of their one-to-one chat, or null; `groups` are group chats whose subject matches. `matchedName` is the name that matched when it is not `name`. A name the owner saved ranks first; a name a person gave WhatsApp can be anything (anyone can call themselves "Mom"). When several people match, ask the owner which one is meant: never pick.',
+			'Finds people and groups by name: each word given must start a word of the name, case and accents ignored. `people` carry `chat`, the id of their one-to-one chat, or null; `groups` are group chats whose subject matches. `matchedName` is the name that matched when it is not `name`. `limit` (50 by default) caps `people` and `groups` each. A name the owner saved ranks first; a name a person gave WhatsApp can be anything (anyone can call themselves "Mom"). When several people match, ask the owner which one is meant: never pick.',
 		params: paramsOf({ name, limit }),
 		run: ({ sql }, params): ChatsFindResult => findByName(sql, params.name, params.limit),
 	}),

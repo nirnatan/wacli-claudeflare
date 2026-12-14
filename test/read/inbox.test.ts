@@ -6,7 +6,7 @@ import { TEXT_BOUND } from '../../src/read/messages'
 import { ensureChat } from '../../src/store/chats'
 import { insertMessage } from '../../src/store/messages'
 import { messageKey } from '../../src/store/ids'
-import type { EpochMs } from '../../src/store/types'
+import type { EpochMs, MessageId } from '../../src/store/types'
 import { ANN_LID, BOB } from '../fixtures/events'
 import { get, iso, seedReadAccount, SYNCED_AT, T } from './fixture'
 import type { Seeded } from './fixture'
@@ -59,7 +59,7 @@ describe('GET /messages', () => {
 		expect((await inbox(ACCOUNT, `since=${iso(T)}&incoming=false&limit=200`)).items).toEqual(all.items)
 	})
 
-	it('lists every chat\'s messages, newest first, with no window at all', async () => {
+	it('lists the newest messages of every chat with neither `since` nor `after`', async () => {
 		expect((await inbox(ACCOUNT, 'limit=200')).items.map((m: { id: string }) => m.id)).toEqual(order(k))
 	})
 
@@ -86,9 +86,11 @@ describe('GET /messages', () => {
 		expect((await inbox(ACCOUNT, `after=${k.m.ping}&limit=200`)).items.map((m: { id: string }) => m.id)).toEqual(all.slice(0, all.indexOf(k.m.ping)))
 		expect((await inbox(ACCOUNT, `after=${k.m.long}`)).items).toEqual([]) // the newest: nothing after it, and no repeat
 		expect((await inbox(ACCOUNT, `after=${k.m.hello}&since=${iso(T + 12_000)}&limit=200`)).items.map((m: { id: string }) => m.id)).toEqual([k.m.long, k.m.count]) // both bounds hold
-		const res = await get(ACCOUNT, '/messages?after=msg_0')
-		expect(res.status).toBe(404)
-		expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'there is no such message' } })
+		for (const after of ['msg_0', messageKey(1 as MessageId)]) { // one it cannot read, and one well formed that names no stored message, as a stale id would
+			const res = await get(ACCOUNT, `/messages?after=${after}`)
+			expect(res.status).toBe(404)
+			expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'there is no such message' } })
+		}
 	})
 
 	it('reads the forms of a time a client writes: no milliseconds, a percent-escaped colon, and a time long before or after every message', async () => {

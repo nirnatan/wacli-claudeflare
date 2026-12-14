@@ -26,6 +26,12 @@ describe('the descriptions an agent chooses a read command by', () => {
 		expect(commandNamed('chats.find').description).toMatch(/never pick/)
 	})
 
+	it('says what the inbox lists with no window, that `after` misses a message stored later with an older time, and how `limit` caps a search by name', () => {
+		expect(commandNamed('messages.since').description).toMatch(/With neither `since` nor `after` it lists the newest messages/)
+		expect(commandNamed('messages.since').description).toMatch(/stored later with an older time is not found by it: keep a margin with `since`/)
+		expect(commandNamed('chats.find').description).toMatch(/caps `people` and `groups` each/)
+	})
+
 	it('says that a list counts reactions and messages.get names who reacted', () => {
 		expect(commandNamed('messages.list').description).toMatch(/count per emoji.*names who reacted/s)
 		expect(commandNamed('messages.search').description).toMatch(/count per emoji/)
