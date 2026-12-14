@@ -11,10 +11,11 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-// Routes no real command can have yet, written as plain `Route` values so they skip the compile-time checks of `route`: a path parameter, and every query name.
-const PROBES: Route[] = [
-	{ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} },
-	{ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query' } },
+const unchecked = (row: Pick<Route, 'method' | 'path' | 'command' | 'params'>) => row as Route // test-only: no real command has a path parameter or every query name yet, so route() would refuse these
+
+const PROBES = [
+	unchecked({ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} }),
+	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query' } }),
 ]
 
 const ok = { ok: true, value: { state: { kind: 'unpaired' } } } as const

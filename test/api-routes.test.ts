@@ -1,11 +1,42 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { QUERY, ROUTES, route } from '../src/api/routes'
-import type { PathKeys, QueryName, UrlName } from '../src/api/routes'
+import type { PathKeys, QueryName, Route, UrlName } from '../src/api/routes'
+
+type Row = Pick<Route, 'method' | 'path' | 'command' | 'params'>
+
+const segments = (path: string) => path.split('/').slice(1)
+const isParam = (segment: string) => segment.startsWith(':')
+
+/** What route() cannot see: a path that repeats a parameter, and two rows of one method that can match one path, where the first would win silently. */
+function faults(routes: readonly Row[]): string[] {
+	const found: string[] = []
+	routes.forEach(({ method, path }, index) => {
+		const names = segments(path).filter(isParam)
+		if (new Set(names).size !== names.length) found.push(`${method} ${path} repeats a path parameter`)
+		for (const other of routes.slice(index + 1)) {
+			const [mine, theirs] = [segments(path), segments(other.path)]
+			const overlap = mine.length === theirs.length && mine.every((segment, at) => isParam(segment) || isParam(theirs[at] ?? '') || segment === theirs[at])
+			if (method === other.method && overlap) found.push(`${method} ${path} and ${other.path} can match the same path`)
+		}
+	})
+	return found
+}
 
 describe('the route table', () => {
-	it('has one route per method and path, with plain paths', () => {
-		expect(new Set(ROUTES.map(({ method, path }) => `${method} ${path}`)).size).toBe(ROUTES.length)
+	it('has plain paths, no repeated path parameter, and no two rows that can match one request', () => {
 		for (const { path } of ROUTES) expect(path).toMatch(/^(\/(:[a-z]+|[a-z]+))+$/)
+		expect(faults(ROUTES)).toEqual([])
+	})
+
+	it('would refuse each fault', () => {
+		const row = (method: Route['method'], path: string): Row => ({ method, path, command: 'auth.status', params: {} })
+		expect(
+			faults([row('GET', '/chats/:chat/x/:chat'), row('GET', '/probe/:connect'), row('GET', '/probe/lookup'), row('POST', '/probe/lookup'), row('GET', '/a'), row('GET', '/a'), row('GET', '/a/b')]),
+		).toEqual([
+			'GET /chats/:chat/x/:chat repeats a path parameter',
+			'GET /probe/:connect and /probe/lookup can match the same path',
+			'GET /a and /a can match the same path',
+		])
 	})
 })
 
@@ -53,5 +84,8 @@ describe('the route types', () => {
 			route({ method: 'GET', path: 'status', command: 'auth.status', params: {} }),
 		]
 		expect(rows).toHaveLength(16)
+		// @ts-expect-error a row that skips route() and every check above
+		const plain: Route = { method: 'GET', path: '/x/:phone', command: 'auth.start', params: {} }
+		expect(plain.path).toBe('/x/:phone')
 	})
 })
