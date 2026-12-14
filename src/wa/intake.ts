@@ -57,16 +57,12 @@ export class Intake implements SocketHooks {
 		})
 	}
 
-	/**
-	 * Writes what Baileys holds, whose receipts are already sent. Returns whether it was buffering. Before the flag it buffers again, which Baileys'
-	 * own flush at the flag closes whatever the count. After the flag it does not: a `buffer()` there raises a count that no buffered function takes
-	 * down again, and Baileys would buffer to the deadline.
-	 */
+	/** Writes what Baileys holds, whose receipts are already sent. Returns whether it was buffering. */
 	writeHeld(): boolean {
 		const { ev } = this.#socket
 		if (!ev.isBuffering()) return false
 		ev.flush()
-		if (this.flagAt === null) ev.buffer()
+		if (this.flagAt === null) ev.buffer() // Baileys' flush at the flag ends it; after the flag nothing would, and it would buffer to the deadline
 		return true
 	}
 
