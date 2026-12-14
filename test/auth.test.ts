@@ -1,0 +1,320 @@
+import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import * as v from 'valibot'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Account } from '../src/gateway'
+import { bearerScopes, describeAuth, holdsASecret, MIN_AGENT_TOKEN_LENGTH, readAuth } from '../src/auth'
+import { ROUTES } from '../src/api/routes'
+import { CommandError, defineCommand, SCOPE_OF_EFFECT } from '../src/commands/define'
+import type { CommandContext, CommandEffect } from '../src/commands/define'
+import { commandNamed } from '../src/commands/registry'
+import type { CommandName } from '../src/commands/registry'
+import { AGENT_SCOPES, ALL_SCOPES, SCOPES } from '../src/scopes'
+import type { Scope } from '../src/scopes'
+import { AGENT_TEST_TOKEN, api, asAgent, asPages, captureLogs, seedPaired, SPLIT_ENV, withEnv } from './helpers'
+
+const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
+const SHORT = 'agent-key-too-short'
+const SAME = withEnv({ AGENT_TOKEN: API })
+const TOO_SHORT = withEnv({ AGENT_TOKEN: SHORT })
+const UNSET = withEnv({ AGENT_TOKEN: undefined })
+
+afterEach(() => {
+	vi.restoreAllMocks()
+})
+
+describe('which scope each command needs', () => {
+	// The reviewable record: a new command, or a changed effect, has to be written here. No bearer carries `admin`.
+	const NEEDS: Record<CommandName, Scope> = {
+		'auth.start': 'admin',
+		'auth.status': 'read', // the one session command a reader may call; `connect` inside it asks for admin
+		'auth.cancel': 'admin',
+		'auth.logout': 'admin',
+		'chats.list': 'read',
+		'chats.get': 'read',
+		'chats.lookup': 'read',
+		'chats.find': 'read',
+		'messages.list': 'read',
+		'messages.search': 'read',
+		'messages.since': 'read',
+		'messages.get': 'read',
+		'contacts.list': 'read',
+		sync: 'sync',
+	}
+
+	it.each(Object.entries(NEEDS))('%s needs %s', (name, scope) => {
+		expect(commandNamed(name as CommandName).scope).toBe(scope)
+	})
+
+	it('gives every effect a scope, and no effect other than session a command that lowers it', () => {
+		expect(SCOPE_OF_EFFECT).toEqual({ read: 'read', fetch: 'sync', outbound: 'send', session: 'admin', local: 'admin' } satisfies Record<CommandEffect, Scope>)
+		const lowered = (Object.keys(NEEDS) as CommandName[]).filter((name) => commandNamed(name).scope !== SCOPE_OF_EFFECT[commandNamed(name).effect])
+		expect(lowered).toEqual(['auth.status'])
+	})
+
+	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
+		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout'].includes(command))).toEqual([])
+	})
+
+	it('has scopes for the agent that leave out send and admin', () => {
+		expect(SCOPES).toEqual(['read', 'sync', 'send', 'admin'])
+		expect(AGENT_SCOPES).toEqual(['read', 'sync'])
+		expect(ALL_SCOPES).toEqual(SCOPES)
+	})
+})
+
+describe('the check inside execute', () => {
+	const noSession = undefined as unknown as CommandContext['session']
+	const withScopes = (scopes: readonly Scope[] | undefined, mode: CommandContext['mode'] = 'read-send') =>
+		({ session: noSession, mode, sync: undefined, sql: undefined, ...(scopes ? { scopes: new Set(scopes) } : {}) }) as unknown as CommandContext
+	const ran = vi.fn(async () => ({ done: true }))
+	beforeEach(() => ran.mockClear())
+	const command = (effect: CommandEffect, scope?: Scope) => defineCommand({ effect, ...(scope ? { scope } : {}), params: v.object({ text: v.string('text must be a string') }), run: ran })
+
+	it.each([
+		['read', 'this token cannot read'],
+		['sync', 'this token cannot sync'],
+		['send', 'this token cannot send'],
+		['admin', 'this token cannot pair or unlink the account; use the pages'],
+	] as const)('refuses a caller without %s in the service\'s own words, before parsing the parameters and before the mode', async (scope, message) => {
+		const needing = command('read', scope)
+		for (const mode of ['read-only', 'read-send'] as const) {
+			await expect(needing.execute(withScopes(SCOPES.filter((each) => each !== scope), mode), { text: 7 })).rejects.toEqual(expect.objectContaining({ constructor: CommandError, code: 'forbidden', message }))
+		}
+		expect(ran).not.toHaveBeenCalled()
+		expect(await needing.execute(withScopes([scope]), { text: 'hi' })).toEqual({ done: true })
+	})
+
+	it('takes the scope from the effect, and an own scope over it', async () => {
+		expect(command('outbound').scope).toBe('send')
+		expect(command('session').scope).toBe('admin')
+		expect(command('session', 'read').scope).toBe('read')
+		await expect(command('outbound').execute(withScopes(AGENT_SCOPES), { text: 'hi' })).rejects.toThrow('this token cannot send')
+	})
+
+	it('fails closed: a context with no scopes does nothing', async () => {
+		await expect(command('read').execute(withScopes(undefined), { text: 'hi' })).rejects.toThrow('this token cannot read')
+	})
+})
+
+describe('Account.execute with the scopes of the caller', () => {
+	const run = (account: string, name: CommandName, params: unknown, scopes: unknown) =>
+		runInDurableObject(env.ACCOUNT.getByName(account), (instance: Account) => instance.execute(name, params, scopes as never))
+
+	it.each(Object.entries({ 'auth.start': {}, 'auth.cancel': {}, 'auth.logout': {} } as Record<string, unknown>))('refuses %s to the scopes a bearer carries, and says use the pages', async (name, params) => {
+		const refused = await run('scope-admin', name as CommandName, params, AGENT_SCOPES)
+		expect(refused).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot pair or unlink the account; use the pages' })
+	})
+
+	it('lets every other registered command past the scope check for the scopes a bearer carries', async () => {
+		const names = ['auth.status', 'chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'sync'] as const
+		for (const name of names) expect(await run('scope-agent', name, {}, AGENT_SCOPES), name).not.toMatchObject({ code: 'forbidden' })
+	})
+
+	it('does not unlink a paired account for a bearer, and does for the pages', async () => {
+		await seedPaired('scope-logout')
+		expect(await run('scope-logout', 'auth.logout', { force: true }, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
+		expect(await run('scope-logout', 'auth.status', {}, AGENT_SCOPES)).toMatchObject({ ok: true, value: { state: { kind: 'paired' } } })
+		expect(await run('scope-logout', 'auth.logout', { force: true }, ALL_SCOPES)).toMatchObject({ ok: true })
+	})
+
+	it('refuses a connection check to a reader, and answers the status without one', async () => {
+		expect(await run('scope-connect', 'auth.status', { connect: true }, AGENT_SCOPES)).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot open a connection; use the pages' })
+		expect(await run('scope-connect', 'auth.status', { connect: false }, AGENT_SCOPES)).toMatchObject({ ok: true })
+	})
+
+	it('refuses a caller whose scopes are not a list, since RPC checks no type', async () => {
+		for (const scopes of [undefined, null, 'admin', { has: () => true }, 7]) expect(await run('scope-garbage', 'chats.list', {}, scopes)).toMatchObject({ ok: false, code: 'forbidden' })
+	})
+
+	it('quotes nothing the caller sent in the refusal, and logs it as a warning with no token in it', async () => {
+		const lines = captureLogs()
+		const res = await run('scope-log', 'auth.start', { method: 'code', phone: '15550001111' }, AGENT_SCOPES)
+		expect(JSON.stringify(res)).not.toContain('1555')
+		expect(lines).toEqual([expect.objectContaining({ kind: 'command', name: 'auth.start', outcome: 'error', error: { code: 'forbidden', message: 'this token cannot pair or unlink the account; use the pages' } })])
+		expect(lines.methods).toEqual(['warn'])
+	})
+})
+
+describe('readAuth', () => {
+	const a = 'a'.repeat(MIN_AGENT_TOKEN_LENGTH)
+
+	it.each([
+		['unset', undefined, { mode: 'shared' }],
+		['empty, as .dev.vars.example leaves it', '', { mode: 'shared' }],
+		['not text', 7, { mode: 'shared' }],
+		['the same as API_TOKEN', API, { mode: 'misconfigured', problem: 'same-as-api-token' }],
+		['one character short', a.slice(1), { mode: 'misconfigured', problem: 'too-short' }],
+		['the shortest accepted', a, { mode: 'split' }],
+		['long', `${a}${a}`, { mode: 'split' }],
+	])('reads AGENT_TOKEN %s', (_what, raw, setting) => {
+		expect(readAuth(withEnv({ AGENT_TOKEN: raw }))).toEqual(setting)
+	})
+
+	it('says the same-value problem before the length one, since it gives the agent the pages', () => {
+		expect(readAuth(withEnv({ API_TOKEN: 'short', AGENT_TOKEN: 'short' }))).toEqual({ mode: 'misconfigured', problem: 'same-as-api-token' })
+	})
+
+	it('describes each setting without a token', () => {
+		expect(describeAuth({ mode: 'shared' })).toEqual({ mode: 'shared' })
+		expect(describeAuth({ mode: 'split' })).toEqual({ mode: 'split' })
+		expect(describeAuth({ mode: 'misconfigured', problem: 'too-short' })).toEqual({ mode: 'misconfigured', problem: 'too-short' })
+	})
+})
+
+describe('the scopes a bearer carries', () => {
+	// (deploy, bearer) -> scopes: the whole migration rule.
+	it.each([
+		['shared', UNSET, API, AGENT_SCOPES],
+		['shared', UNSET, AGENT_TEST_TOKEN, []],
+		['shared', UNSET, '', []],
+		['shared', UNSET, 'nope', []],
+		['split', SPLIT_ENV, AGENT_TEST_TOKEN, AGENT_SCOPES],
+		['split', SPLIT_ENV, API, []],
+		['split', SPLIT_ENV, '', []],
+		['split', SPLIT_ENV, 'nope', []],
+		['misconfigured (same)', SAME, API, []],
+		['misconfigured (short)', TOO_SHORT, API, []],
+		['misconfigured (short)', TOO_SHORT, SHORT, []],
+	] as const)('in a %s deploy, %#: the bearer carries %j', async (_mode, deploy, bearer, scopes) => {
+		expect(await bearerScopes(deploy, bearer)).toEqual(scopes)
+	})
+
+	it('never grants admin or send to any bearer', async () => {
+		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) for (const bearer of [API, AGENT_TEST_TOKEN, SHORT]) expect(await bearerScopes(deploy, bearer)).not.toEqual(expect.arrayContaining(['admin']))
+		expect(AGENT_SCOPES).not.toContain('send')
+	})
+
+	it.each([
+		[UNSET, API, true],
+		[UNSET, AGENT_TEST_TOKEN, false],
+		[SPLIT_ENV, API, true],
+		[SPLIT_ENV, AGENT_TEST_TOKEN, true],
+		[SPLIT_ENV, 'nope', false],
+		[TOO_SHORT, SHORT, true],
+		[TOO_SHORT, '', false],
+		[UNSET, '', false],
+	] as const)('knows either configured secret for the version route, %#', async (deploy, bearer, known) => {
+		expect(await holdsASecret(deploy, bearer)).toBe(known)
+	})
+})
+
+describe('every route, with each kind of bearer', () => {
+	const concrete = (path: string) => path.replace(':chat', 'chat_1').replace(':message', 'msg_a')
+	const call = (route: (typeof ROUTES)[number], init: { token: string | null; env?: Env }) =>
+		api(`/v1/accounts/auth-matrix${concrete(route.path)}`, { method: route.method, body: route.method === 'POST' ? '{}' : undefined, ...init })
+	const reached = (status: number) => ![401, 403, 500].includes(status) // the command ran, or refused its parameters or the account's state
+
+	it.each(ROUTES.map((route) => [`${route.method} ${route.path}`, route] as const))('%s: the API token in a shared deploy', async (_name, route) => {
+		expect(reached((await call(route, { token: API })).status)).toBe(true)
+		expect((await call(route, { token: AGENT_TEST_TOKEN })).status).toBe(401)
+		expect((await call(route, { token: null })).status).toBe(401)
+	})
+
+	it.each(ROUTES.map((route) => [`${route.method} ${route.path}`, route] as const))('%s: the agent token in a split deploy, and the API token refused', async (_name, route) => {
+		expect(reached((await call(route, { token: AGENT_TEST_TOKEN, env: SPLIT_ENV })).status)).toBe(true)
+		for (const token of [API, 'nope', null]) {
+			const res = await call(route, { token, env: SPLIT_ENV })
+			expect(res.status).toBe(401)
+			expect(await res.json()).toEqual({ error: { code: 'unauthorized', message: 'a valid bearer token is required' } })
+		}
+	})
+
+	it.each([
+		['the same as the API token', SAME],
+		['too short', TOO_SHORT],
+	])('refuses every bearer on every route when the agent token is %s, and says nothing about which was right', async (_what, deploy) => {
+		for (const route of ROUTES) {
+			const bodies = []
+			for (const token of [API, AGENT_TEST_TOKEN, SHORT, 'nope', null]) {
+				const res = await call(route, { token, env: deploy })
+				expect(res.status).toBe(500)
+				bodies.push(await res.json())
+			}
+			expect(new Set(bodies.map((body) => JSON.stringify(body))).size).toBe(1)
+			expect(bodies[0]).toEqual({ error: { code: 'internal', message: 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why' } })
+		}
+	})
+
+	it('answers 401 for an unknown path before it says whether one exists, in a split deploy too', async () => {
+		for (const path of ['/v1/accounts/acct/nope', '/v1/accounts/acct/pairing', '/v1/accounts/acct/session', '/nope']) expect((await api(path, { token: API, env: SPLIT_ENV })).status, path).toBe(401)
+	})
+
+	it.each([
+		['POST', '/pairing', '{"method":"qr"}'],
+		['DELETE', '/pairing', undefined],
+		['DELETE', '/session', undefined],
+	])('has no %s %s: not even the agent token reaches pairing, cancelling or logging out', async (method, path, body) => {
+		for (const [token, deploy] of [[AGENT_TEST_TOKEN, SPLIT_ENV], [API, undefined]] as const) {
+			const res = await api(`/v1/accounts/auth-gone${path}`, { method, body, token, env: deploy })
+			expect(res.status).toBe(404)
+			expect(await res.json()).toEqual({ error: { code: 'not_found', message: expect.any(String) } })
+		}
+	})
+
+	it('serves the agent helper the same as a raw call', async () => {
+		expect((await asAgent('/v1/accounts/auth-matrix/status')).status).toBe(200)
+	})
+})
+
+describe('GET /v1/version', () => {
+	const version = (token: string | null, deploy?: Env) => api('/v1/version', { token, env: deploy })
+
+	it.each([
+		['shared', undefined, API, { mode: 'shared' }],
+		['split, with the API token', SPLIT_ENV, API, { mode: 'split' }],
+		['split, with the agent token', SPLIT_ENV, AGENT_TEST_TOKEN, { mode: 'split' }],
+		['same, with the API token, which is also the agent token', SAME, API, { mode: 'misconfigured', problem: 'same-as-api-token' }],
+		['too short, with the API token', TOO_SHORT, API, { mode: 'misconfigured', problem: 'too-short' }],
+		['too short, with the short token', TOO_SHORT, SHORT, { mode: 'misconfigured', problem: 'too-short' }],
+	] as const)('says which mode is in force in a %s deploy', async (_what, deploy, token, auth) => {
+		const res = await version(token, deploy)
+		expect(res.status).toBe(200)
+		const text = await res.text()
+		expect(JSON.parse(text)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth })
+		for (const secret of [API, AGENT_TEST_TOKEN, SHORT]) expect(text).not.toContain(secret)
+	})
+
+	it.each([
+		[undefined, AGENT_TEST_TOKEN],
+		[SPLIT_ENV, 'nope'],
+		[SPLIT_ENV, null],
+		[TOO_SHORT, 'nope'],
+	])('answers 401 to a bearer that is neither secret, %#', async (deploy, token) => {
+		expect((await version(token, deploy)).status).toBe(401)
+	})
+})
+
+describe('GET /internal/handshake', () => {
+	const stub = (deploy: Env): Env => ({ ...deploy, ACCOUNT: { getByName: () => ({ handshake: async () => ({ ok: true, pairingKey: { ok: true } }) }) } as unknown as Env['ACCOUNT'] })
+	const handshake = (token: string | null, deploy: Env) => api('/internal/handshake', { token, env: stub(deploy) })
+
+	it('is the owner\'s: the API token reaches it in every deploy', async () => {
+		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) expect((await handshake(API, deploy)).status).toBe(200)
+	})
+
+	it('is never open, and never the agent\'s: the agent token and no token are refused', async () => {
+		for (const deploy of [UNSET, SPLIT_ENV, TOO_SHORT]) {
+			expect((await handshake(AGENT_TEST_TOKEN, deploy)).status).toBe(401)
+			expect((await handshake(null, deploy)).status).toBe(401)
+		}
+	})
+})
+
+describe('what the logs hold', () => {
+	it('writes no line for a refused token, and none holds a token, across both deploys and every kind of bearer', async () => {
+		const lines = captureLogs()
+		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) {
+			for (const token of [API, AGENT_TEST_TOKEN, SHORT, 'nope', null]) {
+				await api('/v1/accounts/log-walk/status', { token, env: deploy })
+				await api('/v1/version', { token, env: deploy })
+			}
+		}
+		await asAgent('/v1/accounts/log-walk/chats')
+		await asPages('log-walk', 'auth.start', { method: 'sms' })
+		const text = JSON.stringify(lines)
+		for (const secret of [API, AGENT_TEST_TOKEN, SHORT]) expect(text).not.toContain(secret)
+		expect(lines.filter(({ kind }) => kind !== 'command')).toEqual([])
+	})
+})
