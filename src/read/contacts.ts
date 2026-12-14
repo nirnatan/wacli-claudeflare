@@ -14,21 +14,13 @@ export const contactView = (rows: readonly ContactRow[], chat: ChatId | null): C
 	chat: chat === null ? null : chatKey(chat),
 })
 
-/** A lookup of the one-to-one chat a contact holds, under either of its forms; of two (a split), the one earlier in the list, so give the chats newest first. */
-export function chatLookup(chatsNewestFirst: readonly ChatRow[]): (contact: ContactRow) => ChatId | null {
-	const byForm = new Map<string, number>() // a form to the position of the first chat that holds it
-	chatsNewestFirst.forEach((chat, position) => {
-		if (chat.kind === 'dm') for (const form of [chat.jid, chat.altJid]) if (form !== null && !byForm.has(form)) byForm.set(form, position)
-	})
-	return (contact) => {
-		const position = Math.min(...[contact.lid, contact.pn].flatMap((form) => (form === null ? [] : (byForm.get(form) ?? []))))
-		return chatsNewestFirst[position]?.id ?? null // Infinity, when the contact holds none
-	}
-}
+/** The one-to-one chat a contact holds under either of its forms; of two (a split), the first in the list, so give the chats newest first. */
+const chatOf = (chatsNewestFirst: readonly ChatRow[], { lid, pn }: ContactRow): ChatId | null =>
+	chatsNewestFirst.find((chat) => chat.kind === 'dm' && [chat.jid, chat.altJid].some((form) => form !== null && (form === lid || form === pn)))?.id ?? null
 
 /** Oldest stored first; the chats of the whole page come from one statement. */
 export function contactPage(sql: Sql, after: ContactId | null, limit: number): { items: ContactView[]; nextCursor: string | null } {
 	const page = listContacts(sql, { after, limit })
-	const chatOf = chatLookup(findChats(sql, page.items.flatMap((row) => [row.lid, row.pn])))
-	return { items: page.items.map((row) => contactView([row], chatOf(row))), nextCursor: page.nextCursor }
+	const chats = findChats(sql, page.items.flatMap((row) => [row.lid, row.pn]))
+	return { items: page.items.map((row) => contactView([row], chatOf(chats, row))), nextCursor: page.nextCursor }
 }

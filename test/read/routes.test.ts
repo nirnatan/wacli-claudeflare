@@ -154,7 +154,6 @@ describe('POST /chats/lookup', () => {
 		expect(await res.json()).toEqual({
 			items: [ann()],
 			contact: { pn: ANN, lid: ANN_LID, name: 'Ann Example', chat: k.ann },
-			contacts: [],
 			syncedAt: iso(SYNCED_AT),
 		})
 	})
@@ -166,7 +165,7 @@ describe('POST /chats/lookup', () => {
 	})
 
 	it('answers an unknown number with nothing, not an error', async () => {
-		expect(await json(await post(ACCOUNT, '/chats/lookup', { phone: '15550009999' }))).toEqual({ items: [], contact: null, contacts: [], syncedAt: iso(SYNCED_AT) })
+		expect(await json(await post(ACCOUNT, '/chats/lookup', { phone: '15550009999' }))).toEqual({ items: [], contact: null, syncedAt: iso(SYNCED_AT) })
 	})
 
 	it('finds a chat held only under the LID the contact has for the number, and both rows of a split', async () => {
@@ -197,7 +196,6 @@ describe('POST /chats/lookup', () => {
 		expect(await json(await post(account, '/chats/lookup', { phone: '+1 555 000 5555' }))).toEqual({
 			items: [{ id: lid, jid: '97531246801111@lid', kind: 'dm', name: null, lastMessageAt: null, unreadCount: 0, archived: false, pinned: false }],
 			contact: null,
-			contacts: [],
 			syncedAt: null,
 		})
 	})
@@ -207,7 +205,7 @@ describe('POST /chats/lookup', () => {
 		await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
 			upsertContact(new Sql(state.storage), { jids: ['15550001234@s.whatsapp.net'], pushName: 'Eli' }, 1)
 		})
-		expect(await json(await post(account, '/chats/lookup', { phone: '15550001234' }))).toEqual({ items: [], contact: { pn: '15550001234@s.whatsapp.net', lid: null, name: 'Eli', chat: null }, contacts: [], syncedAt: null })
+		expect(await json(await post(account, '/chats/lookup', { phone: '15550001234' }))).toEqual({ items: [], contact: { pn: '15550001234@s.whatsapp.net', lid: null, name: 'Eli', chat: null }, syncedAt: null })
 	})
 
 	it('finds the chat of a number whose LID mapping row does not parse, as if there were no mapping', async () => {

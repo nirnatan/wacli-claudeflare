@@ -89,6 +89,7 @@ describe('the registry', () => {
 		'chats.list': 'read',
 		'chats.get': 'read',
 		'chats.lookup': 'read',
+		'chats.find': 'read',
 		'messages.list': 'read',
 		'messages.search': 'read',
 		'messages.since': 'read',

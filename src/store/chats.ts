@@ -4,7 +4,7 @@ import type { Sql } from '../db/sql'
 import { chatCursor, pageSize, toPage } from './ids'
 import type { ChatCursor } from './ids'
 import { rowOfFirst, setClause } from './rows'
-import type { ChatId, ChatKind, ChatPatch, ChatRow, Filled, GroupMeta, Page, Resolved } from './types'
+import type { ChatId, ChatKind, ChatName, ChatPatch, ChatRow, Filled, GroupMeta, Page, Resolved } from './types'
 
 const COLUMNS =
 	'id, jid, alt_jid AS altJid, kind, name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt, muted_until AS mutedUntil, group_meta AS groupMeta, updated_at AS updatedAt'
@@ -133,16 +133,13 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 /** Whether any group chat lacks a name or its stored details: a scan of the chats until one is found, so a run that asks is one read of every chat when none is. */
 export const hasIncompleteGroup = (sql: Sql): boolean => sql.all("SELECT 1 FROM chats WHERE kind = 'group' AND (name IS NULL OR group_meta IS NULL) LIMIT 1").length > 0
 
-/**
- * Every chat for a search by name, in one pass over the table, with no member list: a group's name is the chat's own or else the subject of its stored
- * details, so `groupMeta` is null here and the whole of the table's rows are the read.
- */
-export const allChats = (sql: Sql): ChatRow[] =>
+/** Every chat as a search by name reads it: one pass over the table, newest activity first, without the member lists. */
+export const chatNames = (sql: Sql): ChatName[] =>
 	sql
-		.all<ChatSqlRow>(
-			`SELECT id, jid, alt_jid AS altJid, kind, COALESCE(name, group_meta ->> '$.subject') AS name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt, muted_until AS mutedUntil, NULL AS groupMeta, updated_at AS updatedAt FROM chats`,
+		.all<Omit<ChatName, 'archived'> & { archived: number }>(
+			`SELECT id, jid, alt_jid AS altJid, kind, COALESCE(name, group_meta ->> '$.subject') AS name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt FROM chats ORDER BY last_message_at DESC, id DESC`,
 		)
-		.map(toChat)
+		.map((row) => Object.assign(row, { archived: row.archived === 1 }))
 
 export interface ChatListRequest {
 	kind?: ChatKind

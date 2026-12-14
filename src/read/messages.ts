@@ -170,7 +170,7 @@ export function messageDetail(sql: Sql, row: MessageRow): MessageDetail {
 export function messagePage(sql: Sql, chat: ChatRow, after: MessageId | null, limit: number): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
 	const page = listMessages(sql, { chatId: chat.id, after, limit })
 	const resolved = resolve(sql, page.items, [chat], false)
-	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => listView(row, resolved, null)), nextCursor: page.nextCursor }
+	return { chat: chatView(chat, chatNameOf(chat, resolved.names)), items: page.items.map((row) => listView(row, resolved, null)), nextCursor: page.nextCursor }
 }
 
 /** Hits whose long text is cut around the first of the query's words. */

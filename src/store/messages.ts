@@ -228,16 +228,32 @@ export const listMessages = (sql: Sql, { chatId, after, limit }: MessageListRequ
 	return toPage(rows, size, (last) => messageCursor.encode(last.id))
 }
 
+/** The most messages one page of `listSince` reads: with `incoming`, the owner's own messages are read and skipped, and nothing indexes `from_me`. */
+export const SINCE_SCAN_ROWS = 1_000
+
 export interface SinceRequest {
-	fromId: number // the first id to read: `messageIdFrom` of the time
+	fromId: number // the lowest id to read
+	sinceMs: EpochMs | null // and of those, only messages stamped at or after this; an id holds only the second
 	incoming: boolean // only messages from others
-	after: MessageId | null
+	before: MessageId | null
 	limit: number
 }
 
-/** Messages of every chat from an id on, newest first, on the primary key: a page reads its `limit` + 1 rows, and more only for the own messages `incoming` skips. */
-export const listSince = (sql: Sql, { fromId, incoming, after, limit }: SinceRequest): Page<MessageRow> => {
+/**
+ * Messages of every chat from `fromId` on, newest first, on the primary key. A page reads at most `SINCE_SCAN_ROWS` rows: when it stops there, the
+ * cursor is the last id it read, so a short or empty page can still have a next one.
+ */
+export const listSince = (sql: Sql, { fromId, sinceMs, incoming, before, limit }: SinceRequest): Page<MessageRow> => {
 	const size = pageSize(limit)
-	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE id >= ? AND id < ?${incoming ? ' AND from_me = 0' : ''} ORDER BY id DESC LIMIT ?`, fromId, after ?? BEYOND_ANY_ID, size + 1).map(toMessage)
-	return toPage(rows, size, (last) => sinceCursor.encode(last.id))
+	const kept: MessageRow[] = []
+	let read = 0
+	let lowest = 0
+	for (const row of sql.each<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT ?`, fromId, before ?? BEYOND_ANY_ID, SINCE_SCAN_ROWS)) {
+		read++
+		lowest = row.id
+		if ((incoming && row.fromMe === 1) || (sinceMs !== null && row.ts < sinceMs)) continue
+		kept.push(toMessage(row))
+		if (kept.length > size) return toPage(kept, size, (last) => sinceCursor.encode(last.id))
+	}
+	return { items: kept, nextCursor: read === SINCE_SCAN_ROWS ? sinceCursor.encode(lowest as MessageId) : null } // the brand only marks where the number came from
 }

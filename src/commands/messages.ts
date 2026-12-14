@@ -1,10 +1,11 @@
 import * as v from 'valibot'
 import { messageDetail, messagePage, searchPage, sincePage } from '../read/messages'
-import { ISO_TIME } from '../read/time'
+import { ISO_TIME, isoTimeOrNull } from '../read/time'
 import type { MessagesGetResult, MessagesListResult, MessagesSearchResult, MessagesSinceResult } from '../read/types'
 import { getChat } from '../store/chats'
-import { messageCursor, messageIdFrom, searchCursor, sinceCursor } from '../store/ids'
-import { getMessage } from '../store/messages'
+import { messageCursor, messageIdBase, searchCursor, sinceCursor } from '../store/ids'
+import { getMessage, SINCE_SCAN_ROWS } from '../store/messages'
+import type { EpochMs } from '../store/types'
 import { chatIdOf, cursor, idText, messageIdOf, messageLimit, notFound, positionOf } from './params'
 import { paramsOf } from './define'
 import { defineRead } from './read'
@@ -12,8 +13,8 @@ import { defineRead } from './read'
 const since = v.pipe(
 	v.string('since must be a string'),
 	v.regex(ISO_TIME, 'since must be an ISO 8601 time in UTC ending in Z'),
-	v.transform(Date.parse),
-	v.check((time: number) => Number.isFinite(time), 'since must be a real date'), // the pattern allows 2026-13-45
+	v.check((text) => isoTimeOrNull(Date.parse(text))?.slice(0, 19) === text.slice(0, 19), 'since must be a date and a time that exist'), // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
+	v.transform((text) => Date.parse(text) as EpochMs),
 )
 
 export const MAX_QUERY_LENGTH = 1_000 // characters; a search reads at most 32 words
@@ -40,12 +41,15 @@ export const messageCommands = {
 			return searchPage(sql, { query: params.query, chatId, after: positionOf(params.cursor, searchCursor.decode), limit: params.limit })
 		},
 	}),
-	// A time is no secret and its digit runs are at most 4 long, so it travels in the URL like a cursor: `GET /messages?since=...`.
+	// A time is no secret and its digit runs are at most 4 long, and a message id is letters, so both travel in the URL like a cursor: `GET /messages?since=...`.
 	'messages.since': defineRead({
-		description:
-			"The inbox: lists messages stamped at or after `since` (an ISO time in UTC like 2026-12-14T09:30:00.000Z) in all chats, newest first, 20 by default; `incoming` keeps only messages from others. Each has its `chat` id and `chatName`, sender, text, quote and reactions as a count per emoji; a text over 2,000 characters is cut and marked `isExcerpt`.",
-		params: paramsOf({ since, incoming: v.optional(v.boolean('incoming must be a boolean'), false), cursor, limit: messageLimit }),
-		run: ({ sql }, params): MessagesSinceResult => sincePage(sql, { fromId: messageIdFrom(params.since), incoming: params.incoming, after: positionOf(params.cursor, sinceCursor.decode), limit: params.limit }),
+		description: `The inbox: messages of every chat, newest first, 20 by default, each with its \`chat\` and \`chatName\`, as messages.list shows them. \`incoming\` keeps messages from others. \`since\` (an ISO time in UTC) keeps those stamped at or after it; \`after\` (a message id) those after it in time order, never itself. A message is stamped when sent and stored when a sync brings it, up to the sync interval later (15 minutes by default) or much later, and nothing records its arrival: for what came since your last call, pass \`since\` earlier than that call by more than the sync interval and drop the ids you have seen. Page with \`nextCursor\` until it is null; a page reads at most ${SINCE_SCAN_ROWS} messages, so a short or empty page with a \`nextCursor\` means keep going.`,
+		params: paramsOf({ since: v.optional(since), after: v.optional(idText('after')), incoming: v.optional(v.boolean('incoming must be a boolean'), false), cursor, limit: messageLimit }),
+		run: ({ sql }, params): MessagesSinceResult => {
+			const after = params.after === undefined ? 0 : messageIdOf(params.after) + 1
+			const fromId = Math.max(params.since === undefined ? 0 : messageIdBase(params.since), after)
+			return sincePage(sql, { fromId, sinceMs: params.since ?? null, incoming: params.incoming, before: positionOf(params.cursor, sinceCursor.decode), limit: params.limit })
+		},
 	}),
 	'messages.get': defineRead({
 		description: 'Returns one message by its `id`, with its whole text, its media size, its chat, and each reaction with who reacted and when.',

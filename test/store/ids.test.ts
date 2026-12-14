@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ms } from './helpers'
 import { proto } from 'baileys'
-import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageIdFrom, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, sinceCursor, waTimestampMs } from '../../src/store/ids'
+import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, sinceCursor, waTimestampMs } from '../../src/store/ids'
 import type { ChatId, MessageId } from '../../src/store/types'
 
 const chat = (n: number) => n as ChatId
@@ -84,22 +84,6 @@ describe('message id base', () => {
 		const a = messageIdBase(ms(Date.UTC(2254, 11, 31)))
 		expect(a).toBeLessThan(messageIdBase(ms(Date.UTC(2255, 5, 1))))
 		expect(messageIdBase(ms(Date.UTC(2254, 11, 31, 0, 0, 1)))).toBeGreaterThan(a)
-	})
-})
-
-describe('message id from a time', () => {
-	it('is the slot of the first whole second at or after the time, since WhatsApp stamps whole seconds', () => {
-		const second = 1_765_584_000
-		expect(messageIdFrom(second * 1000)).toBe(second * SECOND_SLOT) // a message at that very second is in
-		expect(messageIdFrom(second * 1000 - 1)).toBe(second * SECOND_SLOT)
-		expect(messageIdFrom(second * 1000 + 1)).toBe((second + 1) * SECOND_SLOT) // one millisecond later it is out
-		expect(messageIdFrom(second * 1000 + 999)).toBe((second + 1) * SECOND_SLOT)
-	})
-
-	it('is clamped like the base, so any time a caller can write still gives an id that fits', () => {
-		expect(messageIdFrom(-5_000)).toBe(0)
-		expect(messageIdFrom(Number.NaN)).toBe(0)
-		expect(messageIdFrom(8.64e15)).toBe(messageIdBase(ms(Number.MAX_SAFE_INTEGER)))
 	})
 })
 

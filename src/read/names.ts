@@ -12,12 +12,12 @@ export const bestName = (rows: readonly Named[]): string | null =>
 /** The name of the person these JIDs stand for; pass every form known (a chat's `jid` and `altJid`), because a person can be two contact rows. */
 export type NameOf = (...jids: (string | null | undefined)[]) => string | null
 
-/** A lookup over contact rows already read: a contact is found by either of its forms, so a chat held under a LID gets the name of a contact stored under the phone number. */
-export function nameLookup(rows: readonly ContactRow[]): NameOf {
+/**
+ * The names of everyone these JIDs stand for, read with one statement for the whole page, and a lookup over the answer. A contact is found
+ * by either of its forms, so a chat held under a LID gets the name of a contact stored under the phone number.
+ */
+export function namesOf(sql: Sql, jids: Iterable<string | null | undefined>): NameOf {
 	const byForm = new Map<string, ContactRow>()
-	for (const row of rows) for (const form of [row.lid, row.pn]) if (form !== null) byForm.set(form, row)
+	for (const row of findContacts(sql, [...jids])) for (const form of [row.lid, row.pn]) if (form !== null) byForm.set(form, row)
 	return (...forms) => bestName(forms.flatMap((jid) => byForm.get(jidNormalizedUser(jid ?? '')) ?? []))
 }
-
-/** The names of everyone these JIDs stand for, read with one statement for the whole page, and a lookup over the answer. */
-export const namesOf = (sql: Sql, jids: Iterable<string | null | undefined>): NameOf => nameLookup(findContacts(sql, [...jids]))

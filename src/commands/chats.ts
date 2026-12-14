@@ -1,6 +1,7 @@
 import * as v from 'valibot'
-import { chatDetail, chatViews, findByName, lookupChats } from '../read/chats'
-import type { ChatsGetResult, ChatsListResult, ChatsLookupResult } from '../read/types'
+import { chatDetail, chatViews, lookupChats } from '../read/chats'
+import { findByName } from '../read/find'
+import type { ChatsFindResult, ChatsGetResult, ChatsListResult, ChatsLookupResult } from '../read/types'
 import { getChat, listChats } from '../store/chats'
 import { chatCursor } from '../store/ids'
 import { CHAT_KINDS } from '../store/types'
@@ -35,17 +36,14 @@ export const chatCommands = {
 	// A phone number and a name are private, so they come in a body, never in a URL (decision 13). `phone` is the same rule `auth.start` applies.
 	'chats.lookup': defineRead({
 		description:
-			'Finds a person or a group: by `phone` with its country code, or by `name`, one of the two. A name matches chat names, group subjects and contact names, case and accents ignored, each word you give starting a word of the name. `items` are chats, newest first; `contacts` the people matching a name, each with the `chat` id to read or null. Empty means nothing stored.',
-		params: v.pipe(
-			paramsOf({ phone: v.optional(phone), name: v.optional(name), limit }),
-			v.rawTransform(({ dataset, addIssue, NEVER }) => {
-				const { phone: number, name: text, limit: size } = dataset.value
-				if (number !== undefined && text === undefined) return { phone: number, limit: size }
-				if (text !== undefined && number === undefined) return { name: text, limit: size }
-				addIssue({ message: 'give exactly one of phone and name' })
-				return NEVER
-			}),
-		),
-		run: ({ sql }, params): ChatsLookupResult => (params.phone === undefined ? findByName(sql, params.name, params.limit) : lookupChats(sql, params.phone)),
+			'Finds the one-to-one chats and the contact for a phone number with its country code. An empty list means nothing is stored for the number, not that it is not on WhatsApp.',
+		params: paramsOf({ phone }),
+		run: ({ sql }, params): ChatsLookupResult => lookupChats(sql, params.phone),
+	}),
+	'chats.find': defineRead({
+		description:
+			'Finds people and groups by name: each word given must start a word of the name, case and accents ignored. `people` carry `chat`, the id of their one-to-one chat, or null; `groups` are group chats whose subject matches. `matchedName` is the name that matched when it is not `name`. A name the owner saved ranks first; a name a person gave WhatsApp can be anything (anyone can call themselves "Mom"). When several people match, ask the owner which one is meant: never pick.',
+		params: paramsOf({ name, limit }),
+		run: ({ sql }, params): ChatsFindResult => findByName(sql, params.name, params.limit),
 	}),
 }

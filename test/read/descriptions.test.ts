@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { commandNamed } from '../../src/commands/registry'
 
-const READS = ['chats.list', 'chats.get', 'chats.lookup', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list'] as const
+const READS = ['chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list'] as const
 
 describe('the descriptions an agent chooses a read command by', () => {
 	it.each(READS)('%s says what it returns, how fresh it is and how to refresh it, that ids are reused, and stays short', (name) => {
@@ -10,7 +10,7 @@ describe('the descriptions an agent chooses a read command by', () => {
 		expect(description).toContain('`syncedAt`')
 		expect(description).toContain('POST /sync')
 		expect(description).toMatch(/reused/)
-		expect(description?.length).toBeLessThanOrEqual(700)
+		expect(description?.length).toBeLessThanOrEqual(1_000) // the inbox needs its window and paging rules, and find its rule against picking one of several people
 	})
 
 	it('says what the ids are for, and what a null group and the order of chats mean', () => {
@@ -18,6 +18,12 @@ describe('the descriptions an agent chooses a read command by', () => {
 		expect(commandNamed('chats.list').description).toMatch(/skipped/)
 		expect(commandNamed('chats.get').description).toMatch(/`group` is null/)
 		expect(commandNamed('messages.list').description).toMatch(/messages\.get/)
+	})
+
+	it('tells an agent how to ask for what is new without losing or repeating a message, and never to pick one of several people', () => {
+		expect(commandNamed('messages.since').description).toMatch(/earlier than that call by more than the sync interval and drop the ids you have seen/)
+		expect(commandNamed('messages.since').description).toMatch(/empty page with a `nextCursor` means keep going/)
+		expect(commandNamed('chats.find').description).toMatch(/never pick/)
 	})
 
 	it('says that a list counts reactions and messages.get names who reacted', () => {

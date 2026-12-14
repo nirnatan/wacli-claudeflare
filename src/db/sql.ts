@@ -40,6 +40,17 @@ export class Sql {
 		return rows
 	}
 
+	/** Hands over the rows one at a time: a caller that stops early has read, and is charged for, only the rows it took. */
+	*each<T extends SqlRow = SqlRow>(query: string, ...bindings: SqlStorageValue[]): Generator<T, void, undefined> {
+		const cursor = this.#storage.sql.exec<T>(query, ...bindings)
+		try {
+			yield* cursor
+		} finally {
+			this.#read += cursor.rowsRead
+			this.#written += cursor.rowsWritten
+		}
+	}
+
 	/** For a statement whose rows nobody reads; returns the rows it wrote. */
 	run(query: string, ...bindings: SqlStorageValue[]): number {
 		const before = this.#written

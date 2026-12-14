@@ -22,8 +22,8 @@ describe('rows a read writes, through Account.execute', () => {
 				await instance.execute('messages.get', { message: k.m.hello }),
 				await instance.execute('contacts.list', {}),
 				await instance.execute('chats.list', { unread: true }),
-				await instance.execute('chats.lookup', { name: 'ann' }),
-				await instance.execute('messages.since', { since: '2025-01-01T00:00:00Z' }),
+				await instance.execute('chats.find', { name: 'ann' }),
+				await instance.execute('messages.since', { since: '2025-01-01T00:00:00Z', incoming: true }),
 			]
 			expect(results.every((result) => result.ok)).toBe(true)
 			return instance.sql.counts.written - before

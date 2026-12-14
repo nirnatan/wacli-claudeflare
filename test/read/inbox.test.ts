@@ -5,6 +5,7 @@ import { Sql } from '../../src/db/sql'
 import { TEXT_BOUND } from '../../src/read/messages'
 import { ensureChat } from '../../src/store/chats'
 import { insertMessage } from '../../src/store/messages'
+import { messageKey } from '../../src/store/ids'
 import type { EpochMs } from '../../src/store/types'
 import { ANN_LID, BOB } from '../fixtures/events'
 import { get, iso, seedReadAccount, SYNCED_AT, T } from './fixture'
@@ -25,7 +26,7 @@ const inbox = async (account: string, query: string) => {
 }
 const order = ({ m }: Seeded) => [m.long, m.count, m.drive, m.who, m.ping, m.ghost, m.orphan, m.quoting, m.photo, m.revoked, m.edited, m.reply, m.hello]
 
-describe('GET /messages?since=', () => {
+describe('GET /messages', () => {
 	it('lists the messages of every chat from the time on, newest first, each with its chat and the chat name', async () => {
 		const body = await inbox(ACCOUNT, `since=${iso(T + 9_000)}`)
 		expect(body.items.map((m: { id: string }) => m.id)).toEqual([k.m.long, k.m.count, k.m.drive, k.m.who, k.m.ping])
@@ -58,11 +59,36 @@ describe('GET /messages?since=', () => {
 		expect((await inbox(ACCOUNT, `since=${iso(T)}&incoming=false&limit=200`)).items).toEqual(all.items)
 	})
 
-	it('counts a message at the second of `since` in, and one a millisecond later out', async () => {
+	it('lists every chat\'s messages, newest first, with no window at all', async () => {
+		expect((await inbox(ACCOUNT, 'limit=200')).items.map((m: { id: string }) => m.id)).toEqual(order(k))
+	})
+
+	it('keeps a message stamped at `since`, to the millisecond, and leaves out one stamped before it', async () => {
 		expect((await inbox(ACCOUNT, `since=${iso(T)}&limit=200`)).items.map((m: { id: string }) => m.id)).toContain(k.m.hello)
 		expect((await inbox(ACCOUNT, `since=${iso(T + 1)}&limit=200`)).items.map((m: { id: string }) => m.id)).not.toContain(k.m.hello)
 		expect((await inbox(ACCOUNT, `since=${iso(T + 13_000)}`)).items.map((m: { id: string }) => m.id)).toEqual([k.m.long])
 		expect((await inbox(ACCOUNT, `since=${iso(T + 13_001)}`)).items).toEqual([])
+	})
+
+	it('keeps a message whose stored time is not a whole second, which an id rounded to the next second skipped', async () => {
+		const account = 'read-inbox-fraction'
+		const id = await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			return messageKey(insertMessage(sql, { chatId: ensureChat(sql, [BOB], 1).row.id, waId: 'NOSTAMP', fromMe: false, ts: (T + 20_500) as EpochMs, kind: 'text', text: 'stamped on arrival', source: 'live' }).id) // a message with no timestamp keeps its receive time
+		})
+		expect((await inbox(account, `since=${iso(T + 20_200)}`)).items.map((m: { id: string }) => m.id)).toEqual([id])
+		expect((await inbox(account, `since=${iso(T + 20_500)}`)).items.map((m: { id: string }) => m.id)).toEqual([id])
+		expect((await inbox(account, `since=${iso(T + 20_501)}`)).items).toEqual([])
+	})
+
+	it('takes `after`, a message id, and lists only what comes after it in time order, never the message itself', async () => {
+		const all = order(k)
+		expect((await inbox(ACCOUNT, `after=${k.m.ping}&limit=200`)).items.map((m: { id: string }) => m.id)).toEqual(all.slice(0, all.indexOf(k.m.ping)))
+		expect((await inbox(ACCOUNT, `after=${k.m.long}`)).items).toEqual([]) // the newest: nothing after it, and no repeat
+		expect((await inbox(ACCOUNT, `after=${k.m.hello}&since=${iso(T + 12_000)}&limit=200`)).items.map((m: { id: string }) => m.id)).toEqual([k.m.long, k.m.count]) // both bounds hold
+		const res = await get(ACCOUNT, '/messages?after=msg_0')
+		expect(res.status).toBe(404)
+		expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'there is no such message' } })
 	})
 
 	it('reads the forms of a time a client writes: no milliseconds, a percent-escaped colon, and a time long before or after every message', async () => {
@@ -105,11 +131,13 @@ describe('GET /messages?since=', () => {
 	})
 
 	it.each([
-		['since is missing', '', 'since is required'],
 		['since is not a time', 'since=today', 'since must be an ISO 8601 time in UTC ending in Z'],
 		['since has an offset', 'since=2026-12-14T09:30:00%2B02:00', 'since must be an ISO 8601 time in UTC ending in Z'],
 		['since is a date', 'since=2026-12-14', 'since must be an ISO 8601 time in UTC ending in Z'],
-		['since is not a date', 'since=2026-13-45T00:00:00Z', 'since must be a real date'],
+		['since is not a date', 'since=2026-13-45T00:00:00Z', 'since must be a date and a time that exist'],
+		['since is a day February does not have', 'since=2026-02-30T00:00:00Z', 'since must be a date and a time that exist'], // V8 reads it as March 2
+		['since is the 24th hour', 'since=2026-12-14T24:00:00Z', 'since must be a date and a time that exist'], // V8 reads it as the next day
+		['since has a 60th second', 'since=2026-12-14T09:30:60.000Z', 'since must be a date and a time that exist'],
 		['incoming is not a boolean', `since=${new Date(T).toISOString()}&incoming=yes`, 'incoming must be true or false'],
 		['limit is out of range', `since=${new Date(T).toISOString()}&limit=0`, 'limit must be a whole number from 1 to 200'],
 	])('refuses a request when %s, naming the rule and never quoting what was sent', async (_name, query, message) => {

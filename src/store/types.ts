@@ -44,6 +44,9 @@ export interface ChatRow {
 	updatedAt: number
 }
 
+/** A chat as a search by name reads it: `name` is the chat's own, or else the subject of its stored group details. */
+export type ChatName = Pick<ChatRow, 'id' | 'jid' | 'altJid' | 'kind' | 'name' | 'lastMessageAt' | 'unreadCount' | 'archived' | 'pinnedAt'>
+
 /** What a caller may change on a chat. `lastMessageAt` only ever rises; the rest are set as given. */
 export type ChatPatch = Partial<Pick<ChatRow, 'name' | 'lastMessageAt' | 'unreadCount' | 'archived' | 'pinnedAt' | 'mutedUntil' | 'groupMeta'>>
 
