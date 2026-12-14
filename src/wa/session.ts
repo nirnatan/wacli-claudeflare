@@ -1,7 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
 import { Connection } from './connection'
-import type { CloseReason, ConnectionEnded, ConnectionEvent, ConnectName } from './connection'
+import type { AttachSocket, CloseReason, ConnectEnding, ConnectionEnded, ConnectionEvent, ConnectName } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
@@ -69,17 +69,33 @@ export class Session {
 	readonly #report: (report: SessionReport) => void
 	#state: SessionState
 	#pairing: Pairing | undefined
+	#watcher: ((state: SessionState) => void) | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void, attach?: AttachSocket) {
 		this.#auth = auth
 		this.#report = report
-		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
+		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event), attach)
 		this.#state = auth.loadState()
 		if (this.#state.kind === 'pairing') this.#abandonPairing()
 	}
 
 	get state(): SessionState {
 		return this.#state
+	}
+
+	/** Tells `watcher` after every change of state, so the schedule follows the account: paired, logged out, revoked. Changes while the session loads are not told. */
+	watch(watcher: (state: SessionState) => void): void {
+		this.#watcher = watcher
+	}
+
+	/** Opens the connection a sync run uses, or joins the one in flight, and reports whether it opened. The run, not a settle timer, ends it. */
+	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command' | 'connect'>): Promise<boolean> {
+		return this.#connect(trigger, true)
+	}
+
+	/** Ends the run's connection: the socket is flushed and closed, and the attempt reports `ending`. */
+	concludeRun(ending: Extract<ConnectEnding, 'drained' | 'deadline' | 'budget' | 'failed'>, message: string): void {
+		this.#connection.conclude(ending, message)
 	}
 
 	async start(input: StartInput): Promise<StartResult> {
@@ -166,11 +182,12 @@ export class Session {
 		if (wipe) this.#auth.reset(next, wipe)
 		else this.#auth.saveState(next)
 		this.#state = next
+		this.#watcher?.(next)
 	}
 
-	#connect(openedBy: ConnectName): Promise<boolean> {
+	#connect(openedBy: ConnectName, managed = false): Promise<boolean> {
 		const creds = this.#auth.loadCreds()
-		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, openedBy) : Promise.resolve(false)
+		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, openedBy, managed) : Promise.resolve(false)
 	}
 
 	#openForPairing(pairing: Pairing): void {
