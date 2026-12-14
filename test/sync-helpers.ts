@@ -24,9 +24,9 @@ export interface Harness {
 }
 
 /** A paired account object (restarted, so it loads its stored state) with a fake WhatsApp, and the vars of its env overridden. */
-export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T>, { vars = {}, paired = true, seed }: { vars?: Record<string, string>; paired?: boolean; seed?: (sql: Sql) => void } = {}): Promise<T> {
+export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T>, { vars = {}, paired = true, seed, groupsAskedAt }: { vars?: Record<string, string>; paired?: boolean; seed?: (sql: Sql) => void; groupsAskedAt?: number | null } = {}): Promise<T> {
 	vi.useRealTimers() // seeding and the object's startup are real I/O; fake timers are on again once the object is up
-	if (paired) await seedPaired(name)
+	if (paired) await seedPaired(name, undefined, undefined, groupsAskedAt)
 	if (seed) await seedAccount(name, (_store, sql) => seed(sql))
 	return runInDurableObject(env.ACCOUNT.getByName(name), async (_instance, state) => {
 		const account = new Account(state, { ...env, ...vars })

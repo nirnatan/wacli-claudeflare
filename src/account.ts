@@ -22,6 +22,7 @@ import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
 import type { Intake } from './wa/intake'
 import { SyncRunner } from './wa/sync'
+import { GroupFetchStore } from './wa/group-fetch'
 import { syncInterval } from './wa/sync-interval'
 import { SyncStateStore } from './wa/sync-state'
 import { rowsBudget } from './wa/budget'
@@ -59,7 +60,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 			},
 			(socket, context) => this.sync.attach(socket, context), // every socket stores what it receives, whoever opened it
 		)
-		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
+		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
 		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
 		this.ready = ctx.blockConcurrencyWhile(async () => {
 			this.sync.recover() // a run the last instance did not finish

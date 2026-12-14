@@ -3,6 +3,7 @@ import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import { DisconnectReason, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
+import { GroupFetchStore } from '../src/wa/group-fetch'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
@@ -631,7 +632,7 @@ describe('the schedule', () => {
 				await settle(3_000)
 				expect(await run).toMatchObject({ ok: true })
 			},
-			{ paired: false },
+			{ paired: false, seed: (sql) => new GroupFetchStore(sql).record(Date.now()) }, // a first run would ask for the groups
 		))
 
 	it('does not touch the alarm while a run is in flight: the run sets the next one', () =>

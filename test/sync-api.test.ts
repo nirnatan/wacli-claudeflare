@@ -37,7 +37,7 @@ describe('POST /sync', () => {
 			}),
 		)
 		await runInDurableObject(env.ACCOUNT.getByName('api-sync-ok'), (instance: Account) => {
-			instance.sync.timing = { quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, pollMs: 10 } // real timers here: the object's own
+			instance.sync.timing = { quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, groupQueryMs: 100, pollMs: 10 } // real timers here: the object's own
 		})
 		const res = await sync('api-sync-ok')
 		expect(res.status).toBe(200)

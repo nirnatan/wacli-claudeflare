@@ -187,6 +187,14 @@ export class Intake implements SocketHooks {
 		this.openAt = Date.now()
 	}
 
+	/**
+	 * Asks WhatsApp for every group the account is in, one query that changes nothing and is seen by nobody. Baileys emits the answer as `groups.update`
+	 * before it returns, so the handler above has stored it (or Baileys' buffer holds it for the next tick); what comes back here is only the count.
+	 */
+	async fetchGroups(): Promise<number> {
+		return Object.keys(await this.#socket.groupFetchAllParticipating()).length
+	}
+
 	flag(): void {
 		this.flagAt = Date.now()
 		this.#onChange()

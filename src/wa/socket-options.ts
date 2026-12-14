@@ -1,5 +1,5 @@
 import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
-import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAVersion } from 'baileys'
+import type { AuthenticationState, BaileysEventMap, BinaryNode, GroupMetadata, makeEventBuffer, WAVersion } from 'baileys'
 import { log, loggerLine } from '../log'
 import { describeError } from './errors'
 import { installPbkdf2Shim } from './pbkdf2-shim'
@@ -41,6 +41,7 @@ export interface WaSocket { // the part of a Baileys socket the session drives, 
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>
+	groupFetchAllParticipating(): Promise<Record<string, GroupMetadata>> // a read-only IQ; Baileys emits its answer as `groups.update` before it returns
 }
 
 type CreatedSocket =

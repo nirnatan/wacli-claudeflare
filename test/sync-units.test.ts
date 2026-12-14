@@ -207,7 +207,7 @@ describe('SyncStateStore', () => {
 
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, queryPending: false, budgetSpent: false, ...over }, T)
 
 	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
@@ -229,6 +229,12 @@ describe('the done rule', () => {
 
 	it('is not done while Baileys buffers, and looks again soon', () => {
 		expect(at('settling', { now: 10_000 + 20_000, activityAt: 10_000, buffering: true })).toEqual({ done: false, recheckAt: 10_000 + 20_000 + T.pollMs })
+	})
+
+	it('is not done while a group query is in flight, however quiet, and only the deadline ends it', () => {
+		expect(at('settling', { now: 10_000 + T.quietMs, queryPending: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs + T.pollMs })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, queryPending: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
+		expect(at('settling', { now: 10_000 + T.deadlineMs, queryPending: true })).toEqual({ done: true, stop: 'deadline' })
 	})
 
 	it('ends at the deadline, buffering or not, flag or not', () => {

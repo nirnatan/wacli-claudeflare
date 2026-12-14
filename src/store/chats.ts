@@ -130,6 +130,9 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 	return getChat(sql, id) // RETURNING counted the same 3 rows read (measured)
 }
 
+/** Whether any group chat lacks a name or its stored details: a scan of the chats until one is found, so a run that asks is one read of every chat when none is. */
+export const hasIncompleteGroup = (sql: Sql): boolean => sql.all("SELECT 1 FROM chats WHERE kind = 'group' AND (name IS NULL OR group_meta IS NULL) LIMIT 1").length > 0
+
 export interface ChatListRequest {
 	kind?: ChatKind
 	after: ChatCursor | null

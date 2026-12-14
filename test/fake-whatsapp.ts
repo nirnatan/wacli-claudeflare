@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { DisconnectReason, makeEventBuffer } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, BinaryNode, WAMessage } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, GroupMetadata, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
@@ -16,6 +16,11 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * the maps `ev.process` hands over are consolidated as on a real socket: a receipt merges into its message, `flush` releases what is buffered, and
  * `end()` destroys the buffer without flushing it.
  *
+ * Its group query is Baileys' (`Socket/groups.js` about 23-58): a request that waits for the test to play WhatsApp's answer, then `groups.update` through
+ * this buffer with the whole list, then the same list returned; a socket that ends rejects what is still waiting, as Baileys' query does when the
+ * WebSocket closes. It does not model what only a live run proves: that the IQ is accepted, the shape of a real answer (participants, LIDs), and
+ * how long it takes.
+ *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
@@ -26,6 +31,7 @@ export class FakeSocket implements WaSocket {
 	readonly ev = makeEventBuffer(this.logger) // so the buffer's own warnings are real lines
 	readonly ws = new EventEmitter() // Baileys' frame emitter: only the `CB:ib` the service listens to is played
 	readonly calls: string[] = []
+	readonly groupQueries: PromiseWithResolvers<Record<string, GroupMetadata>>[] = [] // one for each `groupFetchAllParticipating` call that no answer has settled
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
@@ -60,6 +66,7 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
+		for (const query of this.groupQueries.splice(0)) query.reject(error ?? boom(DisconnectReason.connectionClosed, 'Connection Closed')) // `Socket/socket.js` about 86-110: the close rejects a query that waits
 		void this.#teardown(error)
 	}
 
@@ -82,6 +89,26 @@ export class FakeSocket implements WaSocket {
 		this.creds.me = { id: `${phone}@s.whatsapp.net`, name: '~' }
 		this.ev.emit('creds.update', this.creds)
 		return this.sendPairingRequest()
+	}
+
+	async groupFetchAllParticipating(): Promise<Record<string, GroupMetadata>> {
+		this.calls.push('groups')
+		const query = Promise.withResolvers<Record<string, GroupMetadata>>()
+		this.groupQueries.push(query)
+		const data = await query.promise
+		this.ev.emit('groups.update', Object.values(data)) // `sock.ev.emit`, so it is buffered while Baileys buffers
+		return data
+	}
+
+	/** WhatsApp answers every waiting group query with these groups. */
+	answerGroups(groups: readonly GroupMetadata[]): void {
+		const data = Object.fromEntries(groups.map((group) => [group.id, group]))
+		for (const query of this.groupQueries.splice(0)) query.resolve(data)
+	}
+
+	/** WhatsApp refuses every waiting group query. */
+	refuseGroups(message = 'forbidden'): void {
+		for (const query of this.groupQueries.splice(0)) query.reject(boom(403, message))
 	}
 
 	offerQr(qr: string): void {
