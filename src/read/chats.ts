@@ -1,7 +1,7 @@
 import { jidEncode } from 'baileys'
 import type { Sql } from '../db/sql'
 import { findChats } from '../store/chats'
-import { findContact } from '../store/contacts'
+import { findContacts } from '../store/contacts'
 import { chatKey } from '../store/ids'
 import type { ChatRow } from '../store/types'
 import { storedOtherForm } from '../wa/auth-store'
@@ -48,12 +48,12 @@ export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
 
 /**
  * The one-to-one chats held under a phone number, as digits with the country code: under its JID, or under its LID, which the mapping
- * Baileys keeps (one row read) or the contact for that number may know.
+ * Baileys keeps (one row read) or the contact for that number may know. The contact is every row either form finds, named as the chats are.
  */
 export function lookupChats(sql: Sql, digits: string): ChatsLookupResult {
 	const pn = jidEncode(digits, 's.whatsapp.net')
 	const mapped = storedOtherForm(sql, pn)
-	const contact = findContact(sql, [pn, mapped])?.row ?? null
-	const rows = findChats(sql, [pn, mapped, contact?.lid]).filter((row) => row.kind === 'dm')
-	return { items: chatViews(sql, rows), contact: contact && contactView(contact) }
+	const contacts = findContacts(sql, [pn, mapped])
+	const rows = findChats(sql, [pn, mapped, ...contacts.map((contact) => contact.lid)]).filter((row) => row.kind === 'dm')
+	return { items: chatViews(sql, rows), contact: contacts.length === 0 ? null : contactView(contacts) }
 }

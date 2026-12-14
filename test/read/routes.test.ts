@@ -200,6 +200,21 @@ describe('POST /chats/lookup', () => {
 		})
 	})
 
+	it('names a person held as two contact rows by the saved name on either, and carries both forms, as the chat views do', async () => {
+		const account = 'read-lookup-split'
+		await runInDurableObject(env.ACCOUNT.getByName(account), async (_instance, state) => {
+			const sql = new Sql(state.storage)
+			upsertContact(sql, { jids: ['15550006666@s.whatsapp.net'], pushName: 'Pushy' }, 1) // learned before the mapping: two rows, never merged
+			upsertContact(sql, { jids: ['97531246806666@lid'], savedName: 'Saved Sam' }, 1)
+			const mappings = new LIDMappingStore(addTransactionCapability(new AuthStore(sql).keys, silentLogger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }), silentLogger)
+			await mappings.storeLIDPNMappings([{ lid: '97531246806666@lid', pn: '15550006666@s.whatsapp.net' }])
+			ensureChat(sql, ['97531246806666@lid'], 1)
+		})
+		const body = await json(await post(account, '/chats/lookup', { phone: '15550006666' }))
+		expect(body.contact).toEqual({ pn: '15550006666@s.whatsapp.net', lid: '97531246806666@lid', name: 'Saved Sam' })
+		expect(body.items.map((chat: { name: string }) => chat.name)).toEqual(['Saved Sam'])
+	})
+
 	it.each([[{ phone: 'abc' }], [{ phone: '123' }], [{ phone: 15550001111 }], [{}], [{ phone: '15550001111', extra: 1 }]])('refuses %j', async (body) => {
 		const res = await post(ACCOUNT, '/chats/lookup', body)
 		expect(res.status).toBe(400)
