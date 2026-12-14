@@ -12,7 +12,7 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 
 **What exists** (built, merged, deployed by Workers Builds):
 
-- A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and one RPC route, `POST /v1/accounts/:account/commands/:name`, for the three auth commands.
+- A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and REST routes for the auth commands (PR 4): `GET /status`, `POST /pairing`, `DELETE /pairing`, `DELETE /session` under `/v1/accounts/:account`. The RPC route is gone.
 - The `Account` Durable Object: Baileys auth state in SQLite, QR and phone-code pairing, logout, the revoked-session marker; and a server-rendered pairing page at `/ui`.
 - Two replacements of custom code (PR 3b): the pairing page decodes the linked JID with Baileys' `jidDecode`, and `Promise.withResolvers` replaced a local helper. `AGENTS.md` ("Baileys first") lists what stays custom and why.
 - Service mode (`read-only` or `read-send`) as a deploy variable checked inside every command, and one structured log line per command, connection attempt and pairing.
@@ -26,15 +26,14 @@ Nothing is stored, synced or sent yet. **Inferred:** any connection made today r
 
 **What comes next**, in landing order:
 
-1. PR 4: REST routes, with the auth commands moved onto them and the RPC route removed.
-2. PR 5: the lean store.
-3. PR 6: ingest, which maps Baileys events to rows.
-4. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
-5. PR 7b: history and the first sync after pairing.
-6. PR 7c: connections for commands that need WhatsApp.
-7. PR 8: the read endpoints.
-8. PR 9: sending text.
-9. PR 10: media download on demand.
+1. PR 5: the lean store.
+2. PR 6: ingest, which maps Baileys events to rows.
+3. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
+4. PR 7b: history and the first sync after pairing.
+5. PR 7c: connections for commands that need WhatsApp.
+6. PR 8: the read endpoints.
+7. PR 9: sending text.
+8. PR 10: media download on demand.
 
 **What is yours to decide**: the 14 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
 
@@ -125,7 +124,7 @@ Every limit applies to the whole Cloudflare account, so all WhatsApp accounts on
 | Limit (Free) | Figure | Expected use, one account | Headroom |
 |---|---|---|---|
 | Worker requests | 100,000 a day | API calls, plus at most 60 page loads per 3-minute pairing | large |
-| Worker CPU per request | 10 ms, Error 1102 above it; `limits.cpu_ms` is Paid only | QR page about 1 ms warm, 7 to 9 ms on a cold isolate (**measured** in Node, below) | thin on a cold isolate |
+| Worker CPU per request | 10 ms, Error 1102 above it; `limits.cpu_ms` is Paid only | API requests 0 to 2 ms (**measured** on production). The QR page measured 5 to 40 ms before the account took over drawing the QR, and 0.03 ms warm in local workerd after it (below) | large once the edge figure after the change confirms it |
 | Subrequests | 50 per request | a few per sync or download (**inferred**) | large |
 | DO requests | 100,000 a day; alarms, RPC and WebSocket messages count, incoming WebSocket messages at 20:1 | under 1,000 (**inferred**) | about 100 accounts |
 | DO duration | 13,000 GB-s a day, billed at 128 MB | 120 GB-s at a 15-minute interval if a sync lasts 10 s (PR 7a's pass mark); 365 GB-s if it lasts 30 s, like the one measured connection (3.8 GB-s) | 35 to 100 accounts |
@@ -162,7 +161,7 @@ Also within limits, from the same pages: the bundle (6.25 MiB of 64 MiB, **measu
 | First history sync of 2,500 messages (the proposed cap) | about 17,500, plus its chats and contacts; all history writes stop at 35,000, so the same day keeps at least 33,000, about 4,700 text messages |
 | Pairing | about 1,000: 812 pre-keys (`INITIAL_PREKEY_COUNT`, `Defaults/index.js`) and the creds |
 
-**Gateway CPU** (**measured** in Node 22, a proxy for `workerd`): `qrSvg` 6.8 to 8.9 ms on its first call and 1.1 ms warm; the account page 2.4 to 3.1 ms, then 1.0 ms; cookie HMAC 0.02 ms. **Inferred:** a fresh isolate drawing the first QR spends 7 to 12 ms of the 10 ms, and a failure costs one 3-second refresh. PR 4 measures it live.
+**Gateway CPU** (**measured**). On production, Free plan, 2026-12-14, `cpuTime` from `wrangler tail`: 20 loads of `GET /ui/accounts/<account>` with a QR offered took 5 to 40 ms, median 19 ms, all 200. API requests on the same Worker took 0 to 2 ms, and the `Account` object's `execute` calls 0 ms. In local workerd the page took 1.25 to 1.29 ms warm and 5 to 6 ms on a first load. Drawing the QR was 1.28 ms of that, almost all of it in `uqr`'s `encode`. Everything else, the cookie HMAC included, was 0.020 ms. **Inferred:** the edge runs 6 to 9 times slower than local workerd, so a warm draw costs about 8 to 12 ms there and a cold one more. The spread from 5 to 40 ms is JIT warmth across isolates, not a cost outside the QR. **Not established:** whether a cold start's module evaluation counts in `cpuTime`. The [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) page (2026-11-25) lists startup under its own 1-second limit and does not say. Since then the `Account` object draws each QR once (`AGENTS.md`, "The pairing pages"), and the page takes 0.032 to 0.038 ms warm in local workerd. `spikes/free-tier/gateway-cpu.test.ts` reruns the comparison, and its README gives the edge procedure. The edge figure after the change is still to be measured.
 
 **Durable Object CPU** (**measured** on production, Free plan, 2026-12-13, `cpuTime` from `wrangler tail`). `GET /internal/handshake` with the pairing-key self-test, 3 of 3: HTTP 200, handshake 276 to 361 ms, `pairingKey: { ok: true, capped: true, ms: 0 }`; the `Account` object used 695, 1,040 and 774 ms of CPU, outcome ok, and the gateway 1 to 2 ms. The same call before the fix, handshake only, used 66 ms. So one key derivation costs about 630 to 975 ms of CPU on the edge against 106 ms in local workerd, and a Durable Object event ran over 1 s of CPU without being stopped: the Workers 10 ms limit does not apply to it. Also measured: `auth.start` by QR 136 ms, `auth.status` 0 to 2 ms. A code pairing derives the key twice (`Socket/socket.js` about 658, `Socket/messages-recv.js` about 1019), so about 1.3 to 2 s of CPU per code pairing (**inferred**). `pairingKey.ms` read 0 because wall time does not advance without I/O; CPU comes from `cpuTime` or `$workers.cpuTimeMs`. Local CPU understated the edge 6 to 9 times, so every CPU budget needs an edge measurement.
 
@@ -170,7 +169,7 @@ Also within limits, from the same pages: the bundle (6.25 MiB of 64 MiB, **measu
 
 | Feature | Verdict | What breaks it, and the answer |
 |---|---|---|
-| Pairing and its page | Fits, with two risks | The page: above 8 ms p99 in PR 4, the `Account` renders each QR's SVG once and stores it. The object: the code-pairing key ran about 1 s of CPU on production (**measured**); the 812 pre-keys of a completed pairing are unmeasured, and PR 7b measures them. |
+| Pairing and its page | Fits, with two risks | The page: it measured 5 to 40 ms of gateway CPU on production with a QR, so the `Account` now draws each QR once and keeps the drawing in memory with the offer. That brings the gateway's page to 0.03 ms warm locally, and the edge figure after the change is still to be measured. The object: the code-pairing key ran about 1 s of CPU on production (**measured**); the 812 pre-keys of a completed pairing are unmeasured, and PR 7b measures them. |
 | Sync | Fits, with two risks | Alarms on Free are undocumented (fallback: one Cron Trigger). The CPU and memory of a first history sync are unmeasured. |
 | Storing and reading | Fits, bounded | About 10,000 text messages a day per 70,000 budget rows; history only up to a cap; every query and search bounded. |
 | Sending text, media download | Fit | Human-paced sends; media fetched from WhatsApp's CDN on each request, with no R2. |
@@ -529,10 +528,10 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## Pull requests in landing order
 
-	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3 ─> PR 3b
-	next:   PR 4 REST ──────────────────┬─> PR 7a sync ─┬─> PR 7b history
-	        PR 5 store ─┬─> PR 6 ingest ┘               └─> PR 7c connections ─┬─> PR 9 send
-	                     └─> PR 8 read (also needs PR 4) ──────────────────────┘
+	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3 ─> PR 3b ─> PR 4 REST
+	next:   PR 5 store ─┬─> PR 6 ingest ─> PR 7a sync ─┬─> PR 7b history
+	                    │                              └─> PR 7c connections ─┬─> PR 9 send
+	                    └─> PR 8 read ────────────────────────────────────────┘
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
 
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
@@ -608,8 +607,8 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [x] Built differently: `not_found` is the router's answer only, so it is not in `LEVEL`, and neither is `unauthorized`: neither has a log line. `budget` and a command-level `not_found` wait for PR 7a and PR 8 (see [REST API](#rest-api)). A wrong method on a known path is 404, not 405. The router decodes query values, the URL names are closed in the types, and a body is bounded. `GET /status` takes no `connect`, so a connection check is not reachable over REST yet. `auth.cancel` returns `{ cancelled: false, state }` when nothing is pairing and `conflict` once the phone accepted. A router refusal of a stray query or body key is `params`. A call into the account that throws is a 500 in the one shape, caught once in the gateway for every path but `/ui`, with an `unexpected` log line (`surface: 'api'`, as `handleUi` writes `'page'`).
 - [x] Result: `curl -X POST .../v1/accounts/default/pairing -d '{"method":"qr"}'` returns a QR. The old RPC route returns 404.
 - [x] Unit: the compiler refuses a wrong row (one `@ts-expect-error` per rule) and a row made without `route()`, and a test refuses a repeated path parameter and two rows of one method that can match one path; a parameter from the wrong source gets `params`; query values decode and a bad one gets `params`; an empty body on a route that takes none passes in every shape a client sends it (through the Worker's loopback) and a body with content is refused, and a body over the bound is refused, with or without a true Content-Length; each error code gives its status and the one shape; a malformed store id gives 404 (**not built**: no route has a store id yet, so PR 8 adds it); `auth.cancel` at each waiting stage and after acceptance; 401 without the token; the page still pairs and cancels.
-- [ ] Live: on a Preview, run `GET /status`, `POST /pairing` with QR, `DELETE /pairing`. Pass: 200, 200, 200, and no invocation log for the Worker shows a path or query with a run of 7 or more digits.
-- [ ] Perf: `$workers.cpuTimeMs` in Workers Logs. Pass: p99 under 5 ms on API requests, and p99 under 8 ms on `/ui` pages that draw a QR, over at least 20 cold and warm page loads. Above 8 ms, the `Account` renders the SVG once per QR text and stores it, in this pull request.
+- [x] Live: on a Preview, run `GET /status`, `POST /pairing` with QR, `DELETE /pairing`. Pass: 200, 200, 200, and no invocation log for the Worker shows a path or query with a run of 7 or more digits. Run on production on 2026-12-14: 200, 200 with a QR, 200, and no logged URL had a run of 7 or more digits across 59 invocations.
+- [ ] Perf: `$workers.cpuTimeMs` in Workers Logs. Pass: p99 under 5 ms on API requests, and p99 under 8 ms on `/ui` pages that draw a QR, over at least 20 cold and warm page loads. Above 8 ms, the `Account` renders the SVG once per QR text and stores it, in this pull request. Measured on production on 2026-12-14 with `cpuTime` from `wrangler tail`: API requests took at most 2 ms (pass). The QR page took 5 to 40 ms over 20 loads, median 19 ms (fail). The remedy is a follow-up pull request: the `Account` draws each QR once and keeps the drawing in memory with the offer (`perf-qr-in-account`). There the page takes 0.032 to 0.038 ms warm in local workerd, against 1.30 to 1.35 ms before (`spikes/free-tier/gateway-cpu.test.ts`). The edge figure after its deploy is still to be measured.
 
 ### PR 5: the lean store
 
@@ -715,7 +714,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - **Real billed duration and rows per day**, including FTS5 shadow rows and whether outbound WebSocket frames bill as requests. PR 5 and PR 7a measure them.
 - **What the service sees when a daily allowance runs out**, and whether auth state survives a failed write. The budget stop exists so this never happens.
 - **Storage per object**: 1 GB or 10 GB. The plan assumes 1 GB.
-- Also open, each in its section: which form `remoteJidAlt` carries on self-sent stanzas, whether the phone sends `markChatAsRead`, gateway CPU in `workerd`, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
+- Also open, each in its section: which form `remoteJidAlt` carries on self-sent stanzas, whether the phone sends `markChatAsRead`, the QR page's gateway CPU on the edge after the `Account` took over drawing the QR, the query string in the invocation log, withholding `inactive` receipts, how long the CDN keeps media, and a media upload from the edge. The rows-written and gateway-CPU numbers rerun with `spikes/free-tier/`; none runs in CI.
 
 ## How this plan changed
 
