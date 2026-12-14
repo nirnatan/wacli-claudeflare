@@ -60,12 +60,15 @@ export async function seedAccount(name: string, seed: (store: AuthStore, sql: Sq
 	await abortAllDurableObjects()
 }
 
+/** An attempt of the group query that WhatsApp answered. */
+export const ANSWERED = { why: 'first', result: 'ok' } as const
+
 /** A paired account that has asked for its groups a moment ago, so its first run asks nothing: `groupsAskedAt` is when, or null for an account that never asked. */
 export const seedPaired = (name: string, jid = JID, pairedAt = 1, groupsAskedAt: number | null = Date.now()) =>
 	seedAccount(name, (store, sql) => {
 		store.saveCreds(linkedCreds(jid))
 		store.saveState({ kind: 'paired', jid, pairedAt })
-		if (groupsAskedAt !== null) new GroupFetchStore(sql).record(groupsAskedAt)
+		if (groupsAskedAt !== null) new GroupFetchStore(sql).record(groupsAskedAt, ANSWERED)
 	})
 
 /** Replaces what the account's sockets do with the fake, and lets the test play WhatsApp from inside the object. */

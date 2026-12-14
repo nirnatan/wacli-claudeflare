@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { DisconnectReason, makeEventBuffer } from 'baileys'
+import { assertNodeErrorFree, DisconnectReason, makeEventBuffer } from 'baileys'
 import type { AuthenticationCreds, BaileysEventMap, BinaryNode, GroupMetadata, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { socketLogger } from '../src/wa/socket-options'
@@ -16,10 +16,11 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * the maps `ev.process` hands over are consolidated as on a real socket: a receipt merges into its message, `flush` releases what is buffered, and
  * `end()` destroys the buffer without flushing it.
  *
- * Its group query is Baileys' (`Socket/groups.js` about 23-58): a request that waits for the test to play WhatsApp's answer, then `groups.update` through
- * this buffer with the whole list, then the same list returned; a socket that ends rejects what is still waiting, as Baileys' query does when the
- * WebSocket closes. It does not model what only a live run proves: that the IQ is accepted, the shape of a real answer (participants, LIDs), and
- * how long it takes.
+ * Its `query` is Baileys' (`Socket/socket.js` about 86-140): it waits for the answer to its id as a `TAG:<id>` frame on `ws`, a close or an error
+ * from the WebSocket rejects it, and a timer of `timeoutMs` (Baileys' default 60 s) times it out. The service's own `end()` removes the close
+ * listeners before it closes (about 470-510), so a query in flight then stays pending with its timer. The test plays WhatsApp's answer to the
+ * group query as the frames a real one is made of, which Baileys' own `extractGroupMetadata` reads. It does not model what only a live run proves: that the IQ is accepted, the shape
+ * of a real answer, and how long it takes.
  *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
@@ -31,7 +32,7 @@ export class FakeSocket implements WaSocket {
 	readonly ev = makeEventBuffer(this.logger) // so the buffer's own warnings are real lines
 	readonly ws = new EventEmitter() // Baileys' frame emitter: only the `CB:ib` the service listens to is played
 	readonly calls: string[] = []
-	readonly groupQueries: PromiseWithResolvers<Record<string, GroupMetadata>>[] = [] // one for each `groupFetchAllParticipating` call that no answer has settled
+	readonly groupQueries: string[] = [] // the ids of the group queries sent, answered or not
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
@@ -66,7 +67,7 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
-		for (const query of this.groupQueries.splice(0)) query.reject(error ?? boom(DisconnectReason.connectionClosed, 'Connection Closed')) // `Socket/socket.js` about 86-110: the close rejects a query that waits
+		this.ws.removeAllListeners('close') // so a query in flight is not rejected by the close that follows
 		void this.#teardown(error)
 	}
 
@@ -91,24 +92,54 @@ export class FakeSocket implements WaSocket {
 		return this.sendPairingRequest()
 	}
 
-	async groupFetchAllParticipating(): Promise<Record<string, GroupMetadata>> {
-		this.calls.push('groups')
-		const query = Promise.withResolvers<Record<string, GroupMetadata>>()
-		this.groupQueries.push(query)
-		const data = await query.promise
-		this.ev.emit('groups.update', Object.values(data)) // `sock.ev.emit`, so it is buffered while Baileys buffers
-		return data
+	#tag = 0
+
+	generateMessageTag(): string {
+		return `fake.${++this.#tag}`
 	}
 
-	/** WhatsApp answers every waiting group query with these groups. */
-	answerGroups(groups: readonly GroupMetadata[]): void {
-		const data = Object.fromEntries(groups.map((group) => [group.id, group]))
-		for (const query of this.groupQueries.splice(0)) query.resolve(data)
+	/** Baileys' `waitForMessage` inside `query`: the answer to the id, a close or an error of the WebSocket, or the timeout, whichever comes first. */
+	query(node: BinaryNode, timeoutMs = 60_000): Promise<BinaryNode | undefined> {
+		node.attrs.id ??= this.generateMessageTag()
+		const id = node.attrs.id
+		if (node.attrs.xmlns === 'w:g2') {
+			this.calls.push('groups')
+			this.groupQueries.push(id)
+		}
+		return new Promise((resolve, reject) => {
+			const done = () => {
+				clearTimeout(timer)
+				this.ws.off(`TAG:${id}`, onAnswer)
+				this.ws.off('close', onClose)
+				this.ws.off('error', onClose)
+			}
+			const onAnswer = (answer: BinaryNode | undefined) => {
+				done()
+				resolve(Promise.resolve(answer).then((frame) => (frame && assertNodeErrorFree(frame), frame))) // Baileys' `query` throws for an error answer
+			}
+			const onClose = () => {
+				done()
+				reject(boom(DisconnectReason.connectionClosed, 'Connection Closed'))
+			}
+			const timer = setTimeout(() => {
+				done()
+				reject(boom(DisconnectReason.timedOut, 'Timed Out'))
+			}, timeoutMs)
+			this.ws.on(`TAG:${id}`, onAnswer)
+			this.ws.on('close', onClose)
+			this.ws.on('error', onClose)
+		})
 	}
 
-	/** WhatsApp refuses every waiting group query. */
+	/** WhatsApp answers a group query with these groups, as the frames of a real answer; the last query sent unless another id is named. */
+	answerGroups(groups: readonly GroupMetadata[], id = this.groupQueries.at(-1)): void {
+		this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id: id ?? '', type: 'result' }, content: [{ tag: 'groups', attrs: {}, content: groups.map(groupNode) }] })
+	}
+
+	/** WhatsApp refuses the last group query sent. */
 	refuseGroups(message = 'forbidden'): void {
-		for (const query of this.groupQueries.splice(0)) query.reject(boom(403, message))
+		const id = this.groupQueries.at(-1) ?? ''
+		this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id, type: 'error' }, content: [{ tag: 'error', attrs: { code: '403', text: message } }] })
 	}
 
 	offerQr(qr: string): void {
@@ -125,7 +156,9 @@ export class FakeSocket implements WaSocket {
 		this.ev.emit('connection.update', { connection: 'open' })
 	}
 
+	/** WhatsApp closes the WebSocket: the close reaches every listener, a query in flight included, and Baileys' own then ends the socket. */
 	close(statusCode: number, message = 'closed by WhatsApp'): void {
+		this.ws.emit('close', statusCode, message)
 		this.end(boom(statusCode, message))
 	}
 
@@ -170,6 +203,16 @@ export class FakeSocket implements WaSocket {
 		})()
 	}
 }
+
+/** A group as WhatsApp's answer carries it (`Socket/groups.js` about 272-345 reads it). */
+const groupNode = (group: GroupMetadata): BinaryNode => ({
+	tag: 'group',
+	attrs: { id: group.id.split('@')[0] ?? '', subject: group.subject, ...(group.owner ? { creator: group.owner } : {}), ...(group.addressingMode ? { addressing_mode: group.addressingMode } : {}) },
+	content: [
+		...group.participants.map((p) => ({ tag: 'participant', attrs: { jid: p.id, ...(p.admin ? { type: p.admin } : {}), ...(p.phoneNumber ? { phone_number: p.phoneNumber } : {}), ...(p.lid ? { lid: p.lid } : {}) } })),
+		...(group.desc ? [{ tag: 'description', attrs: { id: 'd1' }, content: [{ tag: 'body', attrs: {}, content: group.desc }] }] : []),
+	],
+})
 
 export class FakeWhatsApp {
 	readonly sockets: FakeSocket[] = []

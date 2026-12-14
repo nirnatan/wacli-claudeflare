@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { ensureChat, hasIncompleteGroup, updateChat } from '../src/store/chats'
-import { GROUP_FETCH_EVERY_MS, GROUP_FETCH_RETRY_MS, GroupFetchStore } from '../src/wa/group-fetch'
+import { GROUP_QUERY, GroupFetchStore } from '../src/wa/group-fetch'
 import { withStore } from './store/helpers'
 
 const GROUP = '120363000000000001@g.us'
 const DETAILS = { subject: 'Trip', description: null, owner: null, addressingMode: null, participants: [] }
 const NOW = 1_800_000_000_000
+const { everyMs, retryMs } = GROUP_QUERY
 
 describe('hasIncompleteGroup', () => {
 	it('is true for a group with no name or no details, and false for a named one with details and for any other chat', () =>
@@ -22,43 +23,57 @@ describe('hasIncompleteGroup', () => {
 })
 
 describe('GroupFetchStore', () => {
-	it('keeps one stamp, and writes one row for each answer and none for a question', () =>
+	it('asks first, then a day after any answer that left every group complete, and reads one row to decide', () =>
 		withStore((sql) => {
 			const store = new GroupFetchStore(sql)
-			expect(store.lastAt()).toBeNull()
-			const before = sql.counts.written
 			expect(store.due(NOW)).toBe('first')
-			expect(sql.counts.written).toBe(before)
-			store.record(NOW)
-			store.record(NOW + 5)
-			expect(store.lastAt()).toBe(NOW + 5)
-			expect(sql.all('SELECT count(*) AS n FROM group_fetch')).toEqual([{ n: 1 }])
-		}))
-
-	it('asks for the first answer, for one a day old, and for an incomplete group once the retry time has passed, and for nothing else', () =>
-		withStore((sql) => {
-			const store = new GroupFetchStore(sql)
-			store.record(NOW)
-			const { row } = ensureChat(sql, [GROUP], 1)
-			expect(store.due(NOW + GROUP_FETCH_RETRY_MS - 1)).toBeNull() // an incomplete group, but the last answer is recent
-			expect(store.due(NOW + GROUP_FETCH_RETRY_MS)).toBe('unnamed')
-			expect(store.due(NOW + GROUP_FETCH_EVERY_MS - 1)).toBe('unnamed')
-			expect(store.due(NOW + GROUP_FETCH_EVERY_MS)).toBe('stale')
-			updateChat(sql, row.id, { name: 'Trip', groupMeta: DETAILS }, 2)
-			expect(store.due(NOW + GROUP_FETCH_RETRY_MS)).toBeNull() // nothing is missing
-			expect(store.due(NOW + GROUP_FETCH_EVERY_MS - 1)).toBeNull()
-			expect(store.due(NOW + GROUP_FETCH_EVERY_MS)).toBe('stale')
-		}))
-
-	it('reads the chats only when the answer is old enough for them to matter', () =>
-		withStore((sql) => {
-			const store = new GroupFetchStore(sql)
-			store.record(NOW)
-			for (let i = 0; i < 50; i++) ensureChat(sql, [`1555000${1000 + i}@s.whatsapp.net`], 1)
+			store.record(NOW, { why: 'first', result: 'ok' })
 			const before = sql.counts.read
-			expect(store.due(NOW + 1_000)).toBeNull()
-			expect(sql.counts.read - before).toBe(1) // the stamp
-			store.due(NOW + GROUP_FETCH_RETRY_MS)
-			expect(sql.counts.read - before).toBeGreaterThan(50) // the stamp and a scan of the chats
+			expect(store.due(NOW + retryMs)).toBeNull()
+			expect(store.due(NOW + everyMs - 1)).toBeNull()
+			expect(sql.counts.read - before).toBe(2) // the row, twice: no scan of the chats
+			expect(store.due(NOW + everyMs)).toBe('stale')
+		}))
+
+	it.each(['failed', 'timeout', 'cut'] as const)('waits six hours after an attempt that was %s, whatever the groups', (result) =>
+		withStore((sql) => {
+			const store = new GroupFetchStore(sql)
+			store.record(NOW, { why: 'stale', result })
+			expect(store.due(NOW + retryMs - 1)).toBeNull()
+			expect(store.due(NOW + retryMs)).toBe('unanswered')
+			expect(store.due(NOW + everyMs)).toBe('stale')
+		}))
+
+	it('asks once more six hours after an answer that left a group incomplete, and after that answer only daily, so a group the account has left costs one extra ask a day', () =>
+		withStore((sql) => {
+			const store = new GroupFetchStore(sql)
+			ensureChat(sql, [GROUP], 1) // a group the account has left: no answer names it
+			store.record(NOW, { why: 'stale', result: 'ok' })
+			expect(store.due(NOW + retryMs - 1)).toBeNull()
+			expect(store.due(NOW + retryMs)).toBe('incomplete')
+			store.record(NOW + retryMs, { why: 'incomplete', result: 'ok' })
+			expect(store.due(NOW + 2 * retryMs)).toBeNull()
+			expect(store.due(NOW + retryMs + everyMs - 1)).toBeNull()
+			expect(store.due(NOW + retryMs + everyMs)).toBe('stale')
+		}))
+
+	it('asks again six hours after the extra ask when that one got no answer', () =>
+		withStore((sql) => {
+			const store = new GroupFetchStore(sql)
+			ensureChat(sql, [GROUP], 1)
+			store.record(NOW, { why: 'incomplete', result: 'timeout' })
+			expect(store.due(NOW + retryMs)).toBe('unanswered')
+		}))
+
+	it('keeps one row, and writes one row for each attempt', () =>
+		withStore((sql) => {
+			const store = new GroupFetchStore(sql)
+			for (const at of [NOW, NOW + 1, NOW + 2]) {
+				const before = sql.counts.written
+				store.record(at, { why: 'stale', result: 'ok' })
+				expect(sql.counts.written - before).toBe(1)
+			}
+			expect(store.last()).toEqual({ askedAt: NOW + 2, retry: null })
+			expect(sql.all('SELECT count(*) AS n FROM group_query')).toEqual([{ n: 1 }])
 		}))
 })

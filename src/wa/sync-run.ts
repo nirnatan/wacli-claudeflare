@@ -3,11 +3,10 @@ export interface SyncTiming {
 	quietMs: number // no map and no buffering for this long, after the queue was sent
 	quietWithoutFlagMs: number // the same for a run the flag has not reached: WhatsApp may still be sending, so it waits longer
 	deadlineMs: number // from the start of the run
-	groupQueryMs: number // how long a run waits for the answer to its group query before it carries on without it
 	pollMs: number // how often to write what Baileys holds and look at `isBuffering()`, which has no event
 }
 
-export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_000, deadlineMs: 60_000, groupQueryMs: 10_000, pollMs: 250 }
+export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_000, deadlineMs: 60_000, pollMs: 250 }
 
 /**
  * Where an open run is: `draining` until WhatsApp says it has sent the offline queue, `settling` once it has (`receivedPendingNotifications`) while
@@ -21,27 +20,35 @@ export type OpenPhase = 'draining' | 'settling'
  */
 export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget'
 
+/** Bounded work an open run waits for, such as the group query, whose end is neither a map nor buffering. Held from `startedAt` for at most `boundMs`. */
+export interface Hold {
+	readonly name: 'groups'
+	readonly startedAt: number
+	readonly boundMs: number
+}
+
 export interface Signals {
 	now: number
 	startedAt: number
 	activityAt: number // the open, the last map, the last time Baileys was seen buffering, or the flag: whichever is latest
 	buffering: boolean // `ev.isBuffering()`: while Baileys buffers no map arrives, so silence is not idleness
-	queryPending: boolean // the group query is in flight: its answer arrives as a map, but a query that has not answered is neither a map nor buffering
+	holds: readonly Hold[]
 	budgetSpent: boolean
 }
 
 export type Verdict = { done: false; recheckAt: number } | { done: true; stop: RunStop }
 
 /**
- * The done rule. A run is done when the budget is spent; or when Baileys is not buffering, no group query is in flight and nothing has happened for `quietMs` after the flag, or for
- * `quietWithoutFlagMs` without it; or when `deadlineMs` have passed since it started. Otherwise it says when to look again, one poll later. It needs
- * no timer of its own: the caller sets one for `recheckAt`.
+ * The done rule. A run is done when the budget is spent; or when Baileys is not buffering, no hold is inside its bound, and nothing has happened for
+ * `quietMs` after the flag, or for `quietWithoutFlagMs` without it; or when `deadlineMs` have passed since it started, holds or not. Otherwise it says
+ * when to look again, one poll later. It needs no timer of its own: the caller sets one for `recheckAt`.
  */
-export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, queryPending, budgetSpent }: Signals, timing: SyncTiming): Verdict {
+export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, holds, budgetSpent }: Signals, timing: SyncTiming): Verdict {
 	if (budgetSpent) return { done: true, stop: 'budget' }
 	const deadline = startedAt + timing.deadlineMs
 	const flagged = phase === 'settling'
-	if (!buffering && !queryPending && now >= activityAt + (flagged ? timing.quietMs : timing.quietWithoutFlagMs)) return { done: true, stop: flagged ? 'drained' : 'quiet' }
+	const held = holds.some((hold) => now < hold.startedAt + hold.boundMs)
+	if (!buffering && !held && now >= activityAt + (flagged ? timing.quietMs : timing.quietWithoutFlagMs)) return { done: true, stop: flagged ? 'drained' : 'quiet' }
 	if (now >= deadline) return { done: true, stop: 'deadline' }
 	return { done: false, recheckAt: Math.min(deadline, now + timing.pollMs) } // every tick also writes what Baileys holds
 }

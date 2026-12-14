@@ -207,7 +207,7 @@ describe('SyncStateStore', () => {
 
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, queryPending: false, budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], budgetSpent: false, ...over }, T)
 
 	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
@@ -231,10 +231,13 @@ describe('the done rule', () => {
 		expect(at('settling', { now: 10_000 + 20_000, activityAt: 10_000, buffering: true })).toEqual({ done: false, recheckAt: 10_000 + 20_000 + T.pollMs })
 	})
 
-	it('is not done while a group query is in flight, however quiet, and only the deadline ends it', () => {
-		expect(at('settling', { now: 10_000 + T.quietMs, queryPending: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs + T.pollMs })
-		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, queryPending: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
-		expect(at('settling', { now: 10_000 + T.deadlineMs, queryPending: true })).toEqual({ done: true, stop: 'deadline' })
+	it('is not done while a hold is inside its bound, however quiet; after the bound, or at the deadline, it is', () => {
+		const hold = { name: 'groups', startedAt: 10_000, boundMs: 10_000 } as const
+		expect(at('settling', { now: 10_000 + T.quietMs, holds: [hold] })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs + T.pollMs })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, holds: [hold] })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
+		expect(at('settling', { now: 20_000 - 1, holds: [hold] })).toEqual({ done: false, recheckAt: 20_000 - 1 + T.pollMs })
+		expect(at('settling', { now: 20_000, holds: [hold] })).toEqual({ done: true, stop: 'drained' })
+		expect(at('settling', { now: 10_000 + T.deadlineMs, holds: [{ ...hold, boundMs: 10 * T.deadlineMs }] })).toEqual({ done: true, stop: 'deadline' })
 	})
 
 	it('ends at the deadline, buffering or not, flag or not', () => {

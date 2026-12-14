@@ -1,5 +1,5 @@
 import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
-import type { AuthenticationState, BaileysEventMap, BinaryNode, GroupMetadata, makeEventBuffer, WAVersion } from 'baileys'
+import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAVersion } from 'baileys'
 import { log, loggerLine } from '../log'
 import { describeError } from './errors'
 import { installPbkdf2Shim } from './pbkdf2-shim'
@@ -37,11 +37,12 @@ type EventBus = ReturnType<typeof makeEventBuffer>
 
 export interface WaSocket { // the part of a Baileys socket the session drives, small enough for tests to fake
 	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void } & Pick<EventBus, 'emit' | 'process' | 'buffer' | 'flush' | 'isBuffering' | 'destroy'> // what the sync needs: Baileys' buffer, which hands `process` consolidated maps
-	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown } // every `ib` stanza, whatever its first child, after Baileys' own handlers
+	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown; emit(event: `TAG:${string}`): boolean } // `CB:ib`: every `ib` stanza, whatever its first child, after Baileys' own handlers; `TAG:<id>`: the answer to a query
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>
-	groupFetchAllParticipating(): Promise<Record<string, GroupMetadata>> // a read-only IQ; Baileys emits its answer as `groups.update` before it returns
+	generateMessageTag(): string
+	query(node: BinaryNode, timeoutMs: number): Promise<BinaryNode | undefined> // undefined when Baileys' own wait for the answer timed out
 }
 
 type CreatedSocket =

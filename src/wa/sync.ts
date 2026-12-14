@@ -3,16 +3,16 @@ import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
 import { BudgetMeter, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
-import { withTimeout } from './connection'
 import type { ConnectionEnded, SocketContext } from './connection'
 import { describeError } from './errors'
+import { GROUP_QUERY } from './group-fetch'
 import type { GroupFetchReport, GroupFetchStore, GroupFetchWhy } from './group-fetch'
 import { EMPTY_COUNTERS, Intake } from './intake'
 import type { DrainReport, SyncCounters } from './intake'
 import type { Session } from './session'
 import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
-import type { OpenPhase, RunStop, SyncTiming } from './sync-run'
+import type { Hold, OpenPhase, RunStop, SyncTiming } from './sync-run'
 import type { SyncInterval } from './sync-interval'
 import { alarmAt, applyRun, startRun } from './sync-state'
 import type { RecordedEnd, RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
@@ -70,14 +70,8 @@ export interface SyncDeps {
 	budget: RowsBudget
 }
 
-/** The group query of a run, from the moment it is asked until the run reports it. */
-interface GroupQuery {
-	readonly why: GroupFetchWhy
-	readonly startedAt: number
-	result?: GroupFetchReport['result'] // absent while it is in flight
-	count?: number
-	ms?: number
-}
+/** The group query of a run: in flight, or settled with what the run reports. */
+type GroupQuery = { readonly state: 'pending'; readonly why: GroupFetchWhy; readonly startedAt: number } | { readonly state: 'settled'; readonly startedAt: number; readonly report: GroupFetchReport }
 
 /** The whole state of a run. Only an open run has a socket, and so an intake and a timer. */
 type Stage = { phase: 'connecting' } | { phase: OpenPhase; intake: Intake; timer: ReturnType<typeof setTimeout> | undefined } | { phase: 'done' }
@@ -90,8 +84,8 @@ interface Active {
 	readonly before: SyncState // the state when it started, which a failed record of its end is recorded against
 	readonly result: PromiseWithResolvers<SyncReport>
 	stage: Stage
-	groupsAsked: boolean // decided once, at the flag
-	groupQuery?: GroupQuery
+	holds: Hold[]
+	groups?: GroupQuery
 }
 
 const NOT_PAIRED = {
@@ -179,7 +173,7 @@ export class SyncRunner implements SyncPort {
 			before: this.#state,
 			result: Promise.withResolvers(),
 			stage: { phase: 'connecting' },
-			groupsAsked: false,
+			holds: [],
 		}
 		this.#active = run
 		void this.#start(run)
@@ -333,48 +327,50 @@ export class SyncRunner implements SyncPort {
 		const { intake } = stage
 		clearTimeout(stage.timer)
 		const now = Date.now()
-		if (intake.flagAt !== null) {
+		if (stage.phase === 'draining' && intake.flagAt !== null) {
 			stage.phase = 'settling'
-			this.#askGroups(run, intake)
+			this.#askGroups(run, intake, now)
 		}
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, queryPending: run.groupQuery !== undefined && run.groupQuery.result === undefined, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds: run.holds, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
 
 	/**
-	 * Once the queue was sent (so what it held about a group is stored first), asks WhatsApp for every group the account is in when `GroupFetchStore` says
-	 * so. Baileys emits the answer as `groups.update`, which ingest stores; the run waits for it up to `groupQueryMs` and never fails on it.
+	 * Once the queue was sent (so what it held about a group is stored first), asks WhatsApp for every group the account is in when `GroupFetchStore`
+	 * says so. The run holds open for the answer up to `GROUP_QUERY.holdMs`; the query itself may run to the run's deadline, and never fails the run.
 	 */
-	#askGroups(run: Active, intake: Intake): void {
-		if (run.groupsAsked) return
-		run.groupsAsked = true
-		const now = Date.now()
+	#askGroups(run: Active, intake: Intake, now: number): void {
 		const why = this.#deps.groups.due(now)
 		if (why === null) return
-		const query: GroupQuery = { why, startedAt: now }
-		run.groupQuery = query
-		void this.#fetchGroups(run, intake, query)
+		run.groups = { state: 'pending', why, startedAt: now }
+		run.holds.push({ name: 'groups', startedAt: now, boundMs: GROUP_QUERY.holdMs })
+		void this.#fetchGroups(run, intake, why, now)
 	}
 
-	async #fetchGroups(run: Active, intake: Intake, query: GroupQuery): Promise<void> {
-		try {
-			const count = await withTimeout(intake.fetchGroups(), this.timing.groupQueryMs, undefined)
-			if (run.stage.phase === 'done') return // the run ended first and reported the query `cut`
-			if (count === undefined) query.result = 'timeout'
-			else {
-				this.#deps.groups.record(Date.now())
-				Object.assign(query, { result: 'ok', count })
-			}
-		} catch {
-			if (run.stage.phase === 'done') return
-			query.result = 'failed' // a refusal, a closed socket, or the answer's own write: the query is a convenience, so the run goes on
-		}
-		query.ms = Date.now() - query.startedAt
+	async #fetchGroups(run: Active, intake: Intake, why: GroupFetchWhy, startedAt: number): Promise<void> {
+		const answer = await intake.fetchGroups(run.startedAt + this.timing.deadlineMs - startedAt).then(
+			(count) => (count === null ? { result: 'timeout' as const } : { result: 'ok' as const, count }),
+			() => ({ result: 'failed' as const }), // a refusal or a closed socket
+		)
+		if (run.stage.phase === 'done') return // the run ended first and reports it `cut`
+		run.groups = { state: 'settled', startedAt, report: { why, ...answer, ms: Date.now() - startedAt } }
+		run.holds = run.holds.filter((hold) => hold.name !== 'groups')
 		this.#evaluate()
+	}
+
+	/** What the run reports about its group query, and the one record of the attempt, after the final flush has stored any answer. */
+	#settleGroups(run: Active, now: number): GroupFetchReport | undefined {
+		const query = run.groups
+		if (!query) return undefined
+		const report: GroupFetchReport = query.state === 'settled' ? query.report : { why: query.why, result: 'cut', ms: now - query.startedAt }
+		try {
+			this.#deps.groups.record(query.startedAt, report)
+		} catch {} // the run's own write of `sync_state` reports the database; an unrecorded attempt is asked again
+		return report
 	}
 
 	/** The one exit of a run, for every ending: the socket ended, `sync_state` written (or `failed`/`internal` when that write fails), the line, the alarm, the report. */
@@ -389,6 +385,7 @@ export class SyncRunner implements SyncPort {
 			this.#deps.session.concludeRun(stage.intake)
 		}
 		const now = Date.now()
+		const groupFetch = this.#settleGroups(run, now)
 		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart }
 		let recorded = end
 		let next = this.#next(redacted(end), now, counters.newestMessageAt)
@@ -401,8 +398,6 @@ export class SyncRunner implements SyncPort {
 		}
 		const durationMs = now - run.startedAt
 		const ended = recorded.kind === 'stopped' ? recorded.stop : undefined
-		const { groupQuery: query } = run
-		const groupFetch: GroupFetchReport | undefined = query && { why: query.why, result: query.result ?? 'cut', ...(query.count === undefined ? {} : { count: query.count }), ms: query.ms ?? now - query.startedAt }
 		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain, groupFetch })))
 		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
 		await this.ensureScheduled()
