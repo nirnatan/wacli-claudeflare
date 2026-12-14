@@ -1,4 +1,4 @@
-import { BufferJSON, proto } from 'baileys'
+import { BufferJSON, isLidUser, isPnUser, jidDecode, proto } from 'baileys'
 import type { AuthenticationCreds, SignalDataTypeMap, SignalKeyStore } from 'baileys'
 import { inList } from '../db/sql'
 import type { Sql, SqlRow } from '../db/sql'
@@ -11,6 +11,19 @@ const deserialize = (text: string): unknown => JSON.parse(text, BufferJSON.reviv
 const text = (row: SqlRow | undefined, column: string): string | null => {
 	const value = row?.[column]
 	return typeof value === 'string' ? value : null
+}
+
+/**
+ * The other form of a one-to-one JID, from the mappings Baileys' `LIDMappingStore` writes through `keys`: type `lid-mapping`, the phone number's
+ * user to the LID's user, and `<LID user>_reverse` back. One primary-key read, so ingest can ask inside its transaction. Null when none is stored.
+ */
+export const storedOtherForm = (sql: Sql, jid: string): string | null => {
+	const user = jidDecode(jid)?.user
+	const lid = isLidUser(jid)
+	if (!user || !(lid || isPnUser(jid))) return null
+	const value = text(sql.all("SELECT value FROM signal_keys WHERE type = 'lid-mapping' AND id = ?", lid ? `${user}_reverse` : user)[0], 'value')
+	const other = value === null ? null : deserialize(value)
+	return typeof other === 'string' && other !== '' ? `${other}@${lid ? 's.whatsapp.net' : 'lid'}` : null
 }
 
 export type WipeReason = 'not_linked' | 'unlink_requested' | 'unlink_confirmed' | 'forced'
