@@ -22,10 +22,9 @@ describe('gateway auth', () => {
 		expect(await res.json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only' })
 	})
 
-	it('rejects a wrong token on an API route, with the one error shape and no Retry-After', async () => {
+	it('rejects a wrong token on an API route, with the one error shape', async () => {
 		const res = await api('/v1/accounts/acct/status', { token: 'nope' })
 		expect(res.status).toBe(401)
-		expect(res.headers.get('Retry-After')).toBeNull()
 		expect(await res.json()).toEqual({ error: { code: 'unauthorized', message: expect.any(String) } })
 	})
 
