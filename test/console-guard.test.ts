@@ -13,6 +13,8 @@ afterEach(() => {
 
 const sources = import.meta.glob<string>(['../src/**/*.ts', '!../src/gen/**'], { eager: true, query: '?raw', import: 'default' })
 const gatewaySource = sources['../src/gateway.ts'] ?? ''
+const logSource = sources['../src/log.ts'] ?? ''
+const valueImports = (text: string) => text.match(/^import\s(?!type\b).*$/gm) ?? []
 const KEY = 'q83vEjRWeJq8ze8SNFZ4mrzN7xI0VniavM3vEjRWeJo=' // made up
 const METHODS = ['log', 'info', 'debug', 'trace', 'warn', 'error', 'table', 'aFutureMethod'] as const
 
@@ -82,6 +84,30 @@ describe('the console guard', () => {
 		console.error('Failed to decrypt message with any known session...')
 		expect(lines).toEqual([dependency('warn', 'left <jid>'), dependency('error', 'Failed to decrypt message with any known session...')])
 		expect(gatewaySource.match(/^import .*$/m)?.[0]).toMatch(/ from '\.\/log'/) // the entry imports the logger first, so the guard installs before anything else evaluates
+	})
+
+	it('imports nothing but types into src/log.ts, so nothing evaluates before the guard installs', () => {
+		expect(valueImports(logSource)).toEqual([])
+	})
+
+	it.each(["import { Boom } from '@hapi/boom'", "import debug from 'debug'", "import './wa/connection'", "import type { A } from './a'\nimport { b } from './b'"])('finds the value import in %s', (text) => {
+		expect(valueImports(text)).not.toEqual([])
+	})
+
+	it('throws at install, naming the method, when one cannot be replaced', () => {
+		const fake = { log() {}, warn() {}, error() {} }
+		Object.defineProperty(fake, 'warn', { value: () => {}, writable: false })
+		expect(() => installConsoleGuard(fake as unknown as Console)).toThrow('installConsoleGuard: console.warn did not accept the guard')
+	})
+
+	it('throws at install on a frozen console', () => {
+		const fake = Object.freeze({ log() {}, warn() {}, error() {} })
+		expect(() => installConsoleGuard(fake as unknown as Console)).toThrow(/installConsoleGuard: console\.\w+ did not accept the guard/)
+	})
+
+	it('throws at install, naming the marker, when the console takes no new property', () => {
+		const fake = Object.preventExtensions({ log() {}, warn() {}, error() {} })
+		expect(() => installConsoleGuard(fake as unknown as Console)).toThrow('installConsoleGuard: console.(the install marker) did not accept the guard')
 	})
 
 	it('guards the console inside the Account object', async () => {

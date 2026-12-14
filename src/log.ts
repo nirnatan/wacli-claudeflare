@@ -185,10 +185,12 @@ function methodNames(target: object): string[] {
 	return [...names].filter((name) => name !== 'constructor' && typeof Reflect.get(target, name) === 'function')
 }
 
+const unguarded = (name: string) => `installConsoleGuard: console.${name} did not accept the guard, so a dependency could still write raw lines`
+
 /**
  * Replaces every method of the console, so no code but `log` writes a raw line: dependencies call `console` directly and can print
  * key material. A warning or an error becomes one `dependency` line, and every other call is dropped. Returns the runtime's own
- * methods, which only `log` writes through. A second install returns the first one's.
+ * methods, which only `log` writes through. A second install returns the first one's. Throws when a method cannot be replaced, so a Worker that cannot guard its console does not start.
  */
 export function installConsoleGuard(target: GuardedConsole = console): RealConsole {
 	const installed = target[GUARD]
@@ -196,9 +198,9 @@ export function installConsoleGuard(target: GuardedConsole = console): RealConso
 	const real: RealConsole = { log: target.log.bind(target), warn: target.warn.bind(target), error: target.error.bind(target) }
 	for (const name of methodNames(target)) {
 		const guard = name === 'warn' || name === 'error' ? (...args: unknown[]) => log(dependencyLine(name, args)) : () => {}
-		Reflect.set(target, name, guard)
+		if (!Reflect.set(target, name, guard)) throw new Error(unguarded(name))
 	}
-	Object.defineProperty(target, GUARD, { value: real })
+	if (!Reflect.defineProperty(target, GUARD, { value: real })) throw new Error(unguarded('(the install marker)'))
 	return real
 }
 
