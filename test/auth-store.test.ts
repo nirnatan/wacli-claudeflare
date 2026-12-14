@@ -1,5 +1,6 @@
 import { initAuthCreds, proto } from 'baileys'
 import { describe, expect, it } from 'vitest'
+import { Sql } from '../src/db/sql'
 import { AuthStore } from '../src/wa/auth-store'
 import type { SessionState } from '../src/wa/session-state'
 import { withStore } from './helpers'
@@ -150,5 +151,27 @@ describe('state and clear', () => {
 			expect(second.loadCreds()).toEqual(creds)
 			expect(await second.keys.get('session', ['a'])).toEqual({ a: bytes(7) })
 			expect(second.loadState()).toEqual({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
+		}))
+})
+
+describe('counted rows', () => {
+	it('counts what the store writes when it shares the account\'s Sql', () =>
+		withStore(async (_store, storage) => {
+			const sql = new Sql(storage)
+			const store = new AuthStore(sql)
+			const written = () => sql.counts.written
+			let mark = written()
+			store.saveCreds(initAuthCreds())
+			expect(written() - mark).toBe(1)
+			mark = written()
+			await store.keys.set({ session: { a: bytes(1), b: bytes(2), c: bytes(3) } })
+			expect(written() - mark).toBe(3) // a WITHOUT ROWID table has no separate index row
+			mark = written()
+			store.saveState({ kind: 'unpaired' })
+			expect(written() - mark).toBe(1)
+			mark = written()
+			store.reset({ kind: 'unpaired' }, 'forced')
+			expect(written() - mark).toBe(5) // one creds row, three keys and the state row: deletes count too
+			expect(sql.counts.read).toBeGreaterThan(0)
 		}))
 })
