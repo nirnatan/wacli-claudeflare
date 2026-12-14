@@ -20,12 +20,15 @@ export const parseMessageKey = (key: string): MessageId | null => (key.startsWit
 
 const MAX_SECOND = Math.floor(Number.MAX_SAFE_INTEGER / SECOND_SLOT) - 1 // the year 2255
 
+/** Baileys' `toNumber` for a value of any `Long` class: its parameter names one class, and proto's is another, which oxlint refuses to pass. */
+export const numberOf = (time: unknown): number => toNumber(time as Parameters<typeof toNumber>[0])
+
 /** How far ahead of the receive time a message time may be before it is cut back: a time already in milliseconds read as seconds would be the year 55840. */
 export const FUTURE_MARGIN_MS = 60 * 60 * 1000
 
 /** A Baileys timestamp, in seconds (a number, a `Long` or a plain `{ low, high }`), as the store's milliseconds, at most `receivedAt` (ms) plus a margin; `receivedAt` when the message carries none. */
 export const waTimestampMs = (seconds: proto.IWebMessageInfo['messageTimestamp'], receivedAt: number): EpochMs => {
-	const value = toNumber(seconds as Parameters<typeof toNumber>[0]) // proto's Long is another class than the one toNumber's parameter names, which oxlint refuses
+	const value = numberOf(seconds)
 	return (value > 0 ? Math.min(value * 1000, receivedAt + FUTURE_MARGIN_MS) : receivedAt) as EpochMs
 }
 
