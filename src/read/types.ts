@@ -61,7 +61,8 @@ export interface MediaDetail extends MediaView {
 /** What a message quotes. `id` is null, and nothing else is given, when the quoted message is not stored (it came before the first sync, or was deleted). */
 export interface QuotedView {
 	id: string | null
-	text?: string
+	text?: string // cut at 300 characters with an ellipsis
+	isExcerpt?: true // the text was cut; messages.get with `id` has it whole
 	from?: Person
 }
 

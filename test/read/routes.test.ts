@@ -293,6 +293,19 @@ describe('GET /chats/:chat/messages', () => {
 		expect(body.items.filter((m: { isExcerpt?: boolean }) => m.isExcerpt).map((m: { id: string }) => m.id)).toEqual([k.m.long])
 	})
 
+	it('cuts a long quoted text at 300 characters and flags it, so a caller knows to fetch the quoted message', async () => {
+		const account = 'read-long-quote'
+		const ids = await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			const chatId = ensureChat(sql, [BOB], 1).row.id
+			const quoted = insertMessage(sql, { chatId, waId: 'ESSAY', fromMe: false, ts: T as EpochMs, kind: 'text', text: LONG_TEXT, source: 'live' })
+			insertMessage(sql, { chatId, waId: 'REPLY', fromMe: true, ts: (T + 1) as EpochMs, kind: 'text', text: 'agreed', quotedWaId: 'ESSAY', source: 'live' })
+			return { chat: chatKey(chatId), quoted: messageKey(quoted.id) }
+		})
+		const [reply] = (await json(await get(account, `/chats/${ids.chat}/messages`))).items
+		expect(reply.quoted).toEqual({ id: ids.quoted, text: `${LONG_TEXT.slice(0, 300)}…`, isExcerpt: true, from: { jid: BOB, me: false } })
+	})
+
 	it('names the senders of a group, and what a reply quotes', async () => {
 		const body = await json(await get(ACCOUNT, `/chats/${k.group}/messages`))
 		const bySender = Object.fromEntries(body.items.map((m: { id: string; from: unknown }) => [m.id, m.from]))

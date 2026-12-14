@@ -132,10 +132,14 @@ function resolve(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatR
 
 type Resolved = ReturnType<typeof resolve>
 
+/** A quoted text cut at `QUOTE_LENGTH` and flagged as a list's text is, so a caller knows to fetch the quoted message. */
+const quotedText = (text: string | null): { text?: string; isExcerpt?: true } =>
+	text === null ? {} : text.length <= QUOTE_LENGTH ? { text } : { text: clip(text, QUOTE_LENGTH), isExcerpt: true }
+
 function quotedView(row: MessageRow, resolved: Resolved): QuotedView | undefined {
 	if (row.quotedWaId === null) return undefined
 	const target = resolved.quoted.get(quoteKey(row.chatId, row.quotedWaId))
-	return target ? { id: messageKey(target.id), text: target.text === null ? undefined : clip(target.text, QUOTE_LENGTH), from: personOf(target, resolved) } : { id: null }
+	return target ? { id: messageKey(target.id), ...quotedText(target.text), from: personOf(target, resolved) } : { id: null }
 }
 
 const head = (row: MessageRow, resolved: Resolved) => ({ id: messageKey(row.id), chat: chatKey(row.chatId), time: isoTime(row.ts), from: personOf(row, resolved), kind: row.kind })
