@@ -13,6 +13,7 @@ interface FailureCodes {
 	pairingKey: 'failed'
 	protobuf: 'failed'
 	unexpected: 'internal'
+	dependency: 'console'
 }
 
 type Level = 'warn' | 'error'
@@ -26,6 +27,7 @@ const LEVEL = {
 	pairingKey: { failed: 'error' },
 	protobuf: { failed: 'error' },
 	unexpected: { internal: 'error' },
+	dependency: { console: 'warn' }, // the service cannot tell a dependency's noise from its failure, so it never counts as an outage
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
 interface Fields {
@@ -35,6 +37,7 @@ interface Fields {
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	protobuf: { account: string }
 	unexpected: { surface: Surface }
+	dependency: { method: Level }
 }
 
 interface Failure<Code> {
@@ -106,6 +109,14 @@ export const protobufLine = (account: string, check: ProtobufCheck): LogLine => 
 /** An error nothing expected, caught where a request enters: the gateway for the API, `handleUi` for the pages. A command that fails is the `command` line. */
 export const unexpectedLine = (surface: Surface, message: string): LogLine => ({ kind: 'unexpected', surface, outcome: 'error', error: { code: 'internal', message } })
 
+/** A dependency's console warning or error. Only a first argument that is text is kept, so an object, an error's stack or a class instance is never serialized. */
+export const dependencyLine = (method: Level, args: unknown[]): LogLine => ({
+	kind: 'dependency',
+	method,
+	outcome: 'error',
+	error: { code: 'console', message: typeof args[0] === 'string' ? args[0] : `<${typeof args[0]}>` },
+})
+
 /** Writes what a session reports for one account. */
 export const sessionLog =
 	(account: string) =>
@@ -144,6 +155,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.protobuf[line.error.code]
 		case 'unexpected':
 			return LEVEL.unexpected[line.error.code]
+		case 'dependency':
+			return LEVEL.dependency[line.error.code]
 	}
 }
 
@@ -156,6 +169,40 @@ const scrub = (value: unknown): unknown => {
 /** The one place a line is written. Every string in it is redacted here, and a failure to write never reaches the code it reports on. */
 export function log(line: LogLine): void {
 	try {
-		console[levelOf(line)](scrub(line))
+		realConsole[levelOf(line)](scrub(line))
 	} catch {} // a line that cannot be written is dropped, so it never breaks a command
 }
+
+type RealConsole = Record<'log' | Level, (line: unknown) => void>
+type GuardedConsole = Console & { [GUARD]?: RealConsole }
+const GUARD = Symbol.for('wacli.console-guard') // shared by every copy of this module, so a second install finds the first
+
+/** The console's own methods and its class's, which a runtime may add to; not what every object inherits. */
+function methodNames(target: object): string[] {
+	const names = new Set<string>()
+	for (let level: object | null = target; level !== null && level !== Object.prototype; level = Object.getPrototypeOf(level) as object | null)
+		for (const name of Object.getOwnPropertyNames(level)) names.add(name)
+	return [...names].filter((name) => name !== 'constructor' && typeof Reflect.get(target, name) === 'function')
+}
+
+const unguarded = (name: string) => `installConsoleGuard: console.${name} did not accept the guard, so a dependency could still write raw lines`
+
+/**
+ * Replaces every method of the console, so no code but `log` writes a raw line: dependencies call `console` directly and can print
+ * key material. A warning or an error becomes one `dependency` line, and every other call is dropped. Returns the runtime's own
+ * methods, which only `log` writes through. A second install returns the first one's. Throws when a method cannot be replaced, so a Worker that cannot guard its console does not start.
+ */
+export function installConsoleGuard(target: GuardedConsole = console): RealConsole {
+	const installed = target[GUARD]
+	if (installed) return installed
+	const real: RealConsole = { log: target.log.bind(target), warn: target.warn.bind(target), error: target.error.bind(target) }
+	for (const name of methodNames(target)) {
+		const guard = name === 'warn' || name === 'error' ? (...args: unknown[]) => log(dependencyLine(name, args)) : () => {}
+		if (!Reflect.set(target, name, guard)) throw new Error(unguarded(name))
+	}
+	if (!Reflect.defineProperty(target, GUARD, { value: real })) throw new Error(unguarded('(the install marker)'))
+	return real
+}
+
+/** Installed when this module loads, which the gateway makes the first thing its bundle does, in the Worker and in each `Account` object. */
+export const realConsole = installConsoleGuard()

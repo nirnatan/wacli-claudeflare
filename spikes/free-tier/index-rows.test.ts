@@ -1,6 +1,7 @@
 import { it } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
+import { realConsole } from '../src/log' // the console guard drops a plain console.log
 
 // What each index, guarded write and FTS5 entry adds to cursor.rowsWritten, for the lean store in PLAN.md.
 it('measures rows written per index', async () => {
@@ -38,5 +39,5 @@ it('measures rows written per index', async () => {
 		})()
 		return r
 	})
-	console.log('INDEX_ROWS', JSON.stringify(out))
+	realConsole.log(`INDEX_ROWS ${JSON.stringify(out)}`)
 })

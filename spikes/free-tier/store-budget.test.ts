@@ -9,6 +9,7 @@ import { ensureStoreSchema } from '../src/store/schema'
 import { searchMessages } from '../src/store/search'
 import type { ChatId, EpochMs } from '../src/store/types'
 import { bulkMessages } from './store/helpers'
+import { realConsole } from '../src/log' // the console guard drops a plain console.log
 
 // The numbers PLAN.md records for PR 5: rows written per case, FTS5 shadow rows, rows read and time on 100,000 messages, bytes per message.
 // Copy to test/spike-store-budget.test.ts, run with --disable-console-intercept, and read the STORE_BUDGET line (README.md has the command).
@@ -122,5 +123,5 @@ it('measures the store', async () => {
 
 	// Storage per message is a real test now, with its figures asserted: test/store/storage.test.ts.
 
-	console.log('STORE_BUDGET', JSON.stringify(out, null, 1))
+	realConsole.log(`STORE_BUDGET ${JSON.stringify(out, null, 1)}`)
 }, 120_000)

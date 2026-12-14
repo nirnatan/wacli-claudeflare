@@ -1,10 +1,10 @@
+import { log, unexpectedLine } from './log' // first, so its console guard is in place before any dependency loads
 import { Account } from './account'
 import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
 import { errorResponse, tokenMatches } from './http'
-import { log, unexpectedLine } from './log'
 import { handleUi } from './ui/handler'
 import { describeError } from './wa/errors'
 

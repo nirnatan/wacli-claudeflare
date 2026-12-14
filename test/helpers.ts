@@ -6,6 +6,7 @@ import { expect, vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
 import { Sql } from '../src/db/sql'
+import { realConsole } from '../src/log'
 import { AuthStore } from '../src/wa/auth-store'
 import type { FakeSocket, FakeWhatsApp } from './fake-whatsapp'
 
@@ -75,15 +76,14 @@ export const later = (action: () => void) => setTimeout(action, 0) // the object
 
 export type LoggedLine = Record<string, unknown> & { kind: string; outcome: string; durationMs: number }
 
-/** Collects the lines src/log.ts writes, from every console method it uses, and the method each came through. The caller restores with vi.restoreAllMocks(). */
+/** Collects everything that reaches the runtime's console, which only src/log.ts writes to, and the method each line came through. The caller restores with vi.restoreAllMocks(). */
 export function captureLogs(): LoggedLine[] & { methods: string[] } {
 	const lines: LoggedLine[] = []
 	const methods: string[] = []
 	const grabber = (method: string) => (line: unknown) => {
-		if (typeof line !== 'object' || line === null || !('kind' in line)) return
 		lines.push(line as LoggedLine)
 		methods.push(method)
 	}
-	for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(grabber(method))
+	for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(realConsole, method).mockImplementation(grabber(method))
 	return Object.defineProperty(lines, 'methods', { value: methods }) as LoggedLine[] & { methods: string[] } // not enumerable, so toEqual compares the lines alone
 }

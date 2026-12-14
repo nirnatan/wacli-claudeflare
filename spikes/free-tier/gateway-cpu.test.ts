@@ -4,6 +4,7 @@ import gateway from '../src/gateway'
 import { withQrSvg } from '../src/ui/qr'
 import type { StatusResult } from '../src/wa/session'
 import { signIn } from './ui-helpers'
+import { realConsole } from '../src/log' // the console guard drops a plain console.log
 
 // Times the gateway's QR page in local workerd: before, the gateway drew the QR on every load; after, the account sends the drawing.
 // The account is a stub, so only the gateway's work is timed. workerd's clock ticks in whole ms, so the first load reads 0, 1, 2 ...
@@ -25,7 +26,7 @@ async function time(label: string, run: () => Promise<unknown>): Promise<void> {
 	const loads = 500
 	const warmStart = performance.now()
 	for (let i = 0; i < loads; i++) await run()
-	console.log(`GATEWAY_CPU ${label.padEnd(44)} first load ${first.toFixed(0)} ms, warm mean ${((performance.now() - warmStart) / loads).toFixed(3)} ms`)
+	realConsole.log(`GATEWAY_CPU ${label.padEnd(44)} first load ${first.toFixed(0)} ms, warm mean ${((performance.now() - warmStart) / loads).toFixed(3)} ms`)
 }
 
 it('times the QR page in the gateway', async () => {
