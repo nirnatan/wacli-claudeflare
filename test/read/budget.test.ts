@@ -20,6 +20,8 @@ const GROUP = '120363000000000001@g.us'
 const name = `read-budget-${crypto.randomUUID()}`
 let group: ChatId
 let dm: ChatId
+let heavy: ChatId // 400 messages, each quoting the one 200 before it and carrying 50 reactions
+let crowd: ChatId // a group of 1,024 members, each with a LID and a phone number
 let lastMessage: number
 
 beforeAll(async () => {
@@ -40,6 +42,18 @@ beforeAll(async () => {
 		const meta: GroupMeta = { subject: 'Big group', description: null, owner: members[0] as string, addressingMode: null, participants: members.map((jid, i) => ({ jid, altJid: null, admin: i === 0 ? 'superadmin' : null })) }
 		updateChat(sql, group, { name: 'Big group', groupMeta: meta }, 2)
 		lastMessage = (sql.all<{ id: number }>('SELECT max(id) AS id FROM messages')[0] as { id: number }).id
+		heavy = ensureChat(sql, ['120363000000000002@g.us'], 1).row.id
+		const reactions = (first: number) => JSON.stringify(Array.from({ length: 50 }, (_, j) => ({ key: { fromMe: false, participant: pn(first + j), id: `R${j}` }, text: '👍', senderTimestampMs: 1 })))
+		const heavyRows = Array.from({ length: 400 }, (_, i) => [(1_800_000_000 + i) * 1_000_000, `H${i}`, (1_800_000_000 + i) * 1000, pn(i % 30), i >= 200 ? `H${i - 200}` : null, reactions(i >= 200 ? 0 : 100)]) // the page's reactors are one set of members, the quoted messages' another
+		sql.run(
+			`INSERT INTO messages (id, chat_id, wa_id, from_me, ts, kind, text, sender_jid, quoted_wa_id, reactions, source)
+			SELECT value ->> 0, ?, value ->> 1, 0, value ->> 2, 'text', 'a reply', value ->> 3, value ->> 4, value ->> 5, 'live' FROM json_each(?)`,
+			heavy,
+			JSON.stringify(heavyRows),
+		)
+		crowd = ensureChat(sql, ['120363000000000003@g.us'], 1).row.id
+		const crowdMeta: GroupMeta = { subject: 'Crowd', description: null, owner: null, addressingMode: 'lid', participants: Array.from({ length: 1_024 }, (_, i) => ({ jid: `${30000000000000 + i}@lid`, altJid: pn(i), admin: null })) }
+		updateChat(sql, crowd, { name: 'Crowd', groupMeta: crowdMeta }, 2)
 	})
 }, 120_000)
 
@@ -53,22 +67,26 @@ const measure = async (sql: Sql, command: CommandName, params: object) => {
 	return { read: sql.counts.read - before, returned: result.items?.length ?? 1 }
 }
 
-// Every figure was measured on this fixture (2026-12-14) and the marks leave a little room. A name costs about 3 rows: the JSON list's row, the
+// Each mark is the figure measured on this fixture (2026-12-14, local workerd), so a change that reads more fails here and must say why in
+// PLAN.md ("Read responses"); one that reads less lowers the mark. A name costs about 3 rows: the JSON list's row, the
 // index entry and the contact row, so a page of chats reads 4 rows a chat and a search that spreads over many chats about 8 a hit. Rows written
 // are the Free plan's binding limit (100,000 a day) and rows read are not (5,000,000), so storing names on the chat row, which saves reads and
 // costs a write whenever a name changes, was not done.
 const MARKS: [label: string, command: CommandName, params: () => object, returned: number, atMost: number][] = [
-	['a page of 50 chats', 'chats.list', () => ({ limit: 50 }), 50, 210],
-	['a one-to-one chat', 'chats.get', () => ({ chat: chatKey(dm) }), 1, 6],
-	['a group of 256 members, each named', 'chats.get', () => ({ chat: chatKey(group) }), 1, 800],
-	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 15],
-	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 100],
-	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 60],
-	['50 hits for a word in 20,000 messages of 1,000 chats', 'messages.search', () => ({ query: 'needle', limit: 50 }), 50, 400],
-	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 155],
-	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 50],
-	['one message', 'messages.get', () => ({ message: messageKey(lastMessage as never) }), 1, 10],
-	['a page of 50 contacts', 'contacts.list', () => ({ limit: 50 }), 50, 52],
+	['a page of 50 chats', 'chats.list', () => ({ limit: 50 }), 50, 199],
+	['the 3 groups among 1,002 chats', 'chats.list', () => ({ kind: 'group', limit: 50 }), 3, 1_002],
+	['a one-to-one chat', 'chats.get', () => ({ chat: chatKey(dm) }), 1, 5],
+	['a group of 256 members, each named', 'chats.get', () => ({ chat: chatKey(group) }), 1, 770],
+	['a group of 1,024 members, each with both forms', 'chats.get', () => ({ chat: chatKey(crowd) }), 1, 5_097],
+	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 13],
+	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 95],
+	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 56],
+	['200 messages, each quoting another and carrying 50 reactions', 'messages.list', () => ({ chat: chatKey(heavy), limit: 200 }), 200, 953],
+	['50 hits for a word in 20,000 messages of 1,000 chats', 'messages.search', () => ({ query: 'needle', limit: 50 }), 50, 387],
+	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 148],
+	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 48],
+	['one message', 'messages.get', () => ({ message: messageKey(lastMessage as never) }), 1, 8],
+	['a page of 50 contacts', 'contacts.list', () => ({ limit: 50 }), 50, 51],
 ]
 
 describe('rows read on 100,000 messages', () => {

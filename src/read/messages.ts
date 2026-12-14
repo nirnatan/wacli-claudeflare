@@ -102,14 +102,16 @@ function quotedRows(sql: Sql, rows: readonly MessageRow[]): Map<string, MessageR
 }
 
 /**
- * What a page of messages needs to build its views. The names of every sender, quoted sender and reactor, and of the chats' other sides,
- * come from one contact lookup for the page; the quoted messages from one statement for each chat that has any.
+ * What a page of messages needs to build its views. The names of every sender, reactor and quoted sender, and of the chats' other sides,
+ * come from one contact lookup for the page; the quoted messages from one statement for each chat that has any. A quoted message shows
+ * its sender and text only, so its reactors are not looked up.
  */
 function resolve(sql: Sql, rows: readonly MessageRow[], chatRows: readonly ChatRow[]): Resolution & { quoted: ReadonlyMap<string, MessageRow> } {
 	const chats = new Map(chatRows.map((chat) => [chat.id, chat]))
 	const quoted = quotedRows(sql, rows)
-	const jids = [...rows, ...quoted.values()].flatMap((row) => (row.reactions ?? []).map((reaction) => reactorJid(reaction.key)).concat(row.senderJid))
-	return { chats, quoted, names: namesOf(sql, jids.concat(chatJids(chatRows))) }
+	const reactors = rows.flatMap((row) => (row.reactions ?? []).map((reaction) => reactorJid(reaction.key)))
+	const senders = [...rows, ...quoted.values()].map((row) => row.senderJid)
+	return { chats, quoted, names: namesOf(sql, [...reactors, ...senders, ...chatJids(chatRows)]) }
 }
 
 type Resolved = ReturnType<typeof resolve>
