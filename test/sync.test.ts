@@ -1,0 +1,613 @@
+import { DisconnectReason, proto } from 'baileys'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CONNECT_WAIT_MS } from '../src/wa/session'
+import { SYNC_TIMING } from '../src/wa/sync-run'
+import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
+import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
+import { captureLogs, flush } from './helpers'
+import { inAccount, io, openQueue, settle, startRun, stored } from './sync-helpers'
+
+const INTERVAL = 15 * 60_000
+
+beforeEach(() => {
+	vi.useFakeTimers()
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+	vi.restoreAllMocks()
+})
+
+const append = (...messages: ReturnType<typeof message>[]) => ({ ...upsert(...messages)['messages.upsert'], type: 'append' as const }) // what an offline queue delivers
+
+describe('a run that drains', () => {
+	it('stores what the queue held, flushes before it ends the socket, and leaves no timer behind', () =>
+		inAccount('sync-ok', async (h) => {
+			const lines = captureLogs()
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.deliver('messages.upsert', append(message({ id: 'M1', text: 'first' }), message({ id: 'M2', at: 1, text: 'second' })))
+			socket.queueSent()
+			await settle(3_000)
+			const report = await run
+			expect(report).toEqual({ ok: true, result: expect.objectContaining({ outcome: 'ok', ended: 'drained', trigger: 'command', joined: false, messagesStored: 2, failures: 0, firstFailure: null, undecrypted: 0, historyStopped: null }) })
+			expect(stored(h.sql, 'M1')?.text).toBe('first')
+			expect(stored(h.sql, 'M2')?.text).toBe('second')
+			expect(socket.calls.slice(-2)).toEqual(['flush', 'end']) // the buffer was released into ingest before the socket was ended
+			expect(vi.getTimerCount()).toBe(0)
+			const state = h.state()
+			expect(state).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, runningSince: null, runningTrigger: null, newestMessageAt: (T0 + 1) * 1000 })
+			expect(state.nextSyncAt).toBe(state.lastAttemptAt! + INTERVAL)
+			expect(await h.storage.getAlarm()).toBe(state.nextSyncAt)
+			expect(lines.map((l) => l.kind)).toEqual(['connect', 'sync'])
+			expect(lines[1]).toMatchObject({ kind: 'sync', trigger: 'command', run: 'ok', ended: 'drained', outcome: 'ok', messagesStored: 2, budgetLimit: 70_000 })
+		}))
+
+	it('is done only after the queue was sent, Baileys stopped buffering, and nothing happened for the quiet time', () =>
+		inAccount('sync-quiet', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			let done = false
+			void run.then(() => (done = true))
+			await settle(SYNC_TIMING.quietMs + 5_000)
+			expect(done).toBe(false) // no flag: a silent socket is not a drained one
+			h.wa.last.queueSent()
+			await settle(SYNC_TIMING.quietMs - 100)
+			expect(done).toBe(false) // the flag, then the buffer flushing, then the quiet time
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'LATE', text: 'late' })))
+			await settle(SYNC_TIMING.quietMs - 100)
+			expect(done).toBe(false) // a map restarts the quiet time
+			await settle(200)
+			expect(done).toBe(true)
+			expect(stored(h.sql, 'LATE')?.text).toBe('late')
+		}))
+
+	it('does not end while Baileys is buffering, however long it takes', () =>
+		inAccount('sync-buffering', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(100)
+			h.wa.last.startQueue() // a message is being decrypted: Baileys buffers, so no map arrives
+			let done = false
+			void run.then(() => (done = true))
+			await settle(20_000)
+			expect(done).toBe(false)
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'SLOW', text: 'decrypted at last' })))
+			h.wa.last.ev.flush()
+			await settle(SYNC_TIMING.quietMs + 300)
+			expect(done).toBe(true)
+			expect(stored(h.sql, 'SLOW')?.text).toBe('decrypted at last')
+		}))
+
+	it('ends at its deadline when the queue never finishes, and still stores what Baileys holds', () =>
+		inAccount('sync-deadline', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'HELD', text: 'held in the buffer' }))) // buffered: no flag ever came
+			await settle(SYNC_TIMING.deadlineMs)
+			const report = await run
+			expect(report).toEqual({ ok: true, result: expect.objectContaining({ outcome: 'partial', ended: 'deadline', messagesStored: 1 }) })
+			expect(stored(h.sql, 'HELD')?.text).toBe('held in the buffer')
+			expect(h.wa.last.calls.slice(-2)).toEqual(['flush', 'end'])
+			expect(h.state()).toMatchObject({ lastOutcome: 'partial', lastError: null, nextSyncAt: Date.now() + INTERVAL, lastSuccessAt: null })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+})
+
+describe('the time of what it stores', () => {
+	it('is the message\'s own, not its receipt\'s, because the sync installs the tap', () =>
+		inAccount('sync-tap', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.deliver('messages.upsert', append(message({ id: 'S', fromMe: true, text: 'sent', status: Status.SERVER_ACK })))
+			socket.deliver('messages.update', [receiptUpdate(keyOf('S', ANN, true), Status.DELIVERY_ACK, 30)]) // the buffer merges this into the message and with it the receipt's time
+			socket.deliver('messages.upsert', append(message({ id: 'E', at: 2, text: 'original' })))
+			socket.deliver('messages.update', [edit('E', 'edited', 50)])
+			socket.queueSent()
+			await settle(3_000)
+			await run
+			expect(stored(h.sql, 'S')).toMatchObject({ ts: T0 * 1000, status: Status.DELIVERY_ACK })
+			expect(stored(h.sql, 'E')).toMatchObject({ ts: (T0 + 2) * 1000, text: 'edited', editedAt: (T0 + 50) * 1000 })
+		}))
+})
+
+describe('what it counts', () => {
+	it('counts messages that could not be decrypted, and logs a failed store at error level', () =>
+		inAccount('sync-counts', async (h) => {
+			const lines = captureLogs()
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const undecrypted = message({ id: 'CT', text: undefined, stub: StubType.CIPHERTEXT })
+			const encode = proto.WebMessageInfo.encode.bind(proto.WebMessageInfo)
+			vi.spyOn(proto.WebMessageInfo, 'encode').mockImplementation((info) => {
+				if (info.key?.id === 'BAD') throw new RangeError('cannot encode')
+				return encode(info)
+			})
+			h.wa.last.deliver('messages.upsert', append(undecrypted, message({ id: 'OK', at: 1, text: 'fine' }), message({ id: 'BAD', chat: BOB, at: 2, text: 'cannot be stored' })))
+			h.wa.last.queueSent()
+			await settle(3_000)
+			const report = await run
+			expect(report).toMatchObject({ ok: true, result: { undecrypted: 1, messagesStored: 1, failures: 1, firstFailure: 'cannot encode' } })
+			const line = lines.find((l) => l.kind === 'sync')
+			expect(line).toMatchObject({ undecrypted: 1, failures: 1, outcome: 'error', error: { code: 'ingest', message: expect.any(String) } })
+			expect(lines.methods[lines.indexOf(line!)]).toBe('error')
+		}))
+})
+
+describe('a run that does not drain', () => {
+	it('fails with `timeout` when the socket never opens, and backs off from the second failure on', () =>
+		inAccount('sync-timeout', async (h) => {
+			const lines = captureLogs()
+			const first = h.account.sync.run('command')
+			await settle(CONNECT_WAIT_MS)
+			expect(await first).toEqual({ ok: false, failure: { code: 'timeout', message: expect.stringContaining('did not open') } })
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'timeout' }, consecutiveFailures: 1, nextSyncAt: Date.now() + INTERVAL })
+			const second = h.account.sync.run('command')
+			await settle(CONNECT_WAIT_MS)
+			await second
+			expect(h.state()).toMatchObject({ consecutiveFailures: 2, nextSyncAt: Date.now() + 2 * INTERVAL })
+			expect(await h.storage.getAlarm()).toBe(Date.now() + 2 * INTERVAL)
+			expect(lines.filter((l) => l.kind === 'sync')).toHaveLength(2)
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('fails with `upstream` when WhatsApp\'s version cannot be fetched', () =>
+		inAccount('sync-version', async (h) => {
+			h.wa.fetchVersion = () => Promise.reject(new Error('sw.js unavailable'))
+			const { run } = await startRun(h)
+			const report = await run
+			expect(report).toEqual({ ok: false, failure: { code: 'upstream', message: expect.stringContaining('sw.js unavailable') } })
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'upstream' }, consecutiveFailures: 1 })
+		}))
+
+	it('stores what Baileys held when WhatsApp closes the socket first, and fails with `upstream`', () =>
+		inAccount('sync-closed', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'HELD', text: 'held' })))
+			h.wa.last.close(DisconnectReason.connectionClosed, 'stream errored')
+			await flush()
+			expect(await run).toEqual({ ok: false, failure: { code: 'upstream', message: expect.stringContaining('stream errored') } })
+			expect(stored(h.sql, 'HELD')?.text).toBe('held') // the close is announced before Baileys destroys its buffer
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', consecutiveFailures: 1 })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('records a revoked device, keeps the credentials, and leaves no alarm', () =>
+		inAccount('sync-revoked', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.close(DisconnectReason.loggedOut, 'logged out')
+			await flush()
+			const report = await run
+			expect(report).toEqual({ ok: false, failure: { code: 'upstream', message: expect.stringContaining('revoked') } })
+			expect(h.account.session.state.kind).toBe('revoked')
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'revoked' }, nextSyncAt: null, consecutiveFailures: 0 })
+			expect(await h.storage.getAlarm()).toBeNull()
+			expect(h.sql.all('SELECT count(*) AS n FROM auth_creds')).toEqual([{ n: 1 }])
+		}))
+
+	it('is cancelled by a logout, which also clears the alarm', () =>
+		inAccount('sync-logout', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const loggedOut = h.account.execute('auth.logout', { force: false })
+			await flush()
+			expect(await run).toEqual({ ok: false, failure: { code: 'conflict', message: 'a logout ended the run' } })
+			expect(await loggedOut).toMatchObject({ ok: true })
+			expect(h.state()).toMatchObject({ lastOutcome: 'cancelled', nextSyncAt: null })
+			await io()
+			expect(await h.storage.getAlarm()).toBeNull()
+			expect(h.account.session.state.kind).toBe('unpaired')
+		}))
+})
+
+describe('one socket for every caller', () => {
+	it('lets a second caller join the run in flight and get its result', () =>
+		inAccount('sync-join', async (h) => {
+			const first = h.account.sync.run('alarm')
+			await flush()
+			const second = h.account.sync.run('command')
+			await flush()
+			await openQueue(h)
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'J', text: 'once' })))
+			h.wa.last.queueSent()
+			await settle(3_000)
+			const [a, b] = await Promise.all([first, second])
+			expect(h.wa.sockets).toHaveLength(1)
+			expect(a).toMatchObject({ ok: true, result: { trigger: 'alarm', joined: false, messagesStored: 1 } })
+			expect(b).toMatchObject({ ok: true, result: { trigger: 'alarm', joined: true, messagesStored: 1 } })
+			expect(h.sql.all('SELECT count(*) AS n FROM messages')).toEqual([{ n: 1 }])
+		}))
+
+	it('gives a joiner the failure the run ended with', () =>
+		inAccount('sync-join-fail', async (h) => {
+			const first = h.account.sync.run('command')
+			const second = h.account.sync.run('alarm')
+			await settle(CONNECT_WAIT_MS)
+			expect(await second).toEqual(await first)
+			expect(await second).toMatchObject({ ok: false, failure: { code: 'timeout' } })
+		}))
+
+	it('starts a new run once the last one is over', () =>
+		inAccount('sync-again', async (h) => {
+			for (const id of ['A', 'B']) {
+				const { run } = await startRun(h)
+				await openQueue(h)
+				h.wa.last.deliver('messages.upsert', append(message({ id, text: id })))
+				h.wa.last.queueSent()
+				await settle(3_000)
+				expect(await run).toMatchObject({ ok: true, result: { joined: false, messagesStored: 1 } })
+			}
+			expect(h.wa.sockets).toHaveLength(2)
+			expect(BOB).toBeTypeOf('string')
+		}))
+})
+
+describe('what it refuses to start', () => {
+	it.each([
+		['unpaired', 'the account is not paired', false],
+		['revoked', 'the session was revoked', true],
+	])('does not connect for an account that is %s', (name, text, revoked) =>
+		inAccount(
+			`sync-refused-${name}`,
+			async (h) => {
+				const lines = captureLogs()
+				const report = await h.account.sync.run('alarm')
+				expect(report).toEqual({ ok: false, failure: { code: 'conflict', message: expect.stringContaining(text) } })
+				expect(h.wa.sockets).toHaveLength(0)
+				expect(h.state()).toMatchObject({ lastOutcome: 'skipped', nextSyncAt: null, consecutiveFailures: 0 })
+				expect(lines.map((l) => l.kind)).toEqual(['sync'])
+			},
+			{ paired: false, seed: revoked ? (sql) => sql.run("INSERT INTO session_meta (id, state, detail, updated_at) VALUES (1, 'revoked', '{\"reason\":\"r\",\"revokedAt\":1}', 1)") : undefined },
+		))
+
+	it('does not connect while a pairing is in progress', () =>
+		inAccount(
+			'sync-pairing',
+			async (h) => {
+				void h.account.session.start({ method: 'qr' }).catch(() => {})
+				await flush()
+				const report = await h.account.sync.run('command')
+				expect(report).toEqual({ ok: false, failure: { code: 'conflict', message: expect.stringContaining('pairing') } })
+			},
+			{ paired: false },
+		))
+
+	it('does not connect with less than the reserve of the day\'s budget left, and says when to ask again', () =>
+		inAccount(
+			'sync-budget-skip',
+			async (h) => {
+				const lines = captureLogs()
+				const report = await h.account.sync.run('alarm')
+				expect(report).toEqual({ ok: false, failure: { code: 'budget', message: expect.stringContaining('reserve'), retryAfterSeconds: expect.any(Number) } })
+				expect(h.wa.sockets).toHaveLength(0)
+				const midnight = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000
+				expect(h.state()).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget' }, nextSyncAt: midnight + 5 * 60_000 })
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ run: 'skipped', error: { code: 'budget' } })
+				expect(lines.methods[lines.findIndex((l) => l.kind === 'sync')]).toBe('warn') // a spent budget is the service doing its job
+			},
+			{
+				vars: { ROWS_BUDGET: '3000' },
+				seed: (sql) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, budgetDay: new Date().toISOString().slice(0, 10), budgetRows: 1_500 }), // 1,500 of 3,000 left is under the reserve of 2,000
+			},
+		))
+
+	it('stops mid-run when the budget is spent, and still writes every event already emitted', () =>
+		inAccount(
+			'sync-budget-stop',
+			async (h) => {
+				const { run } = await startRun(h)
+				await openQueue(h)
+				const many = Array.from({ length: 700 }, (_v, i) => message({ id: `B${i}`, at: i, text: `message number ${i}` }))
+				h.wa.last.deliver('messages.upsert', append(...many))
+				h.wa.last.ev.flush() // one map of 700 messages, about 4,200 rows: over the 3,000 by a whole map, which is the most a stop can overshoot
+				await settle(10)
+				const report = await run
+				expect(report).toMatchObject({ ok: true, result: { outcome: 'partial', ended: 'budget' } })
+				expect(stored(h.sql, 'B699')?.text).toBe('message number 699') // the map that spent the budget is written whole
+				expect(h.wa.last.calls.slice(-2)).toEqual(['flush', 'end'])
+				expect(h.sql.all('SELECT count(*) AS n FROM messages')).toEqual([{ n: 700 }])
+				const midnight = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000
+				expect(h.state()).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, nextSyncAt: midnight + 5 * 60_000 })
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			{ vars: { ROWS_BUDGET: '3000' } },
+		))
+})
+
+describe('the schedule', () => {
+	it('sets one alarm for a paired account, at next_sync_at, and writes nothing when it is already right', () =>
+		inAccount('sched-paired', async (h) => {
+			const next = h.state().nextSyncAt!
+			expect(next).toBeGreaterThan(Date.now())
+			expect(await h.storage.getAlarm()).toBe(next)
+			const before = h.account.sync.status().budget.rows
+			await h.account.sync.ensureScheduled()
+			await h.account.sync.ensureScheduled()
+			expect(h.account.sync.status().budget.rows).toBe(before) // idempotent: not one row written
+			expect(await h.storage.getAlarm()).toBe(next)
+		}))
+
+	it('puts back an alarm that is gone, and moves one that is wrong', () =>
+		inAccount('sched-repair', async (h) => {
+			const next = h.state().nextSyncAt!
+			await h.storage.deleteAlarm()
+			await h.account.sync.ensureScheduled()
+			expect(await h.storage.getAlarm()).toBe(next)
+			await h.storage.setAlarm(next + 99_000)
+			await h.account.sync.ensureScheduled()
+			expect(await h.storage.getAlarm()).toBe(next)
+		}))
+
+	it('sets none for an account that is not paired, and clears one that is left', () =>
+		inAccount(
+			'sched-unpaired',
+			async (h) => {
+				await h.account.sync.ensureScheduled()
+				expect(await h.storage.getAlarm()).toBeNull()
+				expect(h.state().nextSyncAt).toBeNull()
+				await h.storage.setAlarm(Date.now() + 60_000)
+				await h.account.sync.ensureScheduled()
+				expect(await h.storage.getAlarm()).toBeNull()
+			},
+			{ paired: false },
+		))
+
+	it('follows the session: set when pairing completes, cleared by logout', () =>
+		inAccount(
+			'sched-follow',
+			async (h) => {
+				const started = h.account.session.start({ method: 'qr' })
+				await flush()
+				h.wa.last.offerQr('QR-1')
+				await started
+				h.wa.last.accept('15550001111:7@s.whatsapp.net')
+				h.wa.last.close(DisconnectReason.restartRequired)
+				await flush()
+				h.wa.last.open()
+				await flush()
+				expect(h.account.session.state.kind).toBe('paired')
+				await io()
+				expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+				expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
+				const loggedOut = h.account.execute('auth.logout', { force: true })
+				await flush()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(await loggedOut).toMatchObject({ ok: true })
+				await io()
+				expect(await h.storage.getAlarm()).toBeNull()
+			},
+			{ paired: false },
+		))
+
+	it('does not touch the alarm while a run is in flight: the run sets the next one', () =>
+		inAccount('sched-active', async (h) => {
+			const { run } = await startRun(h)
+			await h.storage.deleteAlarm()
+			await h.account.sync.ensureScheduled()
+			expect(await h.storage.getAlarm()).toBeNull()
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await run
+			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+		}))
+
+	it('says so in an alarm line when the alarm cannot be set, and does not throw', () =>
+		inAccount('sched-fail', async (h) => {
+			const lines = captureLogs()
+			vi.spyOn(h.storage, 'getAlarm').mockRejectedValue(new Error('storage is full'))
+			await expect(h.account.sync.ensureScheduled()).resolves.toBeUndefined()
+			expect(lines).toEqual([{ kind: 'alarm', account: 'sched-fail', step: 'schedule', durationMs: expect.any(Number), outcome: 'error', error: { code: 'internal', message: 'storage is full' } }])
+			expect(lines.methods).toEqual(['error'])
+		}))
+})
+
+describe('the alarm', () => {
+	it('runs a sync, writes its own line beside the run\'s, and leaves the next alarm set', () =>
+		inAccount('alarm-run', async (h) => {
+			const lines = captureLogs()
+			const due = h.state().nextSyncAt!
+			vi.setSystemTime(due + 1_500)
+			const fired = h.account.alarm()
+			await flush()
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await fired
+			expect(lines.map((l) => l.kind)).toEqual(['connect', 'sync', 'alarm'])
+			expect(lines.at(-1)).toMatchObject({ kind: 'alarm', step: 'fire', outcome: 'ok', lateMs: 1_500 })
+			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', run: 'ok' })
+			expect(h.state().nextSyncAt).toBeGreaterThan(due)
+			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+		}))
+
+	it('is an ok alarm line, with no lateness, when it fires for an account that is no longer paired: the run is skipped and the alarm cleared', () =>
+		inAccount(
+			'alarm-stale',
+			async (h) => {
+				const lines = captureLogs()
+				await h.account.alarm()
+				expect(lines.map((l) => [l.kind, l.outcome])).toEqual([['sync', 'error'], ['alarm', 'ok']]) // the skip is the run's warning; the alarm itself worked
+				expect(lines.at(-1)).not.toHaveProperty('lateMs')
+				expect(await h.storage.getAlarm()).toBeNull()
+			},
+			{ paired: false },
+		))
+
+	it('does not throw when the run fails, and backs off', () =>
+		inAccount('alarm-fail', async (h) => {
+			h.wa.fetchVersion = () => Promise.reject(new Error('down'))
+			await expect(h.account.alarm()).resolves.toBeUndefined()
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', consecutiveFailures: 1 })
+			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+		}))
+
+	it('joins a command\'s run in flight instead of opening a second socket', () =>
+		inAccount('alarm-join', async (h) => {
+			const command = h.account.execute('sync', {})
+			await flush()
+			const fired = h.account.alarm()
+			await flush()
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await Promise.all([command, fired])
+			expect(h.wa.sockets).toHaveLength(1)
+		}))
+})
+
+describe('a run the last instance did not finish', () => {
+	it('is recorded as interrupted when the object starts again, with a backoff and a log line', async () => {
+		vi.useRealTimers()
+		const lines = captureLogs()
+		await inAccount(
+			'interrupted',
+			async (h) => {
+				expect(h.state()).toMatchObject({ lastOutcome: 'interrupted', lastError: { code: 'interrupted' }, consecutiveFailures: 1, interruptedRuns: 1, runningSince: null, runningTrigger: null })
+				expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
+				expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+			},
+			{ seed: (sql) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, runningSince: Date.now() - 5_000, runningTrigger: 'alarm', consecutiveFailures: 0, lastAttemptAt: Date.now() - 5_000 }) },
+		)
+		expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', run: 'interrupted', outcome: 'error', error: { code: 'interrupted' } })
+	})
+})
+
+describe('a run that breaks inside', () => {
+	it('still ends: it records the failure, sets the next alarm and reports internal', () =>
+		inAccount('crash-save', async (h) => {
+			const lines = captureLogs()
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			const save = vi.spyOn(SyncStateStore.prototype, 'save')
+			save.mockImplementationOnce(() => {
+				throw new Error('disk I/O error')
+			})
+			await settle(3_000)
+			expect(await run).toEqual({ ok: false, failure: { code: 'internal', message: 'disk I/O error' } })
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', lastError: { code: 'internal' }, runningSince: null })
+			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
+			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ outcome: 'error', error: { code: 'internal', message: 'disk I/O error' } })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('does not throw when the state cannot be written at all, and still schedules', () =>
+		inAccount('crash-twice', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementationOnce(() => {
+				throw new Error('first')
+			}).mockImplementationOnce(() => {
+				throw new Error('second')
+			})
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: false, failure: { code: 'internal', message: 'first' } })
+		}))
+
+	it('closes the socket when its own timer throws, so the object is not left billed', () =>
+		inAccount('crash-timer', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(100)
+			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementationOnce(() => {
+				throw new Error('timer broke')
+			}) // the first save after this is the run's own, in `finish`; make the evaluation throw instead
+			vi.spyOn(h.account.sync as unknown as { status: () => unknown }, 'status')
+			const meter = vi.spyOn(Date, 'now')
+			meter.mockImplementationOnce(() => {
+				throw new Error('clock broke')
+			})
+			await settle(3_000)
+			const report = await run
+			expect(report.ok).toBe(false)
+			expect(h.wa.last.closed).toBe(true)
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+})
+
+describe('GET /status carries the schedule', () => {
+	it('reports the last run, the next one and the day\'s rows', () =>
+		inAccount('status-sync', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'S1', text: 'one' })))
+			h.wa.last.queueSent()
+			await settle(3_000)
+			await run
+			const status = await h.account.execute('auth.status', {})
+			expect(status).toMatchObject({ ok: true, value: { sync: { lastOutcome: 'ok', consecutiveFailures: 0, running: null, intervalMinutes: 15, budget: { limit: 70_000, rows: expect.any(Number) }, databaseSize: expect.any(Number) } } })
+		}))
+})
+
+describe('odd starts', () => {
+	it('says in the sync line when a setting fell back to its default', () =>
+		inAccount(
+			'odd-fallback',
+			async (h) => {
+				const lines = captureLogs()
+				await h.account.sync.run('alarm') // not a paired account's run, but the line is the same
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ intervalFallback: true, budgetFallback: true, budgetLimit: 70_000 })
+				expect(h.account.sync.status()).toMatchObject({ intervalMinutes: 15 })
+			},
+			{ vars: { SYNC_INTERVAL_MINUTES: 'soon', ROWS_BUDGET: 'lots' }, paired: false },
+		))
+
+	it('fails when a paired account has no credentials to connect with', () =>
+		inAccount('odd-nocreds', async (h) => {
+			h.sql.run('DELETE FROM auth_creds')
+			expect(await h.account.sync.run('command')).toEqual({ ok: false, failure: { code: 'upstream', message: 'could not connect' } })
+			expect(h.wa.sockets).toHaveLength(0)
+			expect(h.state()).toMatchObject({ lastOutcome: 'failed', consecutiveFailures: 1 })
+		}))
+
+	it('ends as it was ended when WhatsApp closes the socket in the breath after it opened', () =>
+		inAccount('odd-instant-close', async (h) => {
+			const { run } = await startRun(h)
+			h.wa.last.open()
+			h.wa.last.close(DisconnectReason.connectionClosed, 'reset')
+			await flush()
+			expect(await run).toEqual({ ok: false, failure: { code: 'upstream', message: expect.stringContaining('reset') } })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('reports a run in flight whose trigger was lost as an alarm, and records an interrupted one the same way', () =>
+		inAccount('odd-trigger', async (h) => {
+			const { SyncStateStore: Store, INITIAL_SYNC_STATE: initial } = await import('../src/wa/sync-state')
+			new Store(h.sql).save({ ...initial, runningSince: 5, runningTrigger: null, nextSyncAt: 9 })
+			expect(h.account.sync.status().running).toEqual({ since: 5, trigger: 'alarm' })
+			h.account.sync.recover()
+			expect(h.state()).toMatchObject({ lastOutcome: 'interrupted', runningSince: null })
+		}))
+})
+
+describe('a run that crashes, seen from its callers', () => {
+	it('is an internal error for a command, with the cause only in the log', () =>
+		inAccount('crash-command', async (h) => {
+			const lines = captureLogs()
+			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementation(() => {
+				throw new Error('disk I/O error')
+			})
+			expect(await h.account.execute('sync', {})).toEqual({ ok: false, code: 'internal', error: 'internal error' })
+			vi.restoreAllMocks()
+			expect(lines.find((l) => l.kind === 'command')).toMatchObject({ name: 'sync', outcome: 'error', error: { code: 'internal', message: 'disk I/O error' } })
+		}))
+
+	it('is an error alarm line, and the alarm still does not throw', () =>
+		inAccount('crash-alarm', async (h) => {
+			const lines = captureLogs()
+			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementation(() => {
+				throw new Error('disk I/O error')
+			})
+			await expect(h.account.alarm()).resolves.toBeUndefined()
+			vi.restoreAllMocks()
+			expect(lines.find((l) => l.kind === 'alarm')).toMatchObject({ step: 'fire', outcome: 'error', error: { code: 'internal', message: 'disk I/O error' } })
+		}))
+})

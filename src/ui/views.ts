@@ -74,6 +74,7 @@ const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	conflict: 'The account is not in the state this page assumed. Open the account page to see where it is.',
 	upstream: 'WhatsApp could not be reached or refused the request. Try again in a minute.',
 	timeout: 'WhatsApp did not answer in time. Try again.',
+	budget: 'Today\'s write budget is spent, so the service will not connect until the allowance resets at 00:00 UTC.',
 	internal: 'Something broke on the server. The Worker logs have the details.',
 }
 

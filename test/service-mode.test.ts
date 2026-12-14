@@ -10,14 +10,16 @@ import type { CommandName } from '../src/commands/registry'
 import { readServiceMode, SERVICE_MODES } from '../src/service-mode'
 import type { ServiceMode } from '../src/service-mode'
 import type { Session } from '../src/wa/session'
+import type { SyncPort } from '../src/wa/sync'
 import { api } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
 
 const withMode = (mode: unknown): Env => ({ ...env, SERVICE_MODE: mode }) as unknown as Env
 
 const noSession = undefined as unknown as Session // the commands these tests define never touch it
+const noSync = undefined as unknown as SyncPort
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode })
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync })
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -82,6 +84,7 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		sync: 'fetch', // every run tells WhatsApp the messages were delivered, and read-only mode still syncs: a service that never syncs has nothing to read
 	}
 
 	it.each(Object.entries(CLASSIFIED))('classifies %s as %s', (name, effect) => {
@@ -116,7 +119,7 @@ describe('the Account object', () => {
 			const account = new Account(state, withMode('read-send'))
 			return { mode: account.mode, status: await account.execute('auth.status', {}) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' } } } })
+		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object) } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {

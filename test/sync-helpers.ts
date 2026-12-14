@@ -1,0 +1,58 @@
+import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { vi } from 'vitest'
+import { Account } from '../src/gateway'
+import { Sql } from '../src/db/sql'
+import { findChat } from '../src/store/chats'
+import { getMessageByKey } from '../src/store/messages'
+import { SyncStateStore } from '../src/wa/sync-state'
+import { ANN } from './fixtures/events'
+import { FakeWhatsApp } from './fake-whatsapp'
+import { flush, seedAccount, seedPaired } from './helpers'
+
+const realSetTimeout = globalThis.setTimeout // captured before any test installs fake timers
+
+/** Waits for real I/O (storage, the alarm API), which fake timers do not drive. */
+export const io = (ms = 5): Promise<void> => new Promise((resolve) => realSetTimeout(resolve, ms))
+
+export interface Harness {
+	account: Account
+	wa: FakeWhatsApp
+	sql: Sql // a counting wrapper of its own over the account's storage, for reading what the run stored
+	storage: DurableObjectStorage
+	state: () => ReturnType<SyncStateStore['load']>
+}
+
+/** A paired account object (restarted, so it loads its stored state) with a fake WhatsApp, and the vars of its env overridden. */
+export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T>, { vars = {}, paired = true, seed }: { vars?: Record<string, string>; paired?: boolean; seed?: (sql: Sql) => void } = {}): Promise<T> {
+	vi.useRealTimers() // seeding and the object's startup are real I/O; fake timers are on again once the object is up
+	if (paired) await seedPaired(name)
+	if (seed) await seedAccount(name, (_store, sql) => seed(sql))
+	return runInDurableObject(env.ACCOUNT.getByName(name), async (_instance, state) => {
+		const account = new Account(state, { ...env, ...vars })
+		const wa = new FakeWhatsApp()
+		account.createSocket = wa.createSocket
+		await account.ready
+		vi.useFakeTimers()
+		const sql = new Sql(state.storage)
+		return body({ account, wa, sql, storage: state.storage, state: () => new SyncStateStore(sql).load() })
+	})
+}
+
+/** Starts a sync and lets the socket be built. The run itself is in `run`: awaiting it waits for the whole sync. */
+export async function startRun(h: Harness, trigger: 'alarm' | 'command' | 'connect' = 'command') {
+	const run = h.account.sync.run(trigger)
+	await flush()
+	return { run }
+}
+
+/** The socket opens and WhatsApp starts holding its queue for the device, as it does for a paired one. */
+export async function openQueue(h: Harness): Promise<void> {
+	h.wa.last.open()
+	h.wa.last.startQueue()
+	await flush()
+}
+
+export const stored = (sql: Sql, id: string, chat = ANN) => getMessageByKey(sql, findChat(sql, [chat])!.row.id, id)
+
+export const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms)

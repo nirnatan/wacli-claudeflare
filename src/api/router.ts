@@ -111,7 +111,7 @@ export function createRouter(routes: readonly Route[]) {
 		const raw = await gather(request, url, hit.entry, hit.matched)
 		if (raw instanceof Response) return raw
 		const result = await execute(account, hit.entry.route.command, raw)
-		return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error)
+		return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error, result.retryAfterSeconds)
 	}
 }
 

@@ -54,4 +54,5 @@ export const ROUTES: readonly Route[] = [
 	route({ method: 'POST', path: '/pairing', command: 'auth.start', params: { method: 'body', phone: 'body' } }),
 	route({ method: 'DELETE', path: '/pairing', command: 'auth.cancel', params: {} }),
 	route({ method: 'DELETE', path: '/session', command: 'auth.logout', params: { force: 'query' } }),
+	route({ method: 'POST', path: '/sync', command: 'sync', params: {} }),
 ]
