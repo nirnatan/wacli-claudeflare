@@ -23,6 +23,16 @@ describe('hasIncompleteGroup', () => {
 })
 
 describe('GroupFetchStore', () => {
+	it('writes 2 rows to create its table and none when it exists', () =>
+		withStore((sql) => {
+			sql.run('DROP TABLE IF EXISTS group_query')
+			const before = sql.counts.written
+			const stores = [new GroupFetchStore(sql)]
+			expect(sql.counts.written - before).toBe(2)
+			stores.push(new GroupFetchStore(sql))
+			expect(sql.counts.written - before).toBe(2)
+		}))
+
 	it('asks first, then a day after any answer that left every group complete, and reads one row to decide', () =>
 		withStore((sql) => {
 			const store = new GroupFetchStore(sql)
