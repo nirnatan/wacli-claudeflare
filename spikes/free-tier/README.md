@@ -1,8 +1,8 @@
 # Free tier measurements
 
-The three scripts behind the numbers in `PLAN.md`, section "Free tier budget". Run from the repository root. Each was run once on 2026-12-13 as written below.
+The scripts behind the numbers in `PLAN.md`, section "Free tier budget". Run from the repository root. Each was run once, on 2026-12-13 or 2026-12-14, as written below.
 
-The two `*.test.ts` scripts need the Workers test pool, which only picks up files under `test/`. Copy one in as `test/spike-<name>.test.ts`, run the command, and delete the copy, because `npm test` would otherwise run it and its coverage gate does not apply to it.
+The `*.test.ts` scripts need the Workers test pool, which only picks up files under `test/`. Copy one in as `test/spike-<name>.test.ts`, run the command, and delete the copy, because `npm test` would otherwise run it and its coverage gate does not apply to it.
 
 - `rows-written.test.ts` counts `cursor.rowsWritten` for the lean schema: one message row, one FTS5 entry and one chat update, alone and per 100 messages. Run:
 
@@ -14,6 +14,15 @@ The two `*.test.ts` scripts need the Workers test pool, which only picks up file
 
   It printed 2 for the message row alone, 1 for each FTS5 insert, 1 for the chat update, 4 for a full message and 301 for 100 messages in one transaction.
 - `index-rows.test.ts` counts what each index, each guarded write and each FTS5 entry adds to `cursor.rowsWritten`, for the lean store's design. Run it the same way, with `index-rows` in place of `rows-written` and `grep INDEX_ROWS`. It printed 401 for 100 messages with two indexes plus FTS5.
+- `store-budget.test.ts` measures the store of PR 5 through its own functions: rows written for each case, the FTS5 shadow rows for 100 messages one event at a time and in one transaction, rows read and time for pages and searches on a fixture of 100,000 messages, and bytes per message with and without `raw`. It imports the fixture builders from `test/store/`, so copy it into `test/`:
+
+  ```bash
+  cp spikes/free-tier/store-budget.test.ts test/spike-store-budget.test.ts
+  npx vitest run test/spike-store-budget.test.ts --project unit-gateway --disable-console-intercept | grep -A200 STORE_BUDGET
+  rm test/spike-store-budget.test.ts
+  ```
+
+  On 2026-12-14 it printed: first-run schema 15 rows, repeat 0; new chat 4; text message 4; media message 3; unchanged upsert 0; moving `chats_recent` 2; new contact 3; edit 3; revoke 2; 100 messages and a chat update 402; one message deleted 2; a chat's 100 messages deleted 200; `deleteChat` of 10 text messages 21; an unread delta 1; a mapping fill 2 per row, 0 again; shadow rows 115 for 100 messages both ways; a page of 50 messages or chats 51 rows read; a search 101 rows (36 for 18 matches in a small chat); 0.1 to 0.4 ms a call (the clock ticks in whole ms, ten calls timed together); 295 bytes a message without `raw`, 688 with it. The same numbers came from the external-content FTS5 table and the contentless one that replaced it; only the 100,000-message database differed, 17,887,232 against 18,071,552 bytes. The pass marks are tests (`test/store/budget.test.ts`, `test/store/reads.test.ts`, `test/store/storage.test.ts`), so this script is for the numbers, not the gate.
 - `gateway-cpu.test.ts` times the gateway's QR page in local workerd, before and after the `Account` object took over drawing the QR. The account is a stub, so only the gateway's work is timed. Run:
 
   ```bash
