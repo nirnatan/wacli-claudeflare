@@ -9,19 +9,20 @@ import type { ChatKind, MessageKind } from '../store/types'
  */
 export type IsoTime = string
 
-/** Someone in a conversation. `me` is the account's owner, whose JID and name the store does not keep, so both are null. */
+/**
+ * Someone in a conversation. In a message view a field the store does not know is left out, never null: `{ me: true }` is the account's
+ * owner, whose JID and name the store does not keep, and `{ me: false }` is a sender the store cannot name.
+ */
 export interface Person {
-	jid: string | null
-	name: string | null // the saved name, else the verified business name, else the name the person gave WhatsApp; null when the store knows none
+	jid?: string
+	name?: string // the saved name, else the verified business name, else the name the person gave WhatsApp, across both forms of the person
 	me: boolean
 }
 
 export interface ChatView {
 	id: string // chat_<n>
 	jid: string // the form first seen: a phone-number JID or a LID for a person, a group's own JID
-	altJid: string | null // the other form of a person's JID, once known
 	kind: ChatKind
-	isGroup: boolean
 	name: string | null // a group's subject; for a person the contact's name, else WhatsApp's name for the chat
 	lastMessageAt: IsoTime | null // null for a chat with no stored message
 	unreadCount: number // approximate: counted from the messages stored here, so it can differ from the phone's
@@ -43,45 +44,56 @@ export interface GroupView {
 }
 
 export interface ChatDetail extends ChatView {
+	altJid: string | null // the other form of a person's JID, once known
 	group: GroupView | null // null unless the chat is a group whose details the service has stored
 }
 
+/** The details of a media message, never the bytes (media download is PR 10). */
 export interface MediaView {
-	mime: string | null
-	size: number | null // bytes
-	name: string | null // a document's file name
+	mime?: string
+	name?: string // a document's file name
 }
 
-/** What a message quotes. `id` is null when the quoted message is not stored (it came before the first sync, or was deleted); `text` and `from` are then null too. */
+export interface MediaDetail extends MediaView {
+	size?: number // bytes
+}
+
+/** What a message quotes. `id` is null, and nothing else is given, when the quoted message is not stored (it came before the first sync, or was deleted). */
 export interface QuotedView {
 	id: string | null
-	text: string | null
-	from: Person | null
+	text?: string
+	from?: Person
 }
 
 export interface ReactionView {
 	emoji: string
 	by: Person
-	time: IsoTime | null
+	time?: IsoTime
 }
 
+/** A message in a list. A field it does not have is left out: absent means none. */
 export interface MessageView {
 	id: string // msg_ and about 11 letters; opaque
 	chat: string // chat_<n>
 	time: IsoTime // when WhatsApp stamped it
 	from: Person
 	kind: MessageKind
-	text: string | null // the text, or a media message's caption; null for a revoked message and for media with no caption
-	editedAt: IsoTime | null // set when the text shown is an edit
-	revokedAt: IsoTime | null // set when the sender deleted it for everyone; the text is gone
-	media: MediaView | null // the kind and its details, never the bytes (media download is PR 10)
-	quoted: QuotedView | null
-	reactions: ReactionView[]
+	text?: string // the text, or a media message's caption; absent for a revoked message and for media with no caption
+	editedAt?: IsoTime // the text shown is an edit
+	revokedAt?: IsoTime // the sender deleted it for everyone; the text is gone
+	media?: MediaView
+	quoted?: QuotedView
+	reactions?: ReactionView[] // a removed reaction is not shown
 }
 
 /** A message away from its chat's page: it says which chat. */
 export interface MessageInChat extends MessageView {
-	chatName: string | null
+	chatName?: string
+}
+
+/** One message on its own (`messages.get`), with the details a list leaves out. */
+export interface MessageDetail extends MessageInChat {
+	media?: MediaDetail
 }
 
 /** A search hit. `text` is a short excerpt around the first word found when the message is long, and `isExcerpt` says so; `messages.get` has the whole text. */
@@ -93,9 +105,6 @@ export interface ContactView {
 	pn: string | null // phone-number JID
 	lid: string | null
 	name: string | null // as `Person.name`
-	savedName: string | null
-	pushName: string | null
-	verifiedName: string | null
 }
 
 export interface Listed<T> {
@@ -121,5 +130,5 @@ export interface ChatsLookupResult {
 }
 export type MessagesListResult = Listed<MessageView> & { chat: ChatView }
 export type MessagesSearchResult = Listed<SearchHit>
-export type MessagesGetResult = One<MessageInChat>
+export type MessagesGetResult = One<MessageDetail>
 export type ContactsListResult = Listed<ContactView>

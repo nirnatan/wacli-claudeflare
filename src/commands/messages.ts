@@ -1,5 +1,5 @@
 import * as v from 'valibot'
-import { messageInChat, messagePage, searchPage } from '../read/messages'
+import { messageDetail, messagePage, searchPage } from '../read/messages'
 import type { MessagesGetResult, MessagesListResult, MessagesSearchResult } from '../read/types'
 import { getChat } from '../store/chats'
 import { messageCursor, searchCursor } from '../store/ids'
@@ -29,6 +29,6 @@ export const messageCommands = {
 	}),
 	'messages.get': defineRead({
 		params: v.object({ message: idText('message') }),
-		run: ({ sql }, { message }): MessagesGetResult => ({ item: messageInChat(sql, getMessage(sql, messageIdOf(message)) ?? notFound('message')) }),
+		run: ({ sql }, { message }): MessagesGetResult => ({ item: messageDetail(sql, getMessage(sql, messageIdOf(message)) ?? notFound('message')) }),
 	}),
 }

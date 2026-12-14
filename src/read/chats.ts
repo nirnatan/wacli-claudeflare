@@ -20,9 +20,7 @@ export const chatJids = (rows: readonly ChatRow[]): string[] => rows.flatMap((ro
 export const chatView = (row: ChatRow, names: NameOf): ChatView => ({
 	id: chatKey(row.id),
 	jid: row.jid,
-	altJid: row.altJid,
 	kind: row.kind,
-	isGroup: row.kind === 'group',
 	name: chatNameOf(row, names),
 	lastMessageAt: isoTimeOrNull(row.lastMessageAt || null), // 0 is the column's default for a chat with no message
 	unreadCount: row.unreadCount,
@@ -44,7 +42,7 @@ export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
 		ownerJid: meta.owner,
 		participants: meta.participants.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid) ?? names(p.altJid), admin: p.admin })),
 	}
-	return { ...chatView(row, names), group }
+	return { ...chatView(row, names), altJid: row.altJid, group }
 }
 
 /** The one-to-one chats held under a phone number, as digits with the country code: under its JID, or under the LID the contact for that number has. */

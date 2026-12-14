@@ -8,9 +8,6 @@ export const contactView = (row: ContactRow): ContactView => ({
 	pn: row.pn,
 	lid: row.lid,
 	name: bestName(row),
-	savedName: row.savedName,
-	pushName: row.pushName,
-	verifiedName: row.verifiedName,
 })
 
 /** Oldest stored first; a contact needs no lookup to name it. */

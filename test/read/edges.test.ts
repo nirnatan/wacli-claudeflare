@@ -21,7 +21,7 @@ const GROUP_F = '120363000000000013@g.us'
 const NEWSLETTER = '120363000000000014@newsletter'
 const T = 1_765_584_000_000
 
-let ids: { orphan: string; unsigned: string; newsletterChat: string; groupE: string }
+let ids: { orphan: string; unsigned: string; newsletterChat: string; groupE: string; sizeOnly: string }
 
 beforeAll(async () => {
 	ids = await runInDurableObject(env.ACCOUNT.getByName(ACCOUNT), (_instance, state) => {
@@ -41,8 +41,9 @@ beforeAll(async () => {
 		const base = { fromMe: false, kind: 'text', source: 'live' } as const
 		const unsigned = insertMessage(sql, { ...base, chatId: groupE, waId: 'U1', ts: T as EpochMs, text: 'a group message with no sender' }).id
 		const broadcast = insertMessage(sql, { ...base, chatId: newsletter, waId: 'N1', ts: (T + 1) as EpochMs, text: 'a post' }).id
+		const sizeOnly = insertMessage(sql, { ...base, chatId: groupE, waId: 'S1', ts: (T + 3) as EpochMs, kind: 'sticker', text: null, senderJid: PN_C, mediaSize: 99 }).id
 		const orphan = insertMessage(sql, { ...base, chatId: 424_242 as ChatId, waId: 'O1', ts: (T + 2) as EpochMs, text: 'a message whose chat is gone' }).id
-		return { orphan: messageKey(orphan), unsigned: messageKey(unsigned), newsletterChat: messageKey(broadcast), groupE: String(groupE) }
+		return { sizeOnly: messageKey(sizeOnly), orphan: messageKey(orphan), unsigned: messageKey(unsigned), newsletterChat: messageKey(broadcast), groupE: String(groupE) }
 	})
 }, 30_000)
 
@@ -70,20 +71,32 @@ describe('the names of chats', () => {
 
 	it('has no group details for a group the service stored none for', async () => {
 		const body = await json(await get(ACCOUNT, `/chats/chat_${ids.groupE}`))
-		expect(body.item).toMatchObject({ isGroup: true, group: null })
+		expect(body.item).toMatchObject({ kind: 'group', group: null })
 	})
 })
 
 describe('who sent a message', () => {
 	it('is nobody for an incoming group message that names no sender', async () => {
-		expect((await json(await get(ACCOUNT, `/messages/${ids.unsigned}`))).item).toMatchObject({ from: { jid: null, name: null, me: false }, chatName: null })
+		const item = (await json(await get(ACCOUNT, `/messages/${ids.unsigned}`))).item
+		expect(item.from).toEqual({ me: false })
+		expect(item).not.toHaveProperty('chatName')
 	})
 
 	it('is the newsletter itself for a post in one', async () => {
-		expect((await json(await get(ACCOUNT, `/messages/${ids.newsletterChat}`))).item).toMatchObject({ from: { jid: NEWSLETTER, name: null, me: false } })
+		expect((await json(await get(ACCOUNT, `/messages/${ids.newsletterChat}`))).item).toEqual(expect.objectContaining({ from: { jid: NEWSLETTER, me: false } }))
 	})
 
 	it('is nobody, and the chat has no name, for a message whose chat is gone', async () => {
-		expect((await json(await get(ACCOUNT, `/messages/${ids.orphan}`))).item).toMatchObject({ from: { jid: null, name: null, me: false }, chatName: null })
+		const item = (await json(await get(ACCOUNT, `/messages/${ids.orphan}`))).item
+		expect(item.from).toEqual({ me: false })
+		expect(item).not.toHaveProperty('chatName')
+	})
+})
+
+describe('media details', () => {
+	it('leaves media out of a list when the store knows only its size, and messages.get gives the size', async () => {
+		const listed = (await json(await get(ACCOUNT, `/chats/chat_${ids.groupE}/messages`))).items.find((m: { id: string }) => m.id === ids.sizeOnly)
+		expect(listed).toEqual({ id: ids.sizeOnly, chat: `chat_${ids.groupE}`, time: new Date(T + 3).toISOString(), from: { jid: PN_C, me: false }, kind: 'sticker' })
+		expect((await json(await get(ACCOUNT, `/messages/${ids.sizeOnly}`))).item.media).toEqual({ size: 99 })
 	})
 })
