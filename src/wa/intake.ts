@@ -117,18 +117,20 @@ export class Intake implements SocketHooks {
 		})
 	}
 
-	/** The last map, the last tick that saw Baileys buffering, or the flag: whichever is latest. */
+	/** The open, the last map, the last tick that saw Baileys buffering, or the flag: whichever is latest. */
 	get activityAt(): number {
-		return Math.max(this.#createdAt, ...[this.mapAt, this.bufferingAt, this.flagAt].filter((at) => at !== null))
+		return Math.max(this.#createdAt, ...[this.openAt, this.mapAt, this.bufferingAt, this.flagAt].filter((at) => at !== null))
 	}
 
-	/** Writes what Baileys holds, whose receipts are already sent. Returns whether it was buffering. */
+	/**
+	 * Writes what Baileys holds, whose receipts are already sent. Returns whether it was buffering. It never buffers again: a buffer of its own would
+	 * read as Baileys' on the next tick, and nothing but the flag, which may never come, would close it.
+	 */
 	writeHeld(): boolean {
 		const { ev } = this.#socket
 		if (!ev.isBuffering()) return false
 		this.bufferingAt = Date.now()
 		ev.flush()
-		if (this.flagAt === null) ev.buffer() // Baileys' flush at the flag ends it; after the flag nothing would, and it would buffer to the deadline
 		return true
 	}
 

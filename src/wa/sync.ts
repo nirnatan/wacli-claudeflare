@@ -354,7 +354,7 @@ export class SyncRunner implements SyncPort {
 		await this.ensureScheduled()
 		run.result.resolve(
 			recorded.kind === 'stopped'
-				? { ok: true, result: { outcome: recorded.stop === 'drained' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters } }
+				? { ok: true, result: { outcome: next.lastOutcome === 'ok' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters } }
 				: { ok: false, failure: failureOf(recorded, now) },
 		)
 	}

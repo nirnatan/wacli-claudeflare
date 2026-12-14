@@ -61,13 +61,13 @@ describe('the drain report on the sync line', () => {
 			})
 		}))
 
-	it('says (a), the flag never arrived: `flagMs` is null', () =>
+	it('says the flag never arrived: `flagMs` is null, and the run ended `quiet`', () =>
 		inAccount('drain-no-flag', async (h) => {
 			const { report, drain } = await drainOf(h, async () => {
 				await settle(SYNC_TIMING.deadlineMs)
 			})
-			expect(report).toMatchObject({ ok: true, result: { ended: 'deadline' } })
-			expect(drain).toMatchObject({ flagMs: null, buffering: true, lastBufferingMs: 0 }) // before the flag every tick buffers again
+			expect(report).toMatchObject({ ok: true, result: { ended: 'quiet' } })
+			expect(drain).toMatchObject({ flagMs: null, buffering: false, lastBufferingMs: SYNC_TIMING.quietWithoutFlagMs }) // the look at the open wrote the connect's buffer, and nothing buffered again
 		}))
 
 	it('says (b), Baileys buffered on every tick and no map came: `lastMapMs` is long and `lastBufferingMs` short', () =>
