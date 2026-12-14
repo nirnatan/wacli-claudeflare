@@ -29,6 +29,7 @@ export class FakeSocket implements WaSocket {
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
+	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
 	#closed = false
 
 	constructor(creds: AuthenticationCreds) {
@@ -44,6 +45,11 @@ export class FakeSocket implements WaSocket {
 			this.calls.push('flush')
 			return flush()
 		}
+		const destroy = this.ev.destroy.bind(this.ev)
+		this.ev.destroy = () => {
+			this.calls.push('destroy')
+			destroy()
+		}
 	}
 
 	get closed(): boolean {
@@ -54,11 +60,15 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
-		queueMicrotask(() => {
-			this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error, date: new Date() } }) // Baileys emits after awaiting the ws close
-			this.ev.removeAllListeners('connection.update')
-			this.ev.destroy() // drops what is buffered, as Baileys' end() does
-		})
+		void this.#teardown(error)
+	}
+
+	/** Baileys' `end()` order (`Socket/socket.js` about 472-507): await the WebSocket close, announce the close, then destroy the buffer. */
+	async #teardown(error: Error | undefined): Promise<void> {
+		await this.closeWs()
+		this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error, date: new Date() } })
+		this.ev.removeAllListeners('connection.update')
+		this.ev.destroy() // drops what is buffered and removes every listener
 	}
 
 	async logout(): Promise<void> {

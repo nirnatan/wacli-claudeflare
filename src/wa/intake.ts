@@ -145,7 +145,7 @@ export class Intake implements SocketHooks {
 		this.#onChange = onChange
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
-		socket.ev.process((map) => { // Baileys' `end()` removes it when it destroys the buffer, so what it emits while it closes is stored
+		socket.ev.process((map) => {
 			const result = ingest(sql, map, {
 				receivedAt: Date.now(),
 				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
@@ -157,6 +157,13 @@ export class Intake implements SocketHooks {
 			this.mapAt = Date.now()
 			onChange()
 		})
+		const destroy = socket.ev.destroy.bind(socket.ev)
+		socket.ev.destroy = () => { // Baileys' `end()` awaits the WebSocket close and then destroys this buffer: what it buffered meanwhile has had its receipt sent
+			try {
+				this.beforeEnd()
+			} catch {} // a throw here would reject `end()` before the buffer is destroyed
+			destroy()
+		}
 	}
 
 	/** The open, the last map, the last tick that saw Baileys buffering, or the flag: whichever is latest. */

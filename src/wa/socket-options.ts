@@ -36,7 +36,7 @@ type SocketEvent = 'connection.update' | 'creds.update'
 type EventBus = ReturnType<typeof makeEventBuffer>
 
 export interface WaSocket { // the part of a Baileys socket the session drives, small enough for tests to fake
-	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void } & Pick<EventBus, 'emit' | 'process' | 'buffer' | 'flush' | 'isBuffering'> // what the sync needs: Baileys' buffer, which hands `process` consolidated maps
+	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void } & Pick<EventBus, 'emit' | 'process' | 'buffer' | 'flush' | 'isBuffering' | 'destroy'> // what the sync needs: Baileys' buffer, which hands `process` consolidated maps
 	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown } // every `ib` stanza, whatever its first child, after Baileys' own handlers
 	end(error: Error | undefined): void
 	logout(): Promise<void>
