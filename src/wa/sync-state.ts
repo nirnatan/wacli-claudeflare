@@ -46,7 +46,7 @@ export type RunEnd =
 	| { kind: 'failed'; code: 'upstream' | 'timeout' | 'internal'; message: string }
 	| { kind: 'revoked'; message: string } // WhatsApp logged the device out
 	| { kind: 'cancelled'; message: string } // a logout ended it
-	| { kind: 'skipped'; code: 'conflict' | 'budget'; message: string } // it never connected
+	| { kind: 'skipped'; message: string } // the day's budget was short, so it never connected
 
 /** A run that was cut is recorded by the next start of the object, not by the run. */
 export type RecordedEnd = RunEnd | { kind: 'interrupted' }
@@ -99,8 +99,11 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 			return { ...base, lastOutcome: 'failed', lastError: { code: 'revoked', message: end.message }, nextSyncAt: null }
 		case 'cancelled':
 			return { ...base, lastOutcome: 'cancelled', lastError: { code: 'conflict', message: end.message }, nextSyncAt: null }
-		case 'skipped':
-			return { ...base, lastOutcome: 'skipped', lastError: { code: end.code, message: end.message }, nextSyncAt: end.code === 'budget' ? nextAttemptAfterBudget(now) : null }
+		case 'skipped': {
+			const nextSyncAt = nextAttemptAfterBudget(now)
+			if (prev.lastOutcome === 'skipped' && prev.nextSyncAt === nextSyncAt) return { ...prev, lastOutcome: 'skipped' } // the same refusal again records nothing
+			return { ...base, lastOutcome: 'skipped', lastError: { code: 'budget', message: end.message }, nextSyncAt }
+		}
 	}
 }
 
@@ -129,9 +132,27 @@ const row = v.object({
 	budget_rows: v.number(),
 })
 
+/** The columns of `sync_state` after `id`, in order. */
+const rowOf = (s: SyncState) => [
+	s.lastSuccessAt,
+	s.lastAttemptAt,
+	s.lastOutcome,
+	s.lastError?.code ?? null,
+	s.lastError?.message ?? null,
+	s.consecutiveFailures,
+	s.interruptedRuns,
+	s.running?.since ?? null,
+	s.running?.trigger ?? null,
+	s.nextSyncAt,
+	s.newestMessageAt,
+	s.budgetDay,
+	s.budgetRows,
+]
+
 /** The one row of `sync_state`, in the account's database beside the auth tables. */
 export class SyncStateStore {
 	readonly #sql: Sql
+	#saved: string | undefined // the row as last read or written
 
 	constructor(sql: Sql) {
 		this.#sql = sql
@@ -149,7 +170,7 @@ export class SyncStateStore {
 		const parsed = v.safeParse(row, this.#sql.all('SELECT * FROM sync_state WHERE id = 1')[0])
 		if (!parsed.success) return INITIAL_SYNC_STATE
 		const r = parsed.output
-		return {
+		const state: SyncState = {
 			lastSuccessAt: r.last_success_at,
 			lastAttemptAt: r.last_attempt_at,
 			lastOutcome: r.last_outcome,
@@ -162,26 +183,21 @@ export class SyncStateStore {
 			budgetDay: r.budget_day,
 			budgetRows: r.budget_rows,
 		}
+		this.#saved = JSON.stringify(rowOf(state))
+		return state
 	}
 
+	/** Writes the row, or nothing when it would not change what this store last read or wrote: a repeated refusal costs no rows. */
 	save(s: SyncState): void {
+		const values = rowOf(s)
+		const key = JSON.stringify(values)
+		if (key === this.#saved) return
 		this.#sql.run(
 			`INSERT OR REPLACE INTO sync_state (id, last_success_at, last_attempt_at, last_outcome, last_error_code, last_error_message, consecutive_failures,
 				interrupted_runs, running_since, running_trigger, next_sync_at, newest_message_at, budget_day, budget_rows)
 			VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			s.lastSuccessAt,
-			s.lastAttemptAt,
-			s.lastOutcome,
-			s.lastError?.code ?? null,
-			s.lastError?.message ?? null,
-			s.consecutiveFailures,
-			s.interruptedRuns,
-			s.running?.since ?? null,
-			s.running?.trigger ?? null,
-			s.nextSyncAt,
-			s.newestMessageAt,
-			s.budgetDay,
-			s.budgetRows,
+			...values,
 		)
+		this.#saved = key
 	}
 }

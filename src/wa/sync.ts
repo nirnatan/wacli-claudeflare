@@ -208,6 +208,8 @@ export class SyncRunner implements SyncPort {
 	run(trigger: SyncTrigger): Promise<SyncReport> {
 		const running = this.#active
 		if (running) return running.result.promise.then((report) => (report.ok ? { ok: true, result: { ...report.result, joined: true } } : report))
+		const { kind } = this.#deps.session.state
+		if (kind !== 'paired') return Promise.resolve(this.#refuse(trigger, NOT_PAIRED[kind]))
 		const now = Date.now()
 		const run: Active = {
 			trigger,
@@ -318,6 +320,13 @@ export class SyncRunner implements SyncPort {
 		}
 	}
 
+	/** An account that is not paired: the run never starts, and only its line records it, so a caller that retries costs no rows. */
+	#refuse(trigger: SyncTrigger, message: string): SyncReport {
+		const state = this.#state
+		log(syncLine(this.#deps.account, this.#line({ trigger, run: 'skipped', durationMs: 0, state: { ...state, lastError: { code: 'conflict', message } } })))
+		return { ok: false, failure: { code: 'conflict', message } }
+	}
+
 	async #execute(run: Active): Promise<SyncReport> {
 		try {
 			const end = await this.#drive(run)
@@ -329,11 +338,9 @@ export class SyncRunner implements SyncPort {
 
 	async #drive(run: Active): Promise<RunEnd> {
 		const { session, budget } = this.#deps
-		const kind = session.state.kind
-		if (kind !== 'paired') return { kind: 'skipped', code: 'conflict', message: NOT_PAIRED[kind] }
 		const { rows } = this.#meter.charge(run.startedAt)
 		const left = budget.limit - rows
-		if (left < RESERVE_ROWS) return { kind: 'skipped', code: 'budget', message: `${Math.max(0, left)} of today's ${budget.limit} budget rows are left, under the reserve of ${RESERVE_ROWS}` }
+		if (left < RESERVE_ROWS) return { kind: 'skipped', message: `${Math.max(0, left)} of today's ${budget.limit} budget rows are left, under the reserve of ${RESERVE_ROWS}` }
 
 		this.#write(startRun(this.#state, run.trigger, run.startedAt))
 		const opened = await session.openForRun(run.trigger)
@@ -432,6 +439,6 @@ function failureOf(end: Exclude<RunEnd, { kind: 'drained' | 'deadline' | 'budget
 		case 'cancelled':
 			return { code: 'conflict', message: end.message }
 		case 'skipped':
-			return end.code === 'budget' ? { code: 'budget', message: end.message, retryAfterSeconds: secondsToReset(now) } : { code: 'conflict', message: end.message }
+			return { code: 'budget', message: end.message, retryAfterSeconds: secondsToReset(now) }
 	}
 }

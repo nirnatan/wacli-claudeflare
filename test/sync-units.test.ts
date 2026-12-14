@@ -116,9 +116,11 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 		expect(apply({ kind: 'cancelled', message: 'logout' }, failing)).toMatchObject({ lastOutcome: 'cancelled', consecutiveFailures: 2, nextSyncAt: null })
 	})
 
-	it('skipped: no alarm, or 00:05 UTC for the budget', () => {
-		expect(apply({ kind: 'skipped', code: 'conflict', message: 'not paired' }, failing)).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'conflict' }, consecutiveFailures: 2, nextSyncAt: null })
-		expect(apply({ kind: 'skipped', code: 'budget', message: 'spent' })).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget' }, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+	it('skipped for the budget: 00:05 UTC, failures unchanged, and nothing new when the same skip is already recorded', () => {
+		const skipped = apply({ kind: 'skipped', message: 'spent' }, failing)
+		expect(skipped).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget', message: 'spent' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+		expect(apply({ kind: 'skipped', message: 'spent again' }, skipped, { now: NOW + MIN, budget: { day: '2026-12-14', rows: 999 } })).toEqual(skipped)
+		expect(apply({ kind: 'skipped', message: 'next day' }, skipped, { now: NOW + 86_400_000 })).toMatchObject({ lastError: { message: 'next day' }, nextSyncAt: Date.UTC(2026, 11, 16, 0, 5, 0) })
 	})
 
 	it('interrupted: one more failure and one more interrupted run, which is never reset, and the attempt time stays', () => {
@@ -169,6 +171,21 @@ describe('SyncStateStore', () => {
 			store.save(INITIAL_SYNC_STATE)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
 			expect(sql.all('SELECT count(*) AS n FROM sync_state')).toEqual([{ n: 1 }]) // one row, however often it is saved
+		}))
+
+	it('writes nothing when the row would not change', () =>
+		withStore((_store, sql) => {
+			const store = new SyncStateStore(sql)
+			const state: SyncState = { ...INITIAL_SYNC_STATE, nextSyncAt: 6 }
+			const counted = () => sql.counts.written
+			const before = counted()
+			store.save(state)
+			const once = counted()
+			store.save({ ...state })
+			const fresh = new SyncStateStore(sql)
+			fresh.save(fresh.load()) // nor a row as it was read
+			expect(counted()).toBe(once)
+			expect(once).toBeGreaterThan(before)
 		}))
 
 	it('reads a damaged row as the initial state, so it cannot stop the schedule', () =>

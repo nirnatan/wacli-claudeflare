@@ -290,7 +290,7 @@ describe('what it refuses to start', () => {
 				const report = await h.account.sync.run('alarm')
 				expect(report).toEqual({ ok: false, failure: { code: 'conflict', message: expect.stringContaining(text) } })
 				expect(h.wa.sockets).toHaveLength(0)
-				expect(h.state()).toMatchObject({ lastOutcome: 'skipped', nextSyncAt: null, consecutiveFailures: 0 })
+				expect(h.state()).toMatchObject({ lastOutcome: null, nextSyncAt: null, consecutiveFailures: 0 }) // the line is the record
 				expect(lines.map((l) => l.kind)).toEqual(['sync'])
 			},
 			{ paired: false, seed: revoked ? (sql) => sql.run("INSERT INTO session_meta (id, state, detail, updated_at) VALUES (1, 'revoked', '{\"reason\":\"r\",\"revokedAt\":1}', 1)") : undefined },
@@ -308,6 +308,23 @@ describe('what it refuses to start', () => {
 			{ paired: false },
 		))
 
+	it('writes no row for a refusal, however often it is asked', () =>
+		inAccount(
+			'sync-refused-rows',
+			async (h) => {
+				const rows = () => h.account.sync.status().budget.rows
+				const unpaired = rows()
+				expect(await h.account.execute('sync', {})).toMatchObject({ ok: false, code: 'conflict' })
+				expect(rows()).toBe(unpaired)
+				void h.account.session.start({ method: 'qr' }).catch(() => {})
+				await flush()
+				const pairing = rows()
+				for (let i = 0; i < 3; i++) expect(await h.account.execute('sync', {})).toMatchObject({ ok: false, code: 'conflict', error: expect.stringContaining('pairing') })
+				expect(rows()).toBe(pairing)
+			},
+			{ paired: false },
+		))
+
 	it('does not connect with less than the reserve of the day\'s budget left, and says when to ask again', () =>
 		inAccount(
 			'sync-budget-skip',
@@ -320,6 +337,11 @@ describe('what it refuses to start', () => {
 				expect(h.state()).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget' }, nextSyncAt: midnight + 5 * 60_000 })
 				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ run: 'skipped', error: { code: 'budget' } })
 				expect(lines.methods[lines.findIndex((l) => l.kind === 'sync')]).toBe('warn') // a spent budget is the service doing its job
+				expect(await h.storage.getAlarm()).toBe(midnight + 5 * 60_000)
+				const rows = h.account.sync.status().budget.rows
+				vi.advanceTimersByTime(60_000)
+				expect(await h.account.sync.run('command')).toMatchObject({ ok: false, failure: { code: 'budget' } })
+				expect(h.account.sync.status().budget.rows).toBe(rows) // the alarm already sits at 00:05, and the state already says so
 			},
 			{
 				vars: { ROWS_BUDGET: '3000' },

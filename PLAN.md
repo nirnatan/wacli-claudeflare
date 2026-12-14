@@ -439,12 +439,12 @@ Each outcome (**proposal**):
 | `failed` | No socket, no `open` within `CONNECT_WAIT_MS`, or WhatsApp closed first (not logged out) | +1 | now + interval × 2^(failures − 1) after the increment, capped at 6 hours: the first failure retries after one interval |
 | `failed`, revoked | A `loggedOut` close; the session moves to `revoked` | unchanged | cleared |
 | `cancelled` | `auth.logout` ended the run | unchanged | cleared |
-| `skipped` | Not paired, pairing, revoked, or budget spent; never connects | unchanged | cleared, or 00:05 UTC for the budget |
+| `skipped` | Less than `RESERVE_ROWS` of the day's budget left; never connects. A second identical skip writes nothing | unchanged | 00:05 UTC |
 | `interrupted` | `running_since` is set at startup: the run died with the old instance | +1, and `interrupted_runs` +1 | now + interval × 2^(failures − 1), as `failed` |
 
 **Corrected in PR 7a:** the first plan wrote `2^failures`, which read after the increment made the first retry two intervals away. `backoffMs` in `src/wa/sync-state.ts` waits one interval after the first failure and doubles from there.
 
-`sync` on an unpaired, pairing or revoked account fails with `conflict` without connecting. A logout during a run records `cancelled`, and waiting callers get `conflict`. One alarm per object (**documented**): the sync owns it, and later scheduled work shares it through stored due times.
+`sync` on an unpaired, pairing or revoked account fails with `conflict` without connecting and writes no row: the `sync` line (and, for a command, the `command` line) is its only record, so a caller retrying a refusal spends nothing of the budget. A logout during a run records `cancelled`, and waiting callers get `conflict`. One alarm per object (**documented**): the sync owns it, and later scheduled work shares it through stored due times.
 
 ### What `sync` returns
 
