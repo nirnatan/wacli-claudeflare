@@ -14,7 +14,19 @@ The two `*.test.ts` scripts need the Workers test pool, which only picks up file
 
   It printed 2 for the message row alone, 1 for each FTS5 insert, 1 for the chat update, 4 for a full message and 301 for 100 messages in one transaction.
 - `index-rows.test.ts` counts what each index, each guarded write and each FTS5 entry adds to `cursor.rowsWritten`, for the lean store's design. Run it the same way, with `index-rows` in place of `rows-written` and `grep INDEX_ROWS`. It printed 401 for 100 messages with two indexes plus FTS5.
-- `gateway-cpu.ts` times the QR drawing, the account page, and the cookie HMAC in Node, as a proxy for the gateway's CPU per request. Run `npx esbuild spikes/free-tier/gateway-cpu.ts --bundle --platform=node --format=esm --outfile=/tmp/gateway-cpu.mjs && node /tmp/gateway-cpu.mjs`.
+- `gateway-cpu.test.ts` times the gateway's QR page in local workerd, before and after the `Account` object took over drawing the QR. The account is a stub, so only the gateway's work is timed. Run:
+
+  ```bash
+  cp spikes/free-tier/gateway-cpu.test.ts test/spike-gateway-cpu.test.ts
+  npx vitest run test/spike-gateway-cpu.test.ts --project unit-gateway --disable-console-intercept | grep GATEWAY_CPU
+  rm test/spike-gateway-cpu.test.ts
+  ```
+
+  On 2026-12-14, over 5 runs, the page with a QR took 1.30 to 1.35 ms warm before and 0.032 to 0.038 ms after. Drawing the QR alone took 1.30 to 1.36 ms. workerd's clock ticks in whole ms. A first load after the change read 0 to 1 ms. A first load before the change read 5 to 6 ms when it ran first, on `36e08c3`. In this script it reads 2 ms, because the "after" load already warmed the page code.
+
+  The earlier Node script is gone. Its bundle no longer ran in Node, because the page now loads Baileys (a dynamic `require` of `crypto`) and `tokenMatches` uses workerd's `crypto.subtle.timingSafeEqual`.
+
+  **On the edge.** Local CPU is not edge CPU (`AGENTS.md`, "Testing lessons"). Run `npx wrangler tail wacli-claudeflare --format json > tail.json`, start a QR pairing on `/ui`, load `/ui/accounts/<account>` 20 times one second apart, cancel, and stop the tail. Read `cpuTime` of the gateway invocations whose `event.request.url` ends in that path: `jq -r 'select(.event.request.url? // "" | endswith("/ui/accounts/<account>")) | .cpuTime' tail.json | sort -n`. The pass mark is under 8 ms at the maximum. On 2026-12-14, before this change, it read 5 to 40 ms, median 19 ms.
 
 ## What the wacli schema measured
 

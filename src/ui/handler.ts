@@ -63,9 +63,11 @@ function onCommand<N extends CommandName>(
 const cancelFailed = ({ account }: Context, failure: CommandFailure): Response =>
 	failure.code === 'conflict' ? redirect(accountPath(account)) : commandFailed(account, failure)
 
+const ACCOUNT_PAGE_STATUS = { drawQr: true } // the account draws the QR, so the gateway stays inside its 10 ms of CPU
+
 async function startFailed(context: Context, failure: CommandFailure): Promise<Response> {
 	if (failure.code !== 'params') return commandFailed(context.account, failure)
-	const status = await runCommand(context.env, context.account, 'auth.status', {})
+	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS)
 	if (!status.ok) return commandFailed(context.account, status)
 	return reply(400, accountPage(context.account, status.value, context.mode, { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
@@ -102,7 +104,7 @@ const ROUTES: Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ({}), ({ account, mode }, status) => reply(200, accountPage(account, status, mode))),
+		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, ({ account, mode }, status) => reply(200, accountPage(account, status, mode))),
 	},
 	{
 		method: 'POST',

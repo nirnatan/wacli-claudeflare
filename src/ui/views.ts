@@ -1,12 +1,14 @@
 import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailureCode } from '../commands/define'
-import type { Offer, PairingStage, StatusResult, Unlink } from '../wa/session'
+import type { Offer, StatusResult, Unlink } from '../wa/session'
+import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
-import { qrSvg } from './qr'
+
+type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
 
 const REFRESH_SECONDS = 3
 
@@ -131,17 +133,18 @@ const pairedBody = (account: string, jid: string, pairedAt: number): Markup => h
 <button>Log out this device</button>
 </form>`
 
-const qrImage = (qr: string): Markup => {
-	const svg = qrSvg(qr)
-	if (svg === undefined) return html`<p class="error">WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.</p>`
+const qrImage = (offer: Extract<Offer | DrawnOffer, { method: 'qr' }>): Markup => {
+	if (!('svg' in offer)) throw new Error('the pairing page was given a QR offer the account did not draw') // the page must ask auth.status for drawQr
+	const { svg } = offer
+	if (svg === null) return html`<p class="error">WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.</p>`
 	return html`<div class="qr" role="img" aria-label="WhatsApp pairing QR code">${trusted(svg)}</div>
 <p class="muted">The code refreshes by itself every ${REFRESH_SECONDS} seconds.</p>`
 }
 
-const offerBody = (offer: Offer): Layout => {
+const offerBody = (offer: Offer | DrawnOffer): Layout => {
 	switch (offer.method) {
 		case 'qr':
-			return { title: 'Scan to pair', body: html`${linkSteps(html`<li>Scan this code.</li>`)}${qrImage(offer.qr)}` }
+			return { title: 'Scan to pair', body: html`${linkSteps(html`<li>Scan this code.</li>`)}${qrImage(offer)}` }
 		case 'code':
 			return {
 				title: 'Enter the code',
@@ -156,7 +159,7 @@ const REQUESTING_TEXT: Record<Offer['method'], string> = {
 	code: 'The pairing code is being requested from WhatsApp.',
 }
 
-const pairingBody = (account: string, pairing: PairingStage): Layout => {
+const pairingBody = (account: string, pairing: Extract<AnyStatus, { pairing: unknown }>['pairing']): Layout => {
 	switch (pairing.stage) {
 		case 'requesting':
 			return { title: 'Pairing', body: html`<p>${REQUESTING_TEXT[pairing.method]} This page refreshes by itself.</p>${cancelForm(account)}`, refresh: true }
@@ -169,7 +172,7 @@ const pairingBody = (account: string, pairing: PairingStage): Layout => {
 	}
 }
 
-const accountBody = (account: string, status: StatusResult, retry?: StartRetry): Layout => {
+const accountBody = (account: string, status: AnyStatus, retry?: StartRetry): Layout => {
 	if ('pairing' in status) return pairingBody(account, status.pairing)
 	const { state } = status
 	switch (state.kind) {
@@ -200,7 +203,7 @@ const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
 const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
 <p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
 
-export const accountPage = (account: string, status: StatusResult, mode: ServiceModeSetting, retry?: StartRetry): Markup => {
+export const accountPage = (account: string, status: AnyStatus, mode: ServiceModeSetting, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
 	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${body}${switchForm(account)}`, refresh }, true)
 }
@@ -221,7 +224,7 @@ const CONNECT_TEXT = {
 	unpaired: 'This account is not paired, so there is nothing to check.',
 }
 
-export const connectPage = (account: string, status: StatusResult): Markup => {
+export const connectPage = (account: string, status: AnyStatus): Markup => {
 	const connected = 'connected' in status ? status.connected : undefined
 	const text = connected === undefined ? CONNECT_TEXT.unpaired : connected ? CONNECT_TEXT.accepted : CONNECT_TEXT.refused
 	return page({ title: 'Connection check', body: html`<p>${text}</p>${accountLink(account)}` }, true)

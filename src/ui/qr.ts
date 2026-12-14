@@ -1,4 +1,5 @@
 import { encode } from 'uqr'
+import type { Offer, PairingStage, StatusResult } from '../wa/session'
 
 const BORDER = 4
 
@@ -21,4 +22,23 @@ export function qrSvg(text: string): string | undefined {
 		}
 	})
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><rect width="${size}" height="${size}" fill="#fff"/><path stroke="#000" transform="translate(0 .5)" d="${path}"/></svg>`
+}
+
+/** A QR offer with its drawing: `null` when the text is too long to draw. */
+export type DrawnOffer = Exclude<Offer, { method: 'qr' }> | (Extract<Offer, { method: 'qr' }> & { svg: string | null })
+type Pairing = Extract<StatusResult, { pairing: unknown }>
+export type DrawnStatus = Exclude<StatusResult, Pairing> | (Omit<Pairing, 'pairing'> & { pairing: Exclude<PairingStage, { stage: 'offered' }> | { stage: 'offered'; offer: DrawnOffer } })
+
+const drawn = new WeakMap<Offer, string | null>() // keyed by the session's offer object, so a drawing lives exactly as long as its QR
+
+/** Adds the drawing to a status that offers a QR, once per QR. The `Account` runs it: on the edge, drawing took more than the gateway's 10 ms of CPU. */
+export function withQrSvg(status: StatusResult): DrawnStatus {
+	if (!('pairing' in status)) return status
+	const { pairing } = status
+	if (pairing.stage !== 'offered') return { ...status, pairing }
+	const { offer } = pairing
+	if (offer.method === 'code') return { ...status, pairing: { stage: 'offered', offer } }
+	let svg = drawn.get(offer)
+	if (svg === undefined) drawn.set(offer, (svg = qrSvg(offer.qr) ?? null))
+	return { ...status, pairing: { stage: 'offered', offer: { ...offer, svg } } }
 }
