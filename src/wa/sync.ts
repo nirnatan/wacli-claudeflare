@@ -28,6 +28,7 @@ export interface SyncResult {
 	durationMs: number
 	counters: SyncCounters // what ingest counted, for diagnosis; `rowsWritten` is every row the run wrote, before its final `sync_state` write
 	groupFetch?: GroupFetchReport // present when the run asked WhatsApp for the groups the account is in
+	reusedAgoMs?: number // present when no run was made: this is the last run's result, which ended this long ago (`SYNC_TIMING.commandCooldownMs`)
 }
 
 export interface SyncFailure {
@@ -142,6 +143,7 @@ export class SyncRunner implements SyncPort {
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
 	#active: Active | undefined
+	#lastOk: { readonly endedAt: number; readonly result: SyncResult } | undefined // in memory only: a restarted object runs the next command
 	#overdueFrom: number | null = null // the `next_sync_at` that `alarmAt` moved forward because it had passed: a run is late from it, not from the moved time
 	#looking = false
 	#scheduling: Promise<unknown> = Promise.resolve()
@@ -166,6 +168,8 @@ export class SyncRunner implements SyncPort {
 		const { kind } = this.#deps.session.state
 		if (kind !== 'paired') return Promise.resolve(this.#refuse(trigger, NOT_PAIRED[kind]))
 		const now = Date.now()
+		const recent = this.#lastOk
+		if (trigger === 'command' && recent && now - recent.endedAt < this.timing.commandCooldownMs) return Promise.resolve({ ok: true, result: { ...recent.result, reusedAgoMs: now - recent.endedAt } })
 		const due = this.#overdueFrom ?? this.#state.nextSyncAt
 		this.#overdueFrom = null
 		const run: Active = {
@@ -229,6 +233,7 @@ export class SyncRunner implements SyncPort {
 			const state = this.#state // read after the await, so a run that started meanwhile keeps its record
 			if (session.state.kind !== 'paired') {
 				this.#overdueFrom = null
+				this.#lastOk = undefined // a run of the old pairing
 				if (alarm !== null) await sql.deleteAlarm()
 				if (state.nextSyncAt !== null) this.#keep({ ...state, nextSyncAt: null })
 				return true
@@ -409,12 +414,13 @@ export class SyncRunner implements SyncPort {
 		const durationMs = now - run.startedAt
 		const ended = recorded.kind === 'stopped' ? recorded.stop : undefined
 		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain, groupFetch })))
-		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
-		await this.ensureScheduled()
-		run.result.resolve(
+		const report: SyncReport =
 			recorded.kind === 'stopped'
 				? { ok: true, result: { outcome: next.lastOutcome === 'ok' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters, ...(groupFetch ? { groupFetch } : {}) } }
-				: { ok: false, failure: failureOf(recorded, now) },
-		)
+				: { ok: false, failure: failureOf(recorded, now) }
+		this.#lastOk = report.ok ? { endedAt: now, result: report.result } : undefined
+		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
+		await this.ensureScheduled()
+		run.result.resolve(report)
 	}
 }

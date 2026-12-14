@@ -1,4 +1,5 @@
 import { runInDurableObject } from 'cloudflare:test'
+import { SYNC_TIMING } from '../src/wa/sync-run'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { Account } from '../src/gateway'
@@ -37,7 +38,7 @@ describe('POST /sync', () => {
 			}),
 		)
 		await runInDurableObject(env.ACCOUNT.getByName('api-sync-ok'), (instance: Account) => {
-			instance.sync.timing = { quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, pollMs: 10 } // real timers here: the object's own
+			instance.sync.timing = { ...SYNC_TIMING, quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, pollMs: 10 } // real timers here: the object's own
 		})
 		const res = await sync('api-sync-ok')
 		expect(res.status).toBe(200)

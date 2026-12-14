@@ -6,6 +6,7 @@ import { Sql } from '../src/db/sql'
 import { findChat } from '../src/store/chats'
 import { getMessageByKey } from '../src/store/messages'
 import { SyncStateStore } from '../src/wa/sync-state'
+import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
 import { flush, seedAccount, seedPaired } from './helpers'
@@ -59,3 +60,6 @@ export const stored = (sql: Sql, id: string, chat = ANN) => {
 }
 
 export const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+/** Lets the command cooldown pass, so the next command runs instead of answering with the last run (`SYNC_TIMING.commandCooldownMs`). */
+export const pastCooldown = () => settle(SYNC_TIMING.commandCooldownMs)

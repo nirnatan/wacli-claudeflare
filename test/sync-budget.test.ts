@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { message, upsert } from './fixtures/events'
 import { flush } from './helpers'
 import { SYNC_TIMING } from '../src/wa/sync-run'
-import { inAccount, openQueue, settle, startRun } from './sync-helpers'
+import { inAccount, openQueue, pastCooldown, settle, startRun } from './sync-helpers'
 
 beforeEach(() => {
 	vi.useFakeTimers()
@@ -30,6 +30,7 @@ describe('what a realistic run costs in rows (PLAN.md, "Free tier budget")', () 
 			const fixed = rows() - beforeIdle
 
 			// A first run creates the ten chats, so the next one measures the steady state.
+			await pastCooldown()
 			const first = await startRun(h)
 			await openQueue(h)
 			h.wa.last.deliver('messages.upsert', append(...CHATS.map((chat, i) => message({ id: `F${i}`, chat, at: i, text: 'hello' }))))
@@ -38,6 +39,7 @@ describe('what a realistic run costs in rows (PLAN.md, "Free tier budget")', () 
 			await first.run
 
 			// The measured run: a gap's queue of 100 messages in one map, then 30 live messages, each in its own map as Baileys flushes about every 100 ms.
+			await pastCooldown()
 			const beforeRun = rows()
 			const { run } = await startRun(h)
 			await openQueue(h)
@@ -66,6 +68,7 @@ describe('what a realistic run costs in rows (PLAN.md, "Free tier budget")', () 
 		inAccount('budget-ticks', async (h) => {
 			const rows = () => h.account.sync.status().budget.rows
 			const run = async (deliver: (round: number) => Promise<void>) => {
+				await pastCooldown()
 				const before = rows()
 				const started = await startRun(h)
 				await openQueue(h)

@@ -9,7 +9,7 @@ import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
 import { ANSWERED, captureLogs, flush, JID, seedPaired } from './helpers'
-import { inAccount, io, openQueue, settle, startRun, stored } from './sync-helpers'
+import { inAccount, io, openQueue, pastCooldown, settle, startRun, stored } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 import { Sql } from '../src/db/sql'
 import type { Account } from '../src/gateway'
@@ -442,6 +442,7 @@ describe('one socket for every caller', () => {
 				h.wa.last.queueSent()
 				await settle(3_000)
 				expect(await run).toMatchObject({ ok: true, result: { joined: false, messagesStored: 1 } })
+				await pastCooldown()
 			}
 			expect(h.wa.sockets).toHaveLength(2)
 			expect(BOB).toBeTypeOf('string')

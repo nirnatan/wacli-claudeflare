@@ -8,7 +8,7 @@ import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN, BOB, GROUP } from './fixtures/events'
 import { fail } from './fake-whatsapp'
 import { captureLogs, flush } from './helpers'
-import { inAccount, openQueue, settle, startRun } from './sync-helpers'
+import { inAccount, openQueue, pastCooldown, settle, startRun } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 import { ALL_SCOPES } from '../src/scopes'
 
@@ -185,6 +185,7 @@ describe('the group query of a run', () => {
 				expect(await run).toMatchObject({ ok: true, result: { ended: 'quiet' } })
 				expect(h.wa.last.calls).not.toContain('groups')
 				expect(lastOf(h)).toBeNull() // no attempt
+				await pastCooldown()
 				const { run: second } = await sync(h)
 				expect(h.wa.last.calls).toContain('groups')
 				h.wa.last.answerGroups([])
@@ -381,6 +382,7 @@ describe('what the group query costs in rows (PLAN.md, "Free tier budget")', () 
 			const groups = [metadata(GROUP, 'Trip planning'), metadata(OTHER, 'Book club')]
 			const store = new GroupFetchStore(h.sql)
 			const cost = async (ageMs: number, during?: () => Promise<void>) => {
+				await pastCooldown()
 				store.record(Date.now() - ageMs, { why: 'stale', result: 'ok' }) // through the harness's own counter, so only the run's rows are counted below
 				return rowsOf(h, async () => {
 					await (await sync(h, during)).run
