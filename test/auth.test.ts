@@ -152,6 +152,10 @@ describe('readAuth', () => {
 		expect(readAuth(withEnv({ AGENT_TOKEN: raw }))).toEqual(setting)
 	})
 
+	it('catches an AGENT_TOKEN equal to a long API_TOKEN, which the length rule cannot', () => {
+		expect(readAuth(withEnv({ API_TOKEN: AGENT_TEST_TOKEN, AGENT_TOKEN: AGENT_TEST_TOKEN }))).toEqual({ mode: 'misconfigured', problem: 'same-as-api-token' })
+	})
+
 	it('says the same-value problem before the length one, since it gives the agent the pages', () => {
 		expect(readAuth(withEnv({ API_TOKEN: 'short', AGENT_TOKEN: 'short' }))).toEqual({ mode: 'misconfigured', problem: 'same-as-api-token' })
 	})
