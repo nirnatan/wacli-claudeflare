@@ -25,6 +25,7 @@ export function api(path: string, { method = 'GET', body, token = 'test-token', 
 		method,
 		body: method === 'GET' || method === 'HEAD' ? body : (body ?? ''), // workerd hands the Worker an empty stream, never null, for a client's bodiless DELETE or POST
 		headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+		redirect: 'manual', // the loopback follows a redirect otherwise, and the test would see the page behind it
 	})
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
 }
