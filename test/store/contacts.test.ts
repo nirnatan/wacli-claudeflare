@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ensureChat, findChat } from '../../src/store/chats'
-import { contactOfChat, fillContactJids, findContact, getContact, listContacts, upsertContact } from '../../src/store/contacts'
+import { contactOfChat, fillContactJids, findContact, findContacts, getContact, listContacts, upsertContact } from '../../src/store/contacts'
 import { contactCursor } from '../../src/store/ids'
 import type { ContactId } from '../../src/store/types'
 import { rowsOf, withStore } from './helpers'
@@ -192,5 +192,23 @@ describe('listContacts', () => {
 			upsertContact(sql, { jids: [PN2] }, 1)
 			expect(listContacts(sql, { after: null, limit: 2 }).nextCursor).toBeNull()
 			expect(listContacts(sql, { after: null, limit: 1 }).nextCursor).not.toBeNull()
+		}))
+})
+
+describe('findContacts', () => {
+	it('returns every contact any JID of either form belongs to, with one statement', () =>
+		withStore((sql) => {
+			const a = upsertContact(sql, { jids: [LID, PN], pushName: 'Ann' }, 1).row
+			const b = upsertContact(sql, { jids: ['15550002222@s.whatsapp.net'], pushName: 'Bob' }, 1).row
+			upsertContact(sql, { jids: ['15550003333@s.whatsapp.net'], pushName: 'Cy' }, 1)
+			const found = rowsOf(sql, () => findContacts(sql, [LID, '15550002222@s.whatsapp.net', '15550009999@s.whatsapp.net', null, undefined, '120363000000000001@g.us']))
+			expect(found.value.map((row) => row.id).sort((x, y) => x - y)).toEqual([a.id, b.id])
+		}))
+
+	it('reads nothing when no JID is a person', () =>
+		withStore((sql) => {
+			const none = rowsOf(sql, () => [findContacts(sql, []), findContacts(sql, [null, '120363000000000001@g.us', 'junk'])])
+			expect(none.value).toEqual([[], []])
+			expect(none.read).toBe(0)
 		}))
 })

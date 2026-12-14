@@ -112,6 +112,12 @@ export const getMessageByKey = (sql: Sql, chatId: ChatId, waId: string): Message
 	return row ? toMessage(row) : null
 }
 
+/** The messages of one chat with these WhatsApp ids, in no order, for the quotes of a page; an id nothing has is left out. */
+export const getMessagesByWaIds = (sql: Sql, chatId: ChatId, waIds: readonly string[]): MessageRow[] => {
+	const list = inList('wa_id', waIds)
+	return sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE chat_id = ? AND ${list.sql}`, chatId, ...list.args).map(toMessage)
+}
+
 /** The encoded `proto.WebMessageInfo` of a message, which media download and `getMessage` read; no list does. */
 export const getMessageRaw = (sql: Sql, id: MessageId): Uint8Array | null => {
 	const raw = sql.all<{ raw: ArrayBuffer | null }>('SELECT raw FROM messages WHERE id = ?', id)[0]?.raw

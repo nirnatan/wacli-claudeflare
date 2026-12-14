@@ -32,12 +32,22 @@ const formsOf = (jids: ContactInput['jids']) => {
 
 type Found = { row: ContactRow; split: boolean }
 
-const find = (sql: Sql, { ordered, lids, pns }: ReturnType<typeof formsOf>): Found | null => {
+const matching = (sql: Sql, { lids, pns }: ReturnType<typeof formsOf>): ContactRow[] => {
 	const byLid = inList('lid', lids)
 	const byPn = inList('pn', pns)
-	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE ${byLid.sql} OR ${byPn.sql}`, ...byLid.args, ...byPn.args).map(toContact)
-	const row = rowOfFirst(ordered, rows, (r, jid) => r.lid === jid || r.pn === jid)
+	return sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE ${byLid.sql} OR ${byPn.sql}`, ...byLid.args, ...byPn.args).map(toContact)
+}
+
+const find = (sql: Sql, forms: ReturnType<typeof formsOf>): Found | null => {
+	const rows = matching(sql, forms)
+	const row = rowOfFirst(forms.ordered, rows, (r, jid) => r.lid === jid || r.pn === jid)
 	return row ? { row, split: rows.length > 1 } : null
+}
+
+/** Every contact any of these JIDs belongs to, in no order, with one statement however many JIDs there are; names for a page of rows come from here. */
+export const findContacts = (sql: Sql, jids: ContactInput['jids']): ContactRow[] => {
+	const forms = formsOf(jids)
+	return forms.lids.length + forms.pns.length === 0 ? [] : matching(sql, forms)
 }
 
 export const getContact = (sql: Sql, id: ContactId): ContactRow | null => {

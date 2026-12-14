@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ensureChat, fillChatJids, findChat, getChat, listChats, normalizeJids, updateChat } from '../../src/store/chats'
+import { ensureChat, fillChatJids, findChat, findChats, getChat, getChats, listChats, normalizeJids, updateChat } from '../../src/store/chats'
 import { chatCursor } from '../../src/store/ids'
 import type { ChatId, GroupMeta } from '../../src/store/types'
 import { rowsOf, withStore } from './helpers'
@@ -299,5 +299,34 @@ describe('updateChat with an unread count', () => {
 			const chat = ensureChat(sql, [PN], 1).row.id
 			for (const count of [0.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => updateChat(sql, chat, { unreadCount: count }, 1)).toThrow(RangeError)
 			expect(updateChat(sql, 42 as ChatId, { unreadCount: 1 }, 1)).toBeNull()
+		}))
+})
+
+describe('findChats and getChats', () => {
+	it('returns every chat any JID belongs to, newest activity first, the newer row first on a tie', () =>
+		withStore((sql) => {
+			const byLid = ensureChat(sql, ['24680135792468@lid'], 1).row.id
+			const byPn = ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id // the same person under the other form: two rows, never merged
+			const other = ensureChat(sql, ['15550002222@s.whatsapp.net'], 1).row.id
+			updateChat(sql, byLid, { lastMessageAt: 5000 }, 1)
+			updateChat(sql, byPn, { lastMessageAt: 5000 }, 1)
+			updateChat(sql, other, { lastMessageAt: 9000 }, 1)
+			expect(findChats(sql, ['24680135792468@lid', '15550001111@s.whatsapp.net', null, undefined]).map((row) => row.id)).toEqual([byPn, byLid])
+			updateChat(sql, byLid, { lastMessageAt: 6000 }, 1)
+			expect(findChats(sql, ['15550001111@s.whatsapp.net', '24680135792468@lid']).map((row) => row.id)).toEqual([byLid, byPn])
+			expect(findChats(sql, ['15550009999@s.whatsapp.net'])).toEqual([])
+			expect(findChats(sql, [])).toEqual([])
+		}))
+
+	it('gets the chats with the ids given and leaves out an id nothing has', () =>
+		withStore((sql) => {
+			const a = ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id
+			const b = ensureChat(sql, ['15550002222@s.whatsapp.net'], 1).row.id
+			expect(
+				getChats(sql, [b, a, 9999 as ChatId])
+					.map((row) => row.id)
+					.sort((x, y) => x - y),
+			).toEqual([a, b])
+			expect(getChats(sql, [])).toEqual([])
 		}))
 })
