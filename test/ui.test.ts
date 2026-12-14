@@ -1,6 +1,7 @@
 import { env, exports } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandName, CommandResult } from '../src/commands/registry'
+import { realConsole } from '../src/log'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
@@ -518,7 +519,7 @@ describe('command failures render as pages', () => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 			sql.run('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const logged = vi.spyOn(realConsole, 'error').mockImplementation(() => {})
 		const res = await post('/ui/accounts/ui-broken/connect', await signIn())
 		logged.mockRestore()
 		expect(res.status).toBe(500)

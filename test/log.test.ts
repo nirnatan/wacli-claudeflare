@@ -5,7 +5,7 @@ import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineCommand } from '../src/commands/define'
 import type { Account } from '../src/gateway'
-import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pairingKeyLine, pairingLine, redact, sessionLog, unexpectedLine } from '../src/log'
+import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pairingKeyLine, pairingLine, realConsole, redact, sessionLog, unexpectedLine } from '../src/log'
 import type { LogLine } from '../src/log'
 import { SETTLE_MS } from '../src/wa/connection'
 import type { ConnectionEnded } from '../src/wa/connection'
@@ -131,7 +131,7 @@ describe('log', () => {
 	})
 
 	it('never throws when the console does', () => {
-		vi.spyOn(console, 'error').mockImplementation(() => {
+		vi.spyOn(realConsole, 'error').mockImplementation(() => {
 			throw new Error('console is gone')
 		})
 		expect(() => log(unexpectedLine('page', 'm'))).not.toThrow()
@@ -221,7 +221,7 @@ describe('command lines through the Worker', () => {
 	})
 
 	it('returns the command result even when the line cannot be written', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {
+		vi.spyOn(realConsole, 'warn').mockImplementation(() => {
 			throw new Error('console is gone')
 		})
 		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-broken-console'), (account: Account) => account.execute('auth.status', { connect: 'yes' }))
