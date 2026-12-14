@@ -6,7 +6,6 @@ import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
-import { qrSvg } from './qr'
 
 const REFRESH_SECONDS = 3
 
@@ -131,8 +130,7 @@ const pairedBody = (account: string, jid: string, pairedAt: number): Markup => h
 <button>Log out this device</button>
 </form>`
 
-const qrImage = (qr: string): Markup => {
-	const svg = qrSvg(qr)
+const qrImage = (svg: string | undefined): Markup => {
 	if (svg === undefined) return html`<p class="error">WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.</p>`
 	return html`<div class="qr" role="img" aria-label="WhatsApp pairing QR code">${trusted(svg)}</div>
 <p class="muted">The code refreshes by itself every ${REFRESH_SECONDS} seconds.</p>`
@@ -141,7 +139,7 @@ const qrImage = (qr: string): Markup => {
 const offerBody = (offer: Offer): Layout => {
 	switch (offer.method) {
 		case 'qr':
-			return { title: 'Scan to pair', body: html`${linkSteps(html`<li>Scan this code.</li>`)}${qrImage(offer.qr)}` }
+			return { title: 'Scan to pair', body: html`${linkSteps(html`<li>Scan this code.</li>`)}${qrImage(offer.svg)}` }
 		case 'code':
 			return {
 				title: 'Enter the code',

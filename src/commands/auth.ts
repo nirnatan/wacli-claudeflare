@@ -1,4 +1,5 @@
 import * as v from 'valibot'
+import { withQrSvg } from '../ui/qr'
 import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
 
@@ -22,8 +23,14 @@ export const authCommands = {
 	}),
 	'auth.status': defineCommand({
 		effect: 'session',
-		params: v.object({ connect: v.optional(v.boolean('connect must be a boolean'), false) }),
-		run: ({ session }, { connect }) => session.status({ connect }),
+		params: v.object({
+			connect: v.optional(v.boolean('connect must be a boolean'), false),
+			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false), // for the pairing page only: GET /status leaves it out, and API clients draw from the text
+		}),
+		run: async ({ session }, { connect, drawQr }) => {
+			const status = await session.status({ connect })
+			return drawQr ? withQrSvg(status) : status
+		},
 	}),
 	'auth.cancel': defineCommand({
 		effect: 'session',

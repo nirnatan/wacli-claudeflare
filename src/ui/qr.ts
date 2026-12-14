@@ -1,4 +1,5 @@
 import { encode } from 'uqr'
+import type { Offer, StatusResult } from '../wa/session'
 
 const BORDER = 4
 
@@ -21,4 +22,14 @@ export function qrSvg(text: string): string | undefined {
 		}
 	})
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><rect width="${size}" height="${size}" fill="#fff"/><path stroke="#000" transform="translate(0 .5)" d="${path}"/></svg>`
+}
+
+const drawn = new WeakMap<Offer, string | undefined>() // keyed by the session's offer object, so a drawing lives exactly as long as its QR
+
+/** Adds the drawing to a status that offers a QR, once per QR. The `Account` runs it: on the edge, drawing took more than the gateway's 10 ms of CPU. */
+export function withQrSvg(status: StatusResult): StatusResult {
+	if (!('pairing' in status) || status.pairing.stage !== 'offered' || status.pairing.offer.method !== 'qr') return status
+	const { offer } = status.pairing
+	if (!drawn.has(offer)) drawn.set(offer, qrSvg(offer.qr))
+	return { ...status, pairing: { stage: 'offered', offer: { ...offer, svg: drawn.get(offer) } } }
 }
