@@ -1,8 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { forgetWaVersion, latestWaVersion, VERSION_CACHE_MS } from '../src/wa/socket-options'
+import { createWaSocket, forgetWaVersion, latestWaVersion, VERSION_CACHE_MS } from '../src/wa/socket-options'
 
-const { createWaSocket } = await vi.importActual<typeof import('../src/wa/socket-options')>('../src/wa/socket-options') // the setup file replaces it with a refusal
 
 const SW_JS = 'self.x={"client_revision":1012345678}'
 
