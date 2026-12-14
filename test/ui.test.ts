@@ -213,7 +213,7 @@ describe('routing', () => {
 		const unknown = await api('/uix', { token: null })
 		expect(unknown.status).toBe(401)
 		expect(unknown.headers.get('Content-Security-Policy')).toBeNull()
-		expect(await (await api('/v1/accounts/ui-v1/commands/auth.status', { method: 'POST', body: '{}' })).json()).toEqual({ state: { kind: 'unpaired' } })
+		expect(await (await api('/v1/accounts/ui-v1/status')).json()).toEqual({ state: { kind: 'unpaired' } })
 	})
 })
 
@@ -284,7 +284,7 @@ describe('QR pairing', () => {
 		expect(paired.forms).toContain(`Check connection -> /ui/accounts/${name}/connect`)
 		expect(paired.forms).toContain(`Log out this device -> /ui/accounts/${name}/logout`)
 		expect(paired.text).toContain('+15550001111')
-		expect(paired.text).toContain('2026-12-13T')
+		expect(paired.text).toContain(`${new Date().toISOString().slice(0, 10)}T`)
 	})
 
 	it('cancels a shown QR and returns to the unpaired page', async () => {
@@ -340,11 +340,7 @@ describe('cancel', () => {
 	})
 
 	it('shows the failure page when ending the pairing fails', async () => {
-		const failing = withAccount(async (name) =>
-			name === 'auth.status'
-				? { ok: true, value: { state: { kind: 'pairing', method: 'qr', startedAt: 1 }, pairing: { stage: 'requesting', method: 'qr' } } }
-				: { ok: false, code: 'internal', error: 'internal error' },
-		)
+		const failing = withAccount(async () => ({ ok: false, code: 'internal', error: 'internal error' }))
 		const res = await ui('/ui/accounts/ui-cancel-fails/cancel', { method: 'POST', form: {}, cookie: await signIn() }, failing)
 		expect(res.status).toBe(500)
 		expect((await readPage(res)).error).toBe('internal error')

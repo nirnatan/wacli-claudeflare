@@ -5,7 +5,7 @@ import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineCommand } from '../src/commands/define'
 import type { Account } from '../src/gateway'
-import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pageLine, pairingKeyLine, pairingLine, redact, sessionLog } from '../src/log'
+import { apiLine, commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pageLine, pairingKeyLine, pairingLine, redact, sessionLog } from '../src/log'
 import type { LogLine } from '../src/log'
 import { SETTLE_MS } from '../src/wa/connection'
 import type { ConnectionEnded } from '../src/wa/connection'
@@ -21,7 +21,9 @@ vi.mock('../src/commands/registry', async (original) => {
 	return { ...real, commandNamed: (name: string) => (name === 'test.outbound' ? outboundCommand.current : real.commandNamed(name as never)) }
 })
 
-const command = (name: string, body: unknown, account: string) => api(`/v1/accounts/${account}/commands/${name}`, { method: 'POST', body: JSON.stringify(body) })
+const getStatus = (account: string) => api(`/v1/accounts/${account}/status`)
+const startPairing = (body: unknown, account: string) => api(`/v1/accounts/${account}/pairing`, { method: 'POST', body: JSON.stringify(body) })
+const logout = (account: string) => api(`/v1/accounts/${account}/session`, { method: 'DELETE' })
 
 afterEach(() => {
 	vi.restoreAllMocks()
@@ -91,6 +93,8 @@ describe('log', () => {
 		['a bad parameter', commandLine('a', 'auth.start', 1, { code: 'params', message: 'm' }), 'warn'],
 		['a refused command', commandLine('a', 'auth.start', 1, { code: 'forbidden', message: 'm' }), 'warn'],
 		['a conflict', commandLine('a', 'auth.start', 1, { code: 'conflict', message: 'm' }), 'warn'],
+		['an unknown id', commandLine('a', 'chats.get', 1, { code: 'not_found', message: 'm' }), 'warn'],
+		['a spent write budget', commandLine('a', 'messages.send', 1, { code: 'budget', message: 'm' }), 'warn'],
 		['an upstream failure', commandLine('a', 'auth.start', 1, { code: 'upstream', message: 'm' }), 'error'],
 		['a command timeout', commandLine('a', 'auth.start', 1, { code: 'timeout', message: 'm' }), 'error'],
 		['an internal failure', commandLine('a', 'auth.start', 1, { code: 'internal', message: 'm' }), 'error'],
@@ -100,6 +104,7 @@ describe('log', () => {
 		['a linked pairing', pairingLine('a', { type: 'pairing', method: 'code', durationMs: 1 }), 'log'],
 		['a failed connection', connectLine('a', { type: 'ended', openedBy: 'status', ending: 'failed', durationMs: 1, message: 'm' }), 'error'],
 		['a page error', pageLine('m'), 'error'],
+		['an API request that threw', apiLine('m'), 'error'],
 		['a pairing key that matched', pairingKeyLine('a', { ok: true, ms: 1, capped: true }), 'log'],
 		['a pairing key that failed', pairingKeyLine('a', { ok: false, ms: 1, capped: true, error: 'm' }), 'error'],
 		['a pairing key check that failed before it ran', pairingKeyLine('a', { ok: false, error: 'm' }), 'error'],
@@ -162,14 +167,14 @@ describe('connectLine', () => {
 describe('command lines through the Worker', () => {
 	it('logs one ok line for a successful command', async () => {
 		const lines = captureLogs()
-		expect((await command('auth.status', {}, 'logs-ok')).status).toBe(200)
+		expect((await getStatus('logs-ok')).status).toBe(200)
 		expect(lines).toEqual([{ kind: 'command', name: 'auth.status', account: 'logs-ok', outcome: 'ok', durationMs: expect.any(Number) }])
 		expect(lines.methods).toEqual(['log'])
 	})
 
 	it('logs a bad parameter as a warning, without the parameter', async () => {
 		const lines = captureLogs()
-		expect((await command('auth.start', { method: 'code', phone: 'secret-phone' }, 'logs-params')).status).toBe(400)
+		expect((await startPairing({ method: 'code', phone: 'secret-phone' }, 'logs-params')).status).toBe(400)
 		expect(lines).toEqual([
 			{ kind: 'command', name: 'auth.start', account: 'logs-params', outcome: 'error', durationMs: expect.any(Number), error: { code: 'params', message: 'phone must be 7 to 15 digits with the country code' } },
 		])
@@ -188,7 +193,7 @@ describe('command lines through the Worker', () => {
 	it('logs a session conflict as a warning', async () => {
 		await seedPaired('logs-session')
 		const lines = captureLogs()
-		expect((await command('auth.start', { method: 'qr' }, 'logs-session')).status).toBe(409)
+		expect((await startPairing({ method: 'qr' }, 'logs-session')).status).toBe(409)
 		expect(lines).toEqual([
 			{ kind: 'command', name: 'auth.start', account: 'logs-session', outcome: 'error', durationMs: expect.any(Number), error: { code: 'conflict', message: 'already paired; run auth.logout first' } },
 		])
@@ -201,9 +206,9 @@ describe('command lines through the Worker', () => {
 			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
 		const lines = captureLogs()
-		const res = await command('auth.status', { connect: true }, 'logs-throw')
-		expect(await res.json()).toEqual({ error: 'internal error' })
-		expect(lines).toEqual([{ kind: 'command', name: 'auth.status', account: 'logs-throw', outcome: 'error', durationMs: expect.any(Number), error: { code: 'internal', message: expect.stringContaining('JSON') } }])
+		const res = await logout('logs-throw')
+		expect(await res.json()).toEqual({ error: { code: 'internal', message: 'internal error' } })
+		expect(lines).toEqual([{ kind: 'command', name: 'auth.logout', account: 'logs-throw', outcome: 'error', durationMs: expect.any(Number), error: { code: 'internal', message: expect.stringContaining('JSON') } }])
 		expect(lines.methods).toEqual(['error'])
 	})
 
@@ -511,13 +516,13 @@ describe('what is never logged', () => {
 		await useFake(account, wa, (socket) => later(() => (wa.sockets.length === 1 ? socket.offerQr(QR) : socket.open())))
 		const lines = captureLogs()
 
-		const started = await command('auth.start', { method: 'code', phone: '+972 (50) 123-45.67' }, account)
+		const started = await startPairing({ method: 'code', phone: '+972 (50) 123-45.67' }, account)
 		expect(await started.json()).toEqual({ method: 'code', code: 'ABCD1234' })
 		await runInDurableObject(env.ACCOUNT.getByName(account), () => {
 			wa.last.accept(JID)
 			wa.last.close(DisconnectReason.restartRequired)
 		})
-		await vi.waitFor(async () => expect(await (await command('auth.status', {}, account)).json()).toMatchObject({ state: { kind: 'paired' } }))
+		await vi.waitFor(async () => expect(await (await getStatus(account)).json()).toMatchObject({ state: { kind: 'paired' } }))
 
 		expect(lines.map((line) => line.kind)).toEqual(expect.arrayContaining(['command', 'connect', 'pairing']))
 		expectNoSecret(lines)
@@ -526,26 +531,26 @@ describe('what is never logged', () => {
 	it('keeps them out of the failure paths too', async () => {
 		const lines = captureLogs()
 
-		await command('auth.start', { method: 'code', phone: `${SPACED} x`, extra: 'secret-param' }, 'leak-params')
+		await startPairing({ method: 'code', phone: `${SPACED} x` }, 'leak-params')
 
 		outboundCommand.current = defineCommand({ effect: 'outbound', params: v.object({}), run: async () => ({}) })
 		await runInDurableObject(env.ACCOUNT.getByName('leak-refused'), (account: Account) => account.execute('test.outbound' as never, { phone: SPACED, note: 'secret-param' }))
 
 		await seedPaired('leak-session')
-		await command('auth.start', { method: 'code', phone: SPACED }, 'leak-session')
+		await startPairing({ method: 'code', phone: SPACED }, 'leak-session')
 
 		const wa = new FakeWhatsApp()
 		await useFake('leak-upstream', wa, (socket) => {
 			socket.sendPairingRequest = fail(`no route to ${JID} for ${SPACED}, code K7M2Q9XZ`)
 			later(() => socket.offerQr(QR))
 		})
-		expect((await command('auth.start', { method: 'code', phone: SPACED }, 'leak-upstream')).status).toBe(502)
+		expect((await startPairing({ method: 'code', phone: SPACED }, 'leak-upstream')).status).toBe(502)
 
 		await seedAccount('leak-throw', (store, storage) => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', SHORT_KEY) // V8 quotes a short input whole
 		})
-		expect((await command('auth.status', { connect: true }, 'leak-throw')).status).toBe(500)
+		expect((await logout('leak-throw')).status).toBe(500)
 
 		expect(lines.map((line) => (line.error as { code: string } | undefined)?.code)).toEqual(expect.arrayContaining(['params', 'forbidden', 'conflict', 'upstream', 'internal']))
 		expect(lines.find((line) => line.account === 'leak-upstream' && line.kind === 'command')).toMatchObject({ error: { message: 'no route to <jid> for <digits>, code <code>' } })
