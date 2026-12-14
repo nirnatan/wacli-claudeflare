@@ -31,12 +31,12 @@ const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>;
 	})
 
 describe('the hooks of a connection', () => {
-	it('attaches once per socket, with the socket and the creds, before anything else can touch it, and resolves the run to what it attached', () =>
+	it('attaches once per socket, with the socket, the creds and its logger\'s tally, before anything else can touch it, and resolves the run to what it attached', () =>
 		withPaired(hooks, async ({ session, wa, attach }) => {
 			const opened = session.openForRun('alarm')
 			await flush()
 			expect(attach).toHaveBeenCalledTimes(1)
-			expect(attach).toHaveBeenCalledWith(wa.last, { creds: expect.objectContaining({ me: { id: JID } }), openedBy: 'alarm' })
+			expect(attach).toHaveBeenCalledWith(wa.last, { creds: expect.objectContaining({ me: { id: JID } }), openedBy: 'alarm', logged: wa.last.logged })
 			wa.last.open()
 			expect(await opened).toBe(attach.mock.results[0]?.value)
 		}))

@@ -40,7 +40,7 @@ describe('a run that drains', () => {
 			expect(report).toEqual({ ok: true, result: { outcome: 'ok', ended: 'drained', joined: false, messagesStored: 2, newestMessageAt: (T0 + 1) * 1000, nextSyncAt: h.state().nextSyncAt, durationMs: SYNC_TIMING.quietMs, counters: expect.objectContaining({ messagesStored: 2, failures: 0, firstFailure: null, undecrypted: 0, historyStopped: null }) } })
 			expect(stored(h.sql, 'M1')?.text).toBe('first')
 			expect(stored(h.sql, 'M2')?.text).toBe('second')
-			expect(socket.calls.slice(-2)).toEqual(['flush', 'end']) // the buffer was released into ingest before the socket was ended
+			expect(socket.calls.slice(-4)).toEqual(['flush', 'end', 'flush', 'destroy']) // the buffer was released into ingest before the socket was ended, and again before Baileys destroyed it
 			expect(vi.getTimerCount()).toBe(0)
 			const state = h.state()
 			expect(state).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, running: null, newestMessageAt: (T0 + 1) * 1000 })
@@ -58,8 +58,8 @@ describe('a run that drains', () => {
 			await openQueue(h)
 			let done = false
 			void run.then(() => (done = true))
-			await settle(SYNC_TIMING.quietMs + 5_000)
-			expect(done).toBe(false) // no flag: a silent socket is not a drained one
+			await settle(SYNC_TIMING.quietWithoutFlagMs - 1_000)
+			expect(done).toBe(false) // no flag: the flag's quiet time does not apply
 			h.wa.last.queueSent()
 			await settle(SYNC_TIMING.quietMs - 100)
 			expect(done).toBe(false) // the flag, then the buffer flushing, then the quiet time
@@ -157,35 +157,141 @@ describe('a run that drains', () => {
 			expect(stored(h.sql, 'B')?.text).toBe('second')
 		}))
 
-	it('stores what Baileys emits after the final flush while `end()` awaits the close, until it destroys the buffer', () =>
+	it('stores a message whose receipt is sent while `end()` awaits the close, which Baileys buffers after the final flush', () =>
 		inAccount('sync-emit-in-end', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
 			const socket = h.wa.last
-			const end = socket.end.bind(socket)
-			socket.end = (error) => {
-				queueMicrotask(() => socket.deliver('messages.upsert', append(message({ id: 'IN-END', text: 'its receipt resolved during the close' })))) // not buffering: the final flush closed the buffer
-				end(error)
+			socket.closeWs = () => socket.receive(message({ id: 'IN-END', text: 'its receipt was sent during the close' })) // buffered; Baileys flushes it 100 ms later, after `destroy`
+			socket.queueSent()
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+			await flush()
+			expect(socket.calls).toContain('receipt:IN-END')
+			expect(stored(h.sql, 'IN-END')?.text).toBe('its receipt was sent during the close')
+			expect(socket.calls.slice(-5)).toEqual(['flush', 'end', 'receipt:IN-END', 'flush', 'destroy'])
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('still destroys the buffer when the flush before it throws', () =>
+		inAccount('sync-destroy-flush-throws', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.closeWs = async () => {
+				socket.ev.flush = () => {
+					throw new Error('a listener threw')
+				}
 			}
 			socket.queueSent()
 			await settle(3_000)
 			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
 			await flush()
-			expect(stored(h.sql, 'IN-END')?.text).toBe('its receipt resolved during the close')
+			expect(socket.calls.at(-1)).toBe('destroy')
+			expect(vi.getTimerCount()).toBe(0)
 		}))
 
-	it('ends at its deadline when the queue never finishes, and still stores what Baileys holds', () =>
+	it('cannot store what Baileys emits after it destroyed the buffer, and leaves no timer behind', () =>
+		inAccount('sync-emit-after-destroy', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.queueSent()
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+			await flush()
+			expect(socket.calls.at(-1)).toBe('destroy')
+			await socket.receive(message({ id: 'AFTER', text: 'emitted into a destroyed buffer' }))
+			await settle(200) // Baileys' own 100 ms flush, to no listener
+			expect(stored(h.sql, 'AFTER')).toBeNull()
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('ends at its deadline while Baileys never stops buffering, and still stores what it holds', () =>
 		inAccount('sync-deadline', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
-			h.wa.last.deliver('messages.upsert', append(message({ id: 'HELD', text: 'held in the buffer' }))) // buffered: no flag ever came
-			await settle(SYNC_TIMING.deadlineMs)
+			for (let at = 0; at < SYNC_TIMING.deadlineMs - 100; at += 100) {
+				h.wa.last.ev.buffer() // work that buffers and emits nothing, all minute
+				await settle(100)
+			}
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'HELD', text: 'held in the buffer' }))) // after the last tick: only the final flush writes it
+			await settle(100)
 			const report = await run
 			expect(report).toEqual({ ok: true, result: expect.objectContaining({ outcome: 'partial', ended: 'deadline', messagesStored: 1 }) })
 			expect(stored(h.sql, 'HELD')?.text).toBe('held in the buffer')
-			expect(h.wa.last.calls.slice(-2)).toEqual(['flush', 'end'])
+			expect(h.wa.last.calls.slice(-4)).toEqual(['flush', 'end', 'flush', 'destroy'])
 			expect(h.state()).toMatchObject({ lastOutcome: 'partial', lastError: null, nextSyncAt: Date.now() + INTERVAL, lastSuccessAt: null })
 			expect(vi.getTimerCount()).toBe(0)
+		}))
+})
+
+describe('a run the flag never reaches (production, 2026-12-14: three runs, no flag)', () => {
+	it('ends `quiet` once nothing has happened for the longer quiet time, stores the queue, and counts as a success', () =>
+		inAccount('sync-no-flag', async (h) => {
+			const lines = captureLogs()
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.deliver('messages.upsert', append(message({ id: 'Q1', text: 'queued' })))
+			await settle(1_000)
+			socket.deliver('messages.upsert', append(message({ id: 'Q2', at: 1, text: 'queued later' }))) // held in the connect-time buffer until a tick writes it
+			let done = false
+			void run.then(() => (done = true))
+			await settle(SYNC_TIMING.quietWithoutFlagMs - 100)
+			expect(done).toBe(false)
+			await settle(SYNC_TIMING.pollMs + 100)
+			expect(done).toBe(true)
+			const report = await run
+			expect(report).toEqual({ ok: true, result: expect.objectContaining({ outcome: 'ok', ended: 'quiet', messagesStored: 2 }) })
+			if (!report.ok) throw new Error('unreachable')
+			expect(report.result.durationMs).toBeLessThanOrEqual(1_000 + SYNC_TIMING.quietWithoutFlagMs + SYNC_TIMING.pollMs)
+			expect(stored(h.sql, 'Q2')?.text).toBe('queued later')
+			expect(h.state()).toMatchObject({ lastOutcome: 'ok', lastError: null, consecutiveFailures: 0, lastSuccessAt: report.result.nextSyncAt! - INTERVAL })
+			const sync = lines.find((l) => l.kind === 'sync')
+			expect(sync).toMatchObject({ run: 'ok', ended: 'quiet', outcome: 'ok', drain: { flagMs: null } })
+			expect(lines.methods[lines.indexOf(sync!)]).toBe('log') // no warning: a run that ends this way did its job
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('ends `quiet` with every message stored when the queue arrives through Baileys\' buffered path before the first tick', () =>
+		inAccount('sync-no-flag-receive', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			await Promise.all(['R1', 'R2', 'R3'].map((id, at) => socket.receive(message({ id, at, text: `queued ${id}` })))) // nested in the connect-time buffer, so Baileys schedules no flush of its own
+			expect(socket.calls.filter((call) => call.startsWith('receipt:'))).toEqual(['receipt:R1', 'receipt:R2', 'receipt:R3'])
+			expect(stored(h.sql, 'R1')).toBeNull()
+			expect(socket.ev.isBuffering()).toBe(true)
+			await settle(SYNC_TIMING.quietWithoutFlagMs + SYNC_TIMING.pollMs * 2)
+			expect(await run).toMatchObject({ ok: true, result: { outcome: 'ok', ended: 'quiet', messagesStored: 3 } })
+			for (const id of ['R1', 'R2', 'R3']) expect(stored(h.sql, id)?.text).toBe(`queued ${id}`)
+			await flush()
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('does not end while maps keep coming less than the quiet time apart, and ends `quiet` once they stop', () =>
+		inAccount('sync-no-flag-busy', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			let done = false
+			void run.then(() => (done = true))
+			for (let i = 0; i < 12; i++) { // 48 s, inside the deadline
+				void h.wa.last.liveMessage('messages.upsert', { ...upsert(message({ id: `L${i}`, at: i, text: `live ${i}` }))['messages.upsert'], type: 'notify' })
+				await settle(SYNC_TIMING.quietWithoutFlagMs - 1_000)
+				expect(done).toBe(false)
+			}
+			await settle(SYNC_TIMING.quietWithoutFlagMs)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'quiet', outcome: 'ok', messagesStored: 12 } })
+		}))
+
+	it('keeps the flag\'s shorter quiet time when the flag does come', () =>
+		inAccount('sync-flag-still', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(SYNC_TIMING.quietMs + SYNC_TIMING.pollMs)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained', outcome: 'ok' } })
 		}))
 })
 
@@ -418,13 +524,14 @@ describe('what it refuses to start', () => {
 				const { run } = await startRun(h)
 				await openQueue(h)
 				const many = Array.from({ length: 700 }, (_v, i) => message({ id: `B${i}`, at: i, text: `message number ${i}` }))
+				h.wa.last.startQueue() // the look at the open wrote the connect's buffer; this one holds the 700
 				h.wa.last.deliver('messages.upsert', append(...many))
 				h.wa.last.ev.flush() // one map of 700 messages, about 4,200 rows: over the 3,000 by a whole map, which is the most a stop can overshoot
 				await settle(10)
 				const report = await run
 				expect(report).toMatchObject({ ok: true, result: { outcome: 'partial', ended: 'budget' } })
 				expect(stored(h.sql, 'B699')?.text).toBe('message number 699') // the map that spent the budget is written whole
-				expect(h.wa.last.calls.slice(-2)).toEqual(['flush', 'end'])
+				expect(h.wa.last.calls.slice(-4)).toEqual(['flush', 'end', 'flush', 'destroy'])
 				expect(h.sql.all('SELECT count(*) AS n FROM messages')).toEqual([{ n: 700 }])
 				const midnight = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000
 				expect(h.state()).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, nextSyncAt: midnight + 5 * 60_000 })

@@ -90,9 +90,11 @@ describe('BudgetMeter', () => {
 describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () => {
 	const failing: SyncState = { ...INITIAL_SYNC_STATE, consecutiveFailures: 2, lastSuccessAt: 5 }
 
-	it('ok: success time, failures reset, one interval', () => {
-		const next = apply({ kind: 'stopped', stop: 'drained' }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
-		expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, running: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
+	it('ok, drained or quiet: success time, failures reset, one interval', () => {
+		for (const stop of ['drained', 'quiet'] as const) {
+			const next = apply({ kind: 'stopped', stop }, { ...failing, lastError: { code: 'upstream', message: 'x' } }, { newestMessageAt: NOW - 10 })
+			expect(next).toMatchObject({ lastOutcome: 'ok', lastError: null, lastSuccessAt: NOW, lastAttemptAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN, running: null, newestMessageAt: NOW - 10, budgetDay: '2026-12-14', budgetRows: 123 })
+		}
 	})
 
 	it('partial at the deadline: failures and success time unchanged, one interval', () => {
@@ -207,9 +209,12 @@ describe('the done rule', () => {
 	const T = SYNC_TIMING
 	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
 
-	it('is never done before the flag, however quiet, and looks again one poll later in every phase', () => {
-		expect(at('draining', { now: 10_000 + 30_000 })).toEqual({ done: false, recheckAt: 10_000 + 30_000 + T.pollMs })
+	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs })).toEqual({ done: true, stop: 'quiet' })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, buffering: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
 		expect(at('draining', {})).toEqual({ done: false, recheckAt: 10_000 + T.pollMs })
+		expect(T.quietWithoutFlagMs).toBeGreaterThan(T.quietMs)
 	})
 
 	it('is done when the flag arrived, Baileys is not buffering, and the quiet time has passed', () => {
@@ -229,7 +234,7 @@ describe('the done rule', () => {
 	it('ends at the deadline, buffering or not, flag or not', () => {
 		const now = 10_000 + T.deadlineMs
 		expect(at('settling', { now, buffering: true })).toEqual({ done: true, stop: 'deadline' })
-		expect(at('draining', { now })).toEqual({ done: true, stop: 'deadline' })
+		expect(at('draining', { now, buffering: true })).toEqual({ done: true, stop: 'deadline' })
 	})
 
 	it('prefers draining to the deadline when both hold, and never waits past the deadline for quiet', () => {

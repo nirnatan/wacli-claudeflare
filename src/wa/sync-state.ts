@@ -81,7 +81,7 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 	})
 	switch (end.kind) {
 		case 'stopped':
-			if (end.stop === 'drained') return { ...base, lastOutcome: 'ok', lastError: null, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs }
+			if (end.stop === 'drained' || end.stop === 'quiet') return { ...base, lastOutcome: 'ok', lastError: null, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs }
 			if (end.stop === 'deadline') return { ...base, lastOutcome: 'partial', lastError: null, nextSyncAt: now + intervalMs }
 			return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: 'the day\'s write budget was spent during the run' }, nextSyncAt: nextAttemptAfterBudget(now) }
 		case 'failed':

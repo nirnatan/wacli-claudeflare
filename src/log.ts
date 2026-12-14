@@ -18,7 +18,7 @@ interface FailureCodes {
 	sync: SyncErrorCode | 'deadline' | 'ingest'
 	alarm: 'internal'
 	unexpected: 'internal'
-	dependency: 'console'
+	dependency: 'console' | 'logger'
 }
 
 type Level = 'warn' | 'error'
@@ -34,7 +34,7 @@ const LEVEL = {
 	sync: { conflict: 'warn', budget: 'warn', deadline: 'warn', interrupted: 'warn', upstream: 'error', timeout: 'error', revoked: 'error', internal: 'error', ingest: 'error' }, // every merge cuts a run; a stored failure of ingest is a programming error or malformed input
 	alarm: { internal: 'error' },
 	unexpected: { internal: 'error' },
-	dependency: { console: 'warn' }, // the service cannot tell a dependency's noise from its failure, so it never counts as an outage
+	dependency: { console: 'warn', logger: 'warn' }, // the service cannot tell a dependency's noise from its failure, so it never counts as an outage
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
 
 interface Fields {
@@ -172,7 +172,17 @@ export const dependencyLine = (method: Level, args: unknown[]): LogLine => ({
 	kind: 'dependency',
 	method,
 	outcome: 'error',
-	error: { code: 'console', message: typeof args[0] === 'string' ? args[0] : `<${typeof args[0]}>` },
+	error: { code: 'console', message: textOf(args[0]) },
+})
+
+const textOf = (arg: unknown): string => (typeof arg === 'string' ? arg : `<${typeof arg}>`)
+
+/** A warning or an error from Baileys' own logger, pino style: `(obj, msg)` or `(msg, ...)`. Only the message text is kept, never the object. */
+export const loggerLine = (method: Level, args: unknown[]): LogLine => ({
+	kind: 'dependency',
+	method,
+	outcome: 'error',
+	error: { code: 'logger', message: textOf(typeof args[1] === 'string' && typeof args[0] !== 'string' ? args[1] : args[0]) },
 })
 
 /** Writes what a session reports for one account. */

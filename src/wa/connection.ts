@@ -4,7 +4,7 @@ import * as v from 'valibot'
 import type { AuthStore } from './auth-store'
 import { describeError, SessionError } from './errors'
 import { endSocket } from './socket-options'
-import type { CreateSocket, WaSocket } from './socket-options'
+import type { CreateSocket, LoggerTally, WaSocket } from './socket-options'
 
 export const SETTLE_MS = 30_000
 
@@ -27,6 +27,7 @@ export interface SocketHooks {
 export interface SocketContext {
 	creds: AuthenticationCreds
 	openedBy: ConnectName
+	logged: LoggerTally // what Baileys' logger wrote for this socket
 }
 
 /** Called once for every socket, right after it is built and before anything else can happen to it. */
@@ -170,10 +171,10 @@ export class Connection<H extends SocketHooks> {
 			this.#finish(attempt, 'failed', error.message)
 			throw error
 		}
-		const { socket } = created
+		const { socket, logged } = created
 		attempt.socket = socket
 		try {
-			attempt.intake = this.#attach(socket, { creds, openedBy: attempt.openedBy }) // before anything else can happen to the socket: a connection that receives must store
+			attempt.intake = this.#attach(socket, { creds, openedBy: attempt.openedBy, logged }) // before anything else can happen to the socket: a connection that receives must store
 		} catch (err) {
 			this.#finish(attempt, 'failed', `could not attach to the socket: ${describeError(err)}`)
 			throw err

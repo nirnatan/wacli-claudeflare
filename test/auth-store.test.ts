@@ -2,7 +2,7 @@ import { addTransactionCapability, initAuthCreds, proto } from 'baileys'
 import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
 import { describe, expect, it } from 'vitest'
 import { AuthStore, storedOtherForm } from '../src/wa/auth-store'
-import { silentLogger } from '../src/wa/socket-options'
+import { silentLogger } from './silent-logger'
 import type { SessionState } from '../src/wa/session-state'
 import { withStore } from './helpers'
 

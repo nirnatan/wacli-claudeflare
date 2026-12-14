@@ -3,7 +3,8 @@ import { derivePairingCodeKey, initAuthCreds, makeWASocket } from 'baileys'
 import type { SignalKeyStore } from 'baileys'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { installPbkdf2Shim, MAX_RUNTIME_ITERATIONS, MAX_SHIM_ITERATIONS } from '../src/wa/pbkdf2-shim'
-import { endSocket, silentLogger } from '../src/wa/socket-options'
+import { endSocket } from '../src/wa/socket-options'
+import { silentLogger } from './silent-logger'
 
 // The test Worker carries Cloudflare's PBKDF2 cap through test/production-limits.ts.
 // Expected keys come from Node, outside workerd:

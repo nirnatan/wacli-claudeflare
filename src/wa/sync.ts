@@ -141,7 +141,7 @@ export class SyncRunner implements SyncPort {
 	}
 
 	/** Passed to the `Connection`, which owns what it returns: the tap and the ingest handler, on each socket before anything else can happen to it. */
-	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context.creds, this.#deps.sql, () => this.#evaluate())
+	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate())
 
 	/** Called with every connection that ends. It ends the run too, unless the run ended it. */
 	connectionEnded(report: ConnectionEnded): void {
@@ -354,7 +354,7 @@ export class SyncRunner implements SyncPort {
 		await this.ensureScheduled()
 		run.result.resolve(
 			recorded.kind === 'stopped'
-				? { ok: true, result: { outcome: recorded.stop === 'drained' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters } }
+				? { ok: true, result: { outcome: next.lastOutcome === 'ok' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters } }
 				: { ok: false, failure: failureOf(recorded, now) },
 		)
 	}
