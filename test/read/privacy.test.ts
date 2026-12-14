@@ -60,6 +60,7 @@ describe('what the logs carry', () => {
 		const written = lines.filter((line) => line.kind === 'command')
 		expect(written).toHaveLength(calls.filter(([name]) => name !== 'a bad limit').length) // the router refuses a limit before any command runs
 		const dump = JSON.stringify(lines)
+		expect(dump).not.toMatch(/<(jid|digits|secret|code)>/) // log masks these before a line is written, so a mask is the trace of something sensitive put in a line
 		expect(dump).not.toMatch(/@(s\.whatsapp\.net|lid|g\.us)/)
 		expect(dump).not.toMatch(/\d{7,}/)
 		expect(dump).not.toMatch(/picnic|plates|needle|driving|Ann|Bob|Annie|Trip|SECRET/)
