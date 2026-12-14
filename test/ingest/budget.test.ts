@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { message, run, upsert } from '../fixtures/events'
+import { ANN, keyOf, message, receiptUpdate, run, Status, upsert } from '../fixtures/events'
 import type { Sql } from '../../src/db/sql'
 import { withStore } from '../store/helpers'
 
@@ -70,6 +70,13 @@ describe('budget rows when maps are as Baileys flushes them', () => {
 			}
 			expect(rows).toBe(800) // 4 for the message, 2 for its FTS5 entry, 2 for its chat's one update
 			expect(sql.counts.written - before).toBe(600)
+		}))
+
+	it('is 1 for a receipt that raises a message we sent, and 0 for one that does not', () =>
+		withStore((sql) => {
+			run(sql, upsert(message({ id: 'S', fromMe: true, text: 'sent', status: Status.SERVER_ACK })))
+			expect(run(sql, { 'messages.update': [receiptUpdate(keyOf('S', ANN, true), Status.DELIVERY_ACK, 10)] }).rowsWritten).toBe(1)
+			expect(run(sql, { 'messages.update': [receiptUpdate(keyOf('S', ANN, true), Status.DELIVERY_ACK, 11)] }).rowsWritten).toBe(0)
 		}))
 
 	it('is 705 for one busy map: 100 messages to 30 chats, 5 of them new, with 5 new contacts and 10 changed push names', () =>
