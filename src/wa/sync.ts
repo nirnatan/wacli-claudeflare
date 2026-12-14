@@ -1,0 +1,425 @@
+import type { Sql } from '../db/sql'
+import { alarmLine, log, redact, syncLine } from '../log'
+import type { SyncLogged } from '../log'
+import { BudgetMeter, RESERVE_ROWS, secondsToReset } from './budget'
+import type { RowsBudget } from './budget'
+import type { ConnectionEnded, SocketContext, SocketHooks } from './connection'
+import { describeError } from './errors'
+import { Intake } from './intake'
+import type { Intaken } from './intake'
+import type { Session } from './session'
+import type { WaSocket } from './socket-options'
+import { advance, judge, SYNC_TIMING } from './sync-run'
+import type { RunPhase, RunStop, SyncTiming } from './sync-run'
+import type { SyncInterval } from './sync-interval'
+import { applyRun, startRun } from './sync-state'
+import type { RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
+
+/** The counters a run adds up, in the result and on the log line. Never message text, JIDs or parameters. */
+export interface SyncCounters {
+	eventsReceived: number
+	messagesStored: number
+	historyStored: number
+	historySkipped: number
+	skipped: number
+	unmatchedUpdates: number
+	unknownChats: number
+	splitChats: number
+	splitContacts: number
+	failures: number
+	undecrypted: number // messages that came as a CIPHERTEXT stub: Baileys could not decrypt them and asked the sender to retry
+	rowsWritten: number // every row the run wrote as `Sql` counts them: the store, the Signal keys Baileys wrote, and `sync_state`
+}
+
+export const EMPTY_COUNTERS: SyncCounters = {
+	eventsReceived: 0,
+	messagesStored: 0,
+	historyStored: 0,
+	historySkipped: 0,
+	skipped: 0,
+	unmatchedUpdates: 0,
+	unknownChats: 0,
+	splitChats: 0,
+	splitContacts: 0,
+	failures: 0,
+	undecrypted: 0,
+	rowsWritten: 0,
+}
+
+export interface SyncResult extends SyncCounters {
+	outcome: 'ok' | 'partial'
+	trigger: SyncTrigger
+	joined: boolean // this caller joined a run already in flight
+	startedAt: number
+	durationMs: number
+	ended: RunStop
+	historyStopped: 'cap' | 'budget' | null
+	firstFailure: string | null
+	newestMessageAt: number | null
+	lastSuccessAt: number | null
+	nextSyncAt: number | null
+}
+
+export interface SyncFailure {
+	code: 'conflict' | 'upstream' | 'timeout' | 'budget' | 'internal'
+	message: string
+	retryAfterSeconds?: number // for `budget`: seconds to the next 00:00 UTC
+}
+
+export type SyncReport = { ok: true; result: SyncResult } | { ok: false; failure: SyncFailure }
+
+/** What `GET /status` reports about the schedule: the stored `sync_state`, the day's budget and the database. */
+export interface SyncStatus {
+	lastSuccessAt: number | null
+	lastAttemptAt: number | null
+	lastOutcome: SyncOutcome | null
+	lastError: { code: SyncErrorCode; message: string } | null
+	consecutiveFailures: number
+	interruptedRuns: number
+	running: { since: number; trigger: SyncTrigger } | null
+	nextSyncAt: number | null
+	newestMessageAt: number | null
+	intervalMinutes: number
+	budget: { day: string; rows: number; limit: number; left: number }
+	databaseSize: number
+}
+
+/** The part of the runner a command sees. */
+export interface SyncPort {
+	run(trigger: SyncTrigger): Promise<SyncReport>
+	status(): SyncStatus
+}
+
+export interface SyncDeps {
+	account: string
+	sql: Sql
+	state: SyncStateStore
+	session: Pick<Session, 'state' | 'openForRun' | 'concludeRun'>
+	interval: SyncInterval
+	budget: RowsBudget
+}
+
+interface Active {
+	readonly trigger: SyncTrigger
+	readonly startedAt: number
+	readonly rowsStart: number
+	readonly done: PromiseWithResolvers<RunEnd>
+	readonly result: PromiseWithResolvers<SyncReport>
+	phase: RunPhase
+	state: SyncState
+	intake: Intake | undefined
+	timer: ReturnType<typeof setTimeout> | undefined
+	ended: ConnectionEnded | undefined // how the connection ended, when it was not this run that ended it
+}
+
+const STOP_MESSAGE: Record<RunStop, string> = {
+	drained: 'the queue was drained and nothing happened for the quiet time',
+	deadline: 'the run hit its deadline before the queue drained',
+	budget: 'the day\'s write budget was spent',
+}
+
+const NOT_PAIRED = {
+	unpaired: 'the account is not paired',
+	pairing: 'the account is pairing, so it cannot sync yet',
+	revoked: 'the session was revoked; run auth.logout and pair again',
+} as const
+
+const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
+
+const rowsOf = (sql: Sql): number => {
+	const { written, ftsAllowance } = sql.counts
+	return written + ftsAllowance
+}
+
+/** What the end of a connection that the run did not end means for the run. */
+function externalEnd({ ending, message }: ConnectionEnded): RunEnd {
+	switch (ending) {
+		case 'revoked':
+			return { kind: 'revoked', message }
+		case 'loggedOut':
+		case 'unlinkFailed':
+		case 'cancelled':
+			return { kind: 'cancelled', message: 'a logout ended the run' }
+		case 'timeout':
+			return { kind: 'failed', code: 'timeout', message }
+		case 'closed':
+		case 'restartRequired':
+		case 'failed':
+		case 'drained': // the last three are the run's own endings, which it never meets from outside
+		case 'deadline':
+		case 'budget':
+			return { kind: 'failed', code: 'upstream', message }
+	}
+}
+
+const countersOf = (totals: Intaken, rowsWritten: number): SyncCounters => ({
+	eventsReceived: totals.events,
+	messagesStored: totals.messagesStored,
+	historyStored: totals.historyStored,
+	historySkipped: totals.historySkipped,
+	skipped: totals.skipped,
+	unmatchedUpdates: totals.unmatchedUpdates,
+	unknownChats: totals.unknownChats,
+	splitChats: totals.splitChats,
+	splitContacts: totals.splitContacts,
+	failures: totals.failures,
+	undecrypted: totals.undecrypted,
+	rowsWritten,
+})
+
+/**
+ * Runs the sync. One run at a time per account: a caller that arrives during a run joins it and gets its result, so there is one socket. A run
+ * checks the budget, connects, waits for the done rule (`sync-run.ts`), releases what Baileys buffered into ingest, ends the socket, and records
+ * `sync_state` and the next alarm. `run` never throws.
+ */
+export class SyncRunner implements SyncPort {
+	timing: SyncTiming = SYNC_TIMING // tests shorten it
+	readonly #deps: SyncDeps
+	readonly #meter: BudgetMeter
+	#active: Active | undefined
+	#intake: Intake | undefined // the current socket's; every socket gets one, whoever opened it
+
+	constructor(deps: SyncDeps) {
+		this.#deps = deps
+		const stored = deps.state.load()
+		this.#meter = new BudgetMeter(deps.sql, { day: stored.budgetDay, rows: stored.budgetRows }, Date.now())
+	}
+
+	/** Passed to the `Connection`: installs the tap and the ingest handler on each socket before anything else can happen to it. */
+	attach = (socket: WaSocket, context: SocketContext): SocketHooks => {
+		const intake = new Intake(socket, context.creds, this.#deps.sql, () => this.#evaluate())
+		this.#intake = intake
+		if (this.#active) this.#active.intake = intake // a connection that ends in the same breath as it opens must still report what it stored
+		return intake
+	}
+
+	/** Called with every connection that ends. It ends the run too, unless the run ended it. */
+	connectionEnded(report: ConnectionEnded): void {
+		this.#intake?.release()
+		this.#intake = undefined
+		const run = this.#active
+		if (!run || run.phase === 'ending') return
+		run.ended = report
+		if (run.phase !== 'connecting') this.#end(run, externalEnd(report))
+	}
+
+	run(trigger: SyncTrigger): Promise<SyncReport> {
+		const running = this.#active
+		if (running) return running.result.promise.then((report) => (report.ok ? { ok: true, result: { ...report.result, joined: true } } : report))
+		const now = Date.now()
+		const run: Active = {
+			trigger,
+			startedAt: now,
+			rowsStart: rowsOf(this.#deps.sql),
+			done: Promise.withResolvers(),
+			result: Promise.withResolvers(),
+			phase: 'connecting',
+			state: this.#deps.state.load(),
+			intake: undefined,
+			timer: undefined,
+			ended: undefined,
+		}
+		this.#active = run
+		void this.#execute(run).then(run.result.resolve)
+		return run.result.promise
+	}
+
+	status(): SyncStatus {
+		const state = this.#deps.state.load()
+		const { day, rows } = this.#meter.charge(Date.now())
+		const { limit } = this.#deps.budget
+		return {
+			lastSuccessAt: state.lastSuccessAt,
+			lastAttemptAt: state.lastAttemptAt,
+			lastOutcome: state.lastOutcome,
+			lastError: state.lastError,
+			consecutiveFailures: state.consecutiveFailures,
+			interruptedRuns: state.interruptedRuns,
+			running: state.runningSince === null ? null : { since: state.runningSince, trigger: state.runningTrigger ?? 'alarm' },
+			nextSyncAt: state.nextSyncAt,
+			newestMessageAt: state.newestMessageAt,
+			intervalMinutes: this.#deps.interval.ms / 60_000,
+			budget: { day, rows, limit, left: Math.max(0, limit - rows) },
+			databaseSize: this.#deps.sql.databaseSize,
+		}
+	}
+
+	/** At startup, a `running_since` still set means the run died with the old instance: a deploy or an eviction. Records it. The next alarm follows from `ensureScheduled`. */
+	recover(): void {
+		const state = this.#deps.state.load()
+		if (state.runningSince === null) return
+		const now = Date.now()
+		const next = applyRun(state, { kind: 'interrupted' }, { now, intervalMs: this.#deps.interval.ms, newestMessageAt: null, budget: this.#meter.charge(now) })
+		this.#deps.state.save(next)
+		this.#meter.saved()
+		log(syncLine(this.#deps.account, this.#line({ trigger: state.runningTrigger ?? 'alarm', run: 'interrupted', durationMs: now - state.runningSince, state: next })))
+	}
+
+	/**
+	 * Makes the alarm match the stored state: a paired account has one at `next_sync_at`, any other account none. Idempotent, and it writes only
+	 * when the alarm differs. It never throws; a failure is an `alarm` line. A run in flight sets the next alarm itself when it ends.
+	 */
+	async ensureScheduled(): Promise<void> {
+		if (this.#active) return
+		const startedAt = Date.now()
+		try {
+			const { sql, state: store, session, interval } = this.#deps
+			const state = store.load()
+			const alarm = await sql.getAlarm()
+			if (session.state.kind !== 'paired') {
+				if (state.nextSyncAt !== null) store.save({ ...state, nextSyncAt: null })
+				if (alarm !== null) await sql.deleteAlarm()
+				return
+			}
+			const due = state.nextSyncAt ?? startedAt + interval.ms
+			if (state.nextSyncAt === null) store.save({ ...state, nextSyncAt: due })
+			if (alarm !== due) await sql.setAlarm(due)
+		} catch (err) {
+			log(alarmLine(this.#deps.account, { step: 'schedule', durationMs: Date.now() - startedAt, error: { code: 'internal', message: describeError(err) } }))
+		}
+	}
+
+	/** When the stored state says the next alarm is due. */
+	nextSyncAt(): number | null {
+		return this.#deps.state.load().nextSyncAt
+	}
+
+	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, firstFailure }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; firstFailure?: string | null }): SyncLogged {
+		const { budget, interval } = this.#deps
+		return {
+			trigger,
+			run,
+			durationMs,
+			...(ended ? { ended } : {}),
+			error: state.lastError ?? undefined,
+			...(firstFailure ? { firstFailure } : {}),
+			counters,
+			consecutiveFailures: state.consecutiveFailures,
+			budgetRows: state.budgetRows,
+			budgetLimit: budget.limit,
+			...(budget.fallback ? { budgetFallback: true as const } : {}),
+			...(interval.fallback ? { intervalFallback: true as const } : {}),
+		}
+	}
+
+	async #execute(run: Active): Promise<SyncReport> {
+		try {
+			const end = await this.#drive(run)
+			return await this.#finish(run, end)
+		} catch (err) {
+			return this.#crashed(run, err)
+		}
+	}
+
+	async #drive(run: Active): Promise<RunEnd> {
+		const { session, state: store, budget } = this.#deps
+		const kind = session.state.kind
+		if (kind !== 'paired') return { kind: 'skipped', code: 'conflict', message: NOT_PAIRED[kind] }
+		const { rows } = this.#meter.charge(run.startedAt)
+		const left = budget.limit - rows
+		if (left < RESERVE_ROWS) return { kind: 'skipped', code: 'budget', message: `${Math.max(0, left)} of today's ${budget.limit} budget rows are left, under the reserve of ${RESERVE_ROWS}` }
+
+		run.state = startRun(run.state, run.trigger, run.startedAt)
+		store.save(run.state)
+		const opened = await session.openForRun(run.trigger)
+		if (!opened) return run.ended ? externalEnd(run.ended) : { kind: 'failed', code: 'upstream', message: 'could not connect' }
+		run.intake ??= this.#intake // a connection that was already open has its intake from before the run
+		if (run.ended) return externalEnd(run.ended) // it closed between opening and this line
+		run.phase = advance(run.phase, 'opened')
+		this.#evaluate()
+		return run.done.promise
+	}
+
+	/** Looks at the signals and either ends the run or sets the one timer that looks again. Called on every map, on the flag, and by that timer. */
+	#evaluate(): void {
+		const run = this.#active
+		if (!run) return // a socket nobody is syncing on, a status check's for one, still stores what it receives
+		try {
+			this.#look(run)
+		} catch (err) {
+			const message = describeError(err) // a timer that threw would leave the socket open and the object billed
+			this.#end(run, { kind: 'failed', code: 'internal', message }, { ending: 'failed', message })
+		}
+	}
+
+	#look(run: Active): void {
+		const intake = run.intake
+		if (!intake || run.phase === 'ending' || run.phase === 'connecting') return
+		clearTimeout(run.timer)
+		run.timer = undefined
+		const now = Date.now()
+		if (intake.flagAt !== null) run.phase = advance(run.phase, 'flag')
+		const buffering = intake.buffering
+		if (buffering) intake.activityAt = now
+		const { day, rows } = this.#meter.charge(now)
+		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) {
+			run.state = { ...run.state, budgetDay: day, budgetRows: rows }
+			this.#deps.state.save(run.state)
+			this.#meter.saved()
+		}
+		const verdict = judge(run.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
+		if (verdict.done) return this.#end(run, { kind: verdict.stop }, { ending: verdict.stop, message: STOP_MESSAGE[verdict.stop] })
+		run.timer = setTimeout(() => this.#evaluate(), Math.max(0, verdict.recheckAt - now))
+	}
+
+	/** Decides the run's end. A stop from the inside also closes the socket, which releases the buffer into ingest first. */
+	#end(run: Active, end: RunEnd, close?: { ending: RunStop | 'failed'; message: string }): void {
+		run.phase = advance(run.phase, 'stop')
+		clearTimeout(run.timer)
+		run.timer = undefined
+		if (close) this.#deps.session.concludeRun(close.ending, close.message)
+		run.done.resolve(end)
+	}
+
+	async #finish(run: Active, end: RunEnd): Promise<SyncReport> {
+		const { state: store, interval } = this.#deps
+		const now = Date.now()
+		const totals = run.intake?.totals
+		const rowsWritten = rowsOf(this.#deps.sql) - run.rowsStart
+		const safe = 'message' in end ? { ...end, message: redact(end.message) } : end
+		const next = applyRun(store.load(), safe, { now, intervalMs: interval.ms, newestMessageAt: totals?.newestMessageAt ?? null, budget: this.#meter.charge(now) })
+		store.save(next)
+		this.#meter.saved()
+		const counters = totals ? countersOf(totals, rowsWritten) : { ...EMPTY_COUNTERS, rowsWritten }
+		const durationMs = now - run.startedAt
+		const stopped = end.kind === 'drained' || end.kind === 'deadline' || end.kind === 'budget' ? end.kind : undefined // ended by its own rule
+		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended: stopped, firstFailure: totals?.firstFailure })))
+		this.#active = undefined // before the schedule is set, which a run in flight leaves to itself
+		await this.ensureScheduled()
+		if (end.kind === 'drained' || end.kind === 'deadline' || end.kind === 'budget') {
+			const { lastSuccessAt, nextSyncAt } = next
+			return { ok: true, result: { ...counters, outcome: end.kind === 'drained' ? 'ok' : 'partial', trigger: run.trigger, joined: false, startedAt: run.startedAt, durationMs, ended: end.kind, historyStopped: totals?.historyStopped ?? null, firstFailure: totals?.firstFailure ?? null, newestMessageAt: totals?.newestMessageAt ?? null, lastSuccessAt, nextSyncAt } }
+		}
+		return { ok: false, failure: failureOf(end, now) }
+	}
+
+	/** A throw out of the run's own code (a failed write, for one). The run still ends: it records what it can, closes nothing twice, and leaves the next alarm set. */
+	async #crashed(run: Active, err: unknown): Promise<SyncReport> {
+		clearTimeout(run.timer)
+		const message = describeError(err)
+		const now = Date.now()
+		let state = run.state
+		try {
+			state = applyRun(this.#deps.state.load(), { kind: 'failed', code: 'internal', message: redact(message) }, { now, intervalMs: this.#deps.interval.ms, newestMessageAt: null, budget: this.#meter.charge(now) })
+			this.#deps.state.save(state)
+		} catch {} // the state may be what failed; the line below still says so
+		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: 'failed', durationMs: now - run.startedAt, state: { ...state, lastError: { code: 'internal', message } } })))
+		this.#active = undefined
+		await this.ensureScheduled()
+		return { ok: false, failure: { code: 'internal', message } }
+	}
+}
+
+/** The command failure a run that did not end by its own rule becomes. */
+function failureOf(end: Exclude<RunEnd, { kind: 'drained' | 'deadline' | 'budget' }>, now: number): SyncFailure {
+	switch (end.kind) {
+		case 'failed':
+			return { code: end.code, message: end.message }
+		case 'revoked':
+			return { code: 'upstream', message: `WhatsApp logged this device out, so the session is revoked: ${end.message}` }
+		case 'cancelled':
+			return { code: 'conflict', message: end.message }
+		case 'skipped':
+			return end.code === 'budget' ? { code: 'budget', message: end.message, retryAfterSeconds: secondsToReset(now) } : { code: 'conflict', message: end.message }
+	}
+}

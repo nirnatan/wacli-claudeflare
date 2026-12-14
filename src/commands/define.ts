@@ -2,13 +2,16 @@ import * as v from 'valibot'
 import type { Session } from '../wa/session'
 import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
+import type { SyncPort } from '../wa/sync'
 
 export class CommandError extends Error {
-	readonly code: 'params' | 'forbidden'
+	readonly code: 'params' | 'forbidden' | 'budget'
+	readonly retryAfterSeconds: number | undefined // for `budget`: seconds until the day's allowance resets
 
-	constructor(code: CommandError['code'], message: string) {
+	constructor(code: CommandError['code'], message: string, retryAfterSeconds?: number) {
 		super(message)
 		this.code = code
+		this.retryAfterSeconds = retryAfterSeconds
 	}
 }
 
@@ -36,6 +39,7 @@ const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch'
 export interface CommandContext {
 	readonly session: Session
 	readonly mode: ServiceMode
+	readonly sync: SyncPort
 }
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
@@ -44,6 +48,7 @@ export interface CommandFailure {
 	ok: false
 	code: CommandFailureCode
 	error: string
+	retryAfterSeconds?: number // `budget` only
 }
 
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {

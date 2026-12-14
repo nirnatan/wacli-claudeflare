@@ -4,14 +4,19 @@ import type { SessionErrorCode } from './wa/errors'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import type { PairingEnded, SessionReport } from './wa/session'
+import type { SyncCounters } from './wa/sync'
+import type { RunStop } from './wa/sync-run'
+import type { SyncErrorCode, SyncOutcome, SyncTrigger } from './wa/sync-state'
 
 /** The failure codes each kind can carry. A new kind or code fails to compile until `LEVEL` classifies it. */
 interface FailureCodes {
 	command: CommandFailureCode
-	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled'>
+	connect: Exclude<ConnectEnding, 'loggedOut' | 'cancelled' | 'drained'>
 	pairing: SessionErrorCode
 	pairingKey: 'failed'
 	protobuf: 'failed'
+	sync: SyncErrorCode | 'deadline' | 'ingest'
+	alarm: 'internal'
 	unexpected: 'internal'
 	dependency: 'console'
 }
@@ -21,11 +26,13 @@ export type Surface = 'api' | 'page'
 
 /** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
 const LEVEL = {
-	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
-	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
+	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', budget: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
+	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error', deadline: 'warn', budget: 'warn' }, // a sync that does not drain, or spends the day's budget, is not an outage
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
 	pairingKey: { failed: 'error' },
 	protobuf: { failed: 'error' },
+	sync: { conflict: 'warn', budget: 'warn', deadline: 'warn', upstream: 'error', timeout: 'error', revoked: 'error', interrupted: 'error', internal: 'error', ingest: 'error' }, // a stored failure of ingest is a programming error or malformed input
+	alarm: { internal: 'error' },
 	unexpected: { internal: 'error' },
 	dependency: { console: 'warn' }, // the service cannot tell a dependency's noise from its failure, so it never counts as an outage
 } as const satisfies { [K in keyof FailureCodes]: Record<FailureCodes[K], Level> }
@@ -36,6 +43,8 @@ interface Fields {
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	protobuf: { account: string }
+	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true } & SyncCounters
+	alarm: { account: string; step: 'fire' | 'schedule'; durationMs: number; lateMs?: number }
 	unexpected: { surface: Surface }
 	dependency: { method: Level }
 }
@@ -65,6 +74,7 @@ function connectFailure({ ending, openedBy, openMs }: ConnectionEnded): FailureC
 	switch (ending) {
 		case 'loggedOut':
 		case 'cancelled':
+		case 'drained':
 			return undefined
 		case 'closed':
 			return openMs === undefined ? ending : undefined
@@ -74,6 +84,8 @@ function connectFailure({ ending, openedBy, openMs }: ConnectionEnded): FailureC
 		case 'unlinkFailed':
 		case 'failed':
 		case 'timeout':
+		case 'deadline':
+		case 'budget':
 			return ending
 	}
 }
@@ -104,6 +116,59 @@ export const protobufLine = (account: string, check: ProtobufCheck): LogLine => 
 	kind: 'protobuf',
 	account,
 	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
+})
+
+/** What a run reports to its log line: its state after it, and what it counted. */
+export interface SyncLogged {
+	trigger: SyncTrigger
+	run: SyncOutcome
+	durationMs: number
+	ended?: RunStop
+	error?: { code: SyncErrorCode; message: string } // why the run did not end ok, as `sync_state` records it
+	firstFailure?: string // the first message ingest could not store, redacted by `log`
+	counters: SyncCounters
+	consecutiveFailures: number
+	budgetRows: number
+	budgetLimit: number
+	budgetFallback?: true
+	intervalFallback?: true
+}
+
+/** The one failure a run line carries. A run-level error comes first, then a failure of ingest, then the budget, then a run that never drained. */
+function syncFailure({ run, error, firstFailure, counters }: SyncLogged): Failure<FailureCodes['sync']> | undefined {
+	if (error && error.code !== 'budget') return error
+	if (counters.failures > 0) return { code: 'ingest', message: firstFailure ?? 'an event could not be stored' }
+	if (error) return error
+	return run === 'partial' ? { code: 'deadline', message: 'the run hit its deadline before the queue drained' } : undefined
+}
+
+export const syncLine = (account: string, logged: SyncLogged): LogLine => {
+	const { trigger, run, durationMs, ended, counters, consecutiveFailures, budgetRows, budgetLimit, budgetFallback, intervalFallback } = logged
+	return {
+		kind: 'sync',
+		trigger,
+		account,
+		run,
+		durationMs,
+		...(ended ? { ended } : {}),
+		...counters,
+		consecutiveFailures,
+		budgetRows,
+		budgetLimit,
+		...(budgetFallback ? { budgetFallback } : {}),
+		...(intervalFallback ? { intervalFallback } : {}),
+		...outcome(syncFailure(logged)),
+	}
+}
+
+/** An alarm that fired, or a failure to set the next one. A fired alarm's run has its own `sync` line. */
+export const alarmLine = (account: string, { step, durationMs, lateMs, error }: { step: 'fire' | 'schedule'; durationMs: number; lateMs?: number; error?: Failure<'internal'> }): LogLine => ({
+	kind: 'alarm',
+	account,
+	step,
+	durationMs,
+	...(lateMs === undefined ? {} : { lateMs }),
+	...outcome(error),
 })
 
 /** An error nothing expected, caught where a request enters: the gateway for the API, `handleUi` for the pages. A command that fails is the `command` line. */
@@ -153,6 +218,10 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.pairingKey[line.error.code]
 		case 'protobuf':
 			return LEVEL.protobuf[line.error.code]
+		case 'sync':
+			return LEVEL.sync[line.error.code]
+		case 'alarm':
+			return LEVEL.alarm[line.error.code]
 		case 'unexpected':
 			return LEVEL.unexpected[line.error.code]
 		case 'dependency':

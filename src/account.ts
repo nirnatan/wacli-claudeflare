@@ -5,7 +5,7 @@ import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
-import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
+import { alarmLine, commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
@@ -20,6 +20,10 @@ import { checkProtobufLongString } from './wa/protobuf-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
+import { SyncRunner } from './wa/sync'
+import { syncInterval } from './wa/sync-interval'
+import { SyncStateStore } from './wa/sync-state'
+import { rowsBudget } from './wa/budget'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
@@ -29,6 +33,8 @@ const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed'
 
 export class Account extends DurableObject<Env> implements CommandContext {
 	readonly session: Session
+	readonly sync: SyncRunner
+	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 	readonly mode: ServiceMode
 	readonly #account: string // set by getByName, which every caller uses; test/log.test.ts proves it
@@ -40,7 +46,31 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		this.#account = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)
 		ensureStoreSchema(sql)
-		this.session = new Session(new AuthStore(sql), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
+		const write = sessionLog(this.#account)
+		this.session = new Session(
+			new AuthStore(sql),
+			(auth, signal) => this.createSocket(auth, signal),
+			(report) => {
+				write(report)
+				if (report.type === 'ended') this.sync.connectionEnded(report)
+			},
+			(socket, context) => this.sync.attach(socket, context), // every socket stores what it receives, whoever opened it
+		)
+		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
+		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
+		this.ready = ctx.blockConcurrencyWhile(async () => {
+			this.sync.recover() // a run the last instance did not finish
+			await this.sync.ensureScheduled()
+		})
+	}
+
+	/** The scheduled sync. It writes its own `alarm` line, and the run writes a `sync` line. A thrown alarm is retried up to 6 times, so nothing here throws. */
+	async alarm(): Promise<void> {
+		const startedAt = Date.now()
+		const due = this.sync.nextSyncAt()
+		const report = await this.sync.run('alarm')
+		const error = report.ok || report.failure.code !== 'internal' ? undefined : { code: 'internal' as const, message: report.failure.message }
+		log(alarmLine(this.#account, { step: 'fire', durationMs: Date.now() - startedAt, ...(due === null ? {} : { lateMs: Math.max(0, startedAt - due) }), error }))
 	}
 
 	async handshake(): Promise<HandshakeReport> {
@@ -62,8 +92,10 @@ export class Account extends DurableObject<Env> implements CommandContext {
 			const value: CommandOutput<N> = await commandNamed(name).execute(this, params)
 			result = { ok: true, value }
 		} catch (err) {
-			if (err instanceof CommandError || err instanceof SessionError) result = { ok: false, code: err.code, error: err.message }
-			else {
+			if (err instanceof CommandError || err instanceof SessionError) {
+				const retryAfterSeconds = err instanceof CommandError ? err.retryAfterSeconds : undefined
+				result = { ok: false, code: err.code, error: err.message, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
+			} else {
 				result = { ok: false, code: 'internal', error: 'internal error' }
 				cause = describeError(err)
 			}
