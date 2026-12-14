@@ -30,13 +30,16 @@ const cut = (text: string, start: number, end: number): string => {
 
 export const clip = (text: string, length: number): string => (text.length <= length ? text : `${cut(text, 0, length)}…`)
 
-/** Where the first of the words sits in the text, as the middle of that word; null when none is found. */
+const TOKEN = /[\p{L}\p{N}\p{Co}\p{M}]+/gu // a word as FTS5's unicode61 tokenizer reads it: a combining mark belongs to its letter
+
+/** A word as `remove_diacritics 2` compares it: lower case, and a Latin letter without its accents; other scripts keep their marks, as the index does. */
+const fold = (word: string): string => word.replace(/\p{Script=Latin}[\u0300-\u036f]*/gu, (letter) => letter.normalize('NFD').replace(/[\u0300-\u036f]/g, '')).toLowerCase()
+
+/** The middle of the first word in the text that the index would match to one of the words, in the text's own positions; null when none is. */
 function middleOfFirst(text: string, words: readonly string[]): number | null {
-	const lower = text.toLowerCase()
-	if (lower.length !== text.length) return null // the positions only line up when lowercasing kept the length
-	const found = words.map((word) => ({ at: lower.indexOf(word.toLowerCase()), length: word.length })).filter(({ at }) => at >= 0)
-	const first = found.sort((a, b) => a.at - b.at)[0]
-	return first ? first.at + Math.floor(first.length / 2) : null
+	const wanted = new Set(words.map(fold))
+	for (const { 0: token, index } of text.matchAll(TOKEN)) if (wanted.has(fold(token))) return index + Math.floor(token.length / 2)
+	return null
 }
 
 /**
@@ -53,7 +56,7 @@ export function cutText(text: string | null, words: readonly string[] | null): {
 }
 
 /** The tokens of the query as FTS5 sees them, without punctuation, for finding the match in a text. */
-export const wordsOf = (query: string): string[] => queryWords(query).flatMap((word) => [...word.matchAll(/[\p{L}\p{N}]+/gu)].map(([token]) => token))
+export const wordsOf = (query: string): string[] => queryWords(query).flatMap((word) => [...word.matchAll(TOKEN)].map(([token]) => token))
 
 /** A view leaves out what the store does not know: `undefined` is dropped from the JSON body, so absent means none. */
 const given = <T>(value: T | null): T | undefined => value ?? undefined

@@ -349,6 +349,19 @@ describe('POST /messages/search', () => {
 		expect(whole.item).not.toHaveProperty('isExcerpt')
 	})
 
+	it('centres an excerpt on the word the index matched, not on letters inside another word', async () => {
+		const account = 'read-search-excerpt'
+		const text = `This starts the café talk. ${'The trip needs a plan before anyone books. '.repeat(80)}The needle is here, at the cafe. ${'Then we all go home. '.repeat(120)}`
+		await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			insertMessage(sql, { chatId: ensureChat(sql, [BOB], 1).row.id, waId: 'EXCERPT', fromMe: false, ts: T as EpochMs, kind: 'text', text, source: 'live' })
+		})
+		for (const query of ['is needle', 'NEEDLE']) {
+			const [hit] = (await json(await post(account, '/messages/search', { query }))).items
+			expect(hit.text).toMatch(/^….*The needle is here.*…$/s)
+		}
+	})
+
 	it('reads words and never FTS5 syntax', async () => {
 		for (const query of ['"', 'picnic OR NEAR(', 'text:picnic', '* -', '^picnic', "'; DROP TABLE messages; --", 'chat_id:1']) {
 			const res = await post(ACCOUNT, '/messages/search', { query })

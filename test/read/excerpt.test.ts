@@ -72,18 +72,40 @@ describe('cutText in a search', () => {
 		expect(cutText(text, ['absent'])).toEqual({ text: `${text.slice(0, TEXT_BOUND)}…`, isExcerpt: true })
 	})
 
-	it('starts at the beginning when lowercasing changed the length, since the positions would not line up', () => {
-		const text = `İ${filler(3_000)}needle`
-		expect('İ'.toLowerCase().length).toBe(2)
-		expect(cutText(text, ['needle']).text?.startsWith('İ')).toBe(true)
+	/** Where the middle of `word` sits in the cut, against the middle of the window: within one character when the cut is centred on it. */
+	const offCentre = (cut: string | undefined, word: string) => Math.abs((cut?.indexOf(word) ?? -1) + Math.floor(word.length / 2) - (1 + TEXT_BOUND / 2))
+
+	it.each([
+		['a word that is part of a longer one at the start', `This ${filler(3_000)} needle is ${filler(3_000)}`, ['is', 'needle'], ' needle is '],
+		['a word inside another word', `start ${filler(3_000)} art ${filler(3_000)}`, ['art'], ' art '],
+		['a word written with an accent the index ignores', `${filler(3_000)} café ${filler(3_000)}`, ['cafe'], ' café '],
+		['a word whose accent is a separate mark', `${filler(3_000)} cafe\u0301 ${filler(3_000)}`, ['CAFÉ'], ' cafe\u0301 '],
+		['a capital whose lower case is longer, before the match', `${'İ '.repeat(800)}${filler(2_000)} needle ${filler(3_000)}`, ['needle'], ' needle '],
+		['a Hebrew word that also ends a longer one', `המחט ${'שלום עולם '.repeat(300)} מחט ${'שלום עולם '.repeat(300)}`, ['מחט'], ' מחט '],
+	])('centres on the whole word as the index matched it, not %s', (_what, text, words, word) => {
+		const { text: cut, isExcerpt } = cutText(text, words)
+		expect(isExcerpt).toBe(true)
+		expect(cut).toContain(word)
+		expect(offCentre(cut, word)).toBeLessThanOrEqual(1)
+	})
+
+	it('centres on a match far beyond the first window', () => {
+		const text = `${filler(5_000)} needle ${filler(5_000)}`
+		const { text: cut } = cutText(text, ['needle'])
+		expect(offCentre(cut, ' needle ')).toBeLessThanOrEqual(1)
+	})
+
+	it('folds a Latin letter as the index does, and leaves the marks of other scripts alone', () => {
+		expect(cutText(`${filler(3_000)} İstanbul ${filler(3_000)}`, ['istanbul']).text).toContain('İstanbul')
+		expect(cutText(`${filler(3_000)} ά ${filler(3_000)}`, ['α']).text?.startsWith('lorem')).toBe(true) // the index keeps a Greek accent, so α never matched ά
 	})
 
 	it.each([
 		[0, ''],
 		[1, ''],
-		[0, 'x'],
-		[1, 'x'],
-		[0, 'xx'],
+		[0, '!'],
+		[1, '!'],
+		[0, '!!'], // punctuation, so the word stays a word of its own
 	])('does not split a surrogate pair at either end, whatever its alignment (%i characters of lead, %j before the word)', (lead, gap) => {
 		const text = `${'x'.repeat(lead)}${'😀'.repeat(1_200)}${gap}needle${'😀'.repeat(1_200)}`
 		const { text: cut } = cutText(text, ['needle'])
@@ -100,6 +122,7 @@ describe('cutText in a search', () => {
 describe('wordsOf', () => {
 	it('reads the words FTS5 reads, without their punctuation', () => {
 		expect(wordsOf('"hello," (world) -- !!!')).toEqual(['hello', 'world'])
+		expect(wordsOf('cafe\u0301 e-mail')).toEqual(['cafe\u0301', 'e', 'mail']) // a combining mark is part of its word
 		expect(wordsOf('')).toEqual([])
 	})
 })
