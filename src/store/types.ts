@@ -81,6 +81,7 @@ export interface NewMessage {
 	mediaSize?: number | null
 	mediaName?: string | null
 	status?: MessageStatus | null
+	editedAt?: EpochMs | null
 	source: MessageSource
 	raw?: Uint8Array | null
 }

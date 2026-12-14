@@ -1,6 +1,8 @@
-import { initAuthCreds, proto } from 'baileys'
+import { addTransactionCapability, initAuthCreds, proto } from 'baileys'
+import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
 import { describe, expect, it } from 'vitest'
-import { AuthStore } from '../src/wa/auth-store'
+import { AuthStore, storedOtherForm } from '../src/wa/auth-store'
+import { silentLogger } from '../src/wa/socket-options'
 import type { SessionState } from '../src/wa/session-state'
 import { withStore } from './helpers'
 
@@ -170,5 +172,30 @@ describe('counted rows', () => {
 			store.reset({ kind: 'unpaired' }, 'forced')
 			expect(written() - mark).toBe(5) // one creds row, three keys and the state row: deletes count too
 			expect(sql.counts.read).toBeGreaterThan(0)
+		}))
+})
+
+describe('storedOtherForm', () => {
+	const PN = '15550001111@s.whatsapp.net'
+	const LID = '24680135792468@lid'
+
+	it('reads both forms of a mapping that Baileys\' own LIDMappingStore wrote through this store, as Baileys reads it, in one row each', () =>
+		withStore(async (store, sql) => {
+			const mappings = new LIDMappingStore(addTransactionCapability(store.keys, silentLogger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }), silentLogger)
+			await mappings.storeLIDPNMappings([{ lid: '24680135792468:3@lid', pn: '15550001111:3@s.whatsapp.net' }])
+			expect(sql.all("SELECT id, value FROM signal_keys WHERE type = 'lid-mapping' ORDER BY id")).toEqual([
+				{ id: '15550001111', value: '"24680135792468"' },
+				{ id: '24680135792468_reverse', value: '"15550001111"' },
+			]) // the layout this reader depends on
+			expect(await mappings.getPNForLID(LID)).toBe('15550001111:0@s.whatsapp.net')
+			const before = sql.counts.read
+			expect([storedOtherForm(sql, LID), storedOtherForm(sql, `${LID.split('@')[0]}:7@lid`), storedOtherForm(sql, PN)]).toEqual([PN, PN, LID])
+			expect(sql.counts.read - before).toBe(3)
+		}))
+
+	it('is null for an unknown JID, a group, a JID that does not parse, and a value that is not a user', () =>
+		withStore(async (store, sql) => {
+			await store.keys.set({ 'lid-mapping': { '15550002222': 7 as never, '97531246809753_reverse': '' } })
+			expect(['15550009999@s.whatsapp.net', '120363000000000001@g.us', 'not a jid', '15550002222@s.whatsapp.net', '97531246809753@lid'].map((jid) => storedOtherForm(sql, jid))).toEqual([null, null, null, null, null])
 		}))
 })

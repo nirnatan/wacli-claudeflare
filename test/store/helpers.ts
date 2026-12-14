@@ -5,14 +5,16 @@ import { Sql } from '../../src/db/sql'
 import type { RowCounts } from '../../src/db/sql'
 import { ensureChat } from '../../src/store/chats'
 import { ensureStoreSchema } from '../../src/store/schema'
+import { AuthStore } from '../../src/wa/auth-store'
 import type { ChatId, EpochMs, NewMessage } from '../../src/store/types'
 
 /** Runs the body inside a fresh account object with the store's tables in place and every statement counted. */
-export const withStore = <T>(body: (sql: Sql, storage: DurableObjectStorage) => T | Promise<T>): Promise<T> =>
+export const withStore = <T>(body: (sql: Sql, storage: DurableObjectStorage, auth: AuthStore) => T | Promise<T>): Promise<T> =>
 	runInDurableObject(env.ACCOUNT.getByName(`store-${crypto.randomUUID()}`), (_instance, state) => {
 		const sql = new Sql(state.storage)
+		const auth = new AuthStore(sql) // the account's tables, as the Account constructor makes them: ingest reads the LID mappings Baileys stores there
 		ensureStoreSchema(sql)
-		return body(sql, state.storage)
+		return body(sql, state.storage, auth)
 	})
 
 /** The rows a body reads and writes, as the cursors count them, without the FTS5 allowance. */

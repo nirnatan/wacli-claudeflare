@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addUnread, ensureChat, fillChatJids, findChat, getChat, listChats, normalizeJids, updateChat } from '../../src/store/chats'
+import { ensureChat, fillChatJids, findChat, getChat, listChats, normalizeJids, updateChat } from '../../src/store/chats'
 import { chatCursor } from '../../src/store/ids'
 import type { ChatId, GroupMeta } from '../../src/store/types'
 import { rowsOf, withStore } from './helpers'
@@ -279,29 +279,25 @@ describe('fillChatJids', () => {
 		}))
 })
 
-describe('addUnread', () => {
-	it('adds and subtracts in one statement, floors at 0, and writes nothing when the count stays', () =>
+describe('updateChat with an unread count', () => {
+	it('sets the count in the one update, floors it at 0, and writes nothing when it stays', () =>
 		withStore((sql) => {
 			const chat = ensureChat(sql, [PN], 1).row.id
-			const up = rowsOf(sql, () => addUnread(sql, chat, 3, 2))
-			expect(up.value).toBe(true)
+			const up = rowsOf(sql, () => updateChat(sql, chat, { unreadCount: 3 }, 2))
 			expect(up.written).toBe(1)
 			expect(getChat(sql, chat)).toMatchObject({ unreadCount: 3, updatedAt: 2 })
-			expect(addUnread(sql, chat, -1, 3)).toBe(true)
-			expect(getChat(sql, chat)?.unreadCount).toBe(2)
-			expect(addUnread(sql, chat, -5, 4)).toBe(true)
+			updateChat(sql, chat, { unreadCount: -5 }, 4)
 			expect(getChat(sql, chat)).toMatchObject({ unreadCount: 0, updatedAt: 4 })
-			const floor = rowsOf(sql, () => [addUnread(sql, chat, -1, 5), addUnread(sql, chat, 0, 5)])
-			expect(floor.value).toEqual([false, false])
+			const floor = rowsOf(sql, () => [updateChat(sql, chat, { unreadCount: -1 }, 5), updateChat(sql, chat, { unreadCount: 0 }, 5)])
 			expect(floor.written).toBe(0)
 			expect(getChat(sql, chat)?.updatedAt).toBe(4)
 			expect(sql.all('SELECT typeof(unread_count) AS t FROM chats')).toEqual([{ t: 'integer' }])
 		}))
 
-	it('changes nothing for a chat that does not exist, and refuses a delta that is not a whole number', () =>
+	it('refuses a count that is not a whole number', () =>
 		withStore((sql) => {
-			expect(addUnread(sql, 42 as ChatId, 1, 1)).toBe(false)
 			const chat = ensureChat(sql, [PN], 1).row.id
-			for (const delta of [0.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => addUnread(sql, chat, delta, 1)).toThrow(RangeError)
+			for (const count of [0.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => updateChat(sql, chat, { unreadCount: count }, 1)).toThrow(RangeError)
+			expect(updateChat(sql, 42 as ChatId, { unreadCount: 1 }, 1)).toBeNull()
 		}))
 })

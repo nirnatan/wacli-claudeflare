@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ms } from './helpers'
 import { proto } from 'baileys'
-import { chatCursor, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
+import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
 import type { ChatId, MessageId } from '../../src/store/types'
 
 const chat = (n: number) => n as ChatId
@@ -24,10 +24,25 @@ describe('opaque ids', () => {
 	})
 })
 
+const RECEIVED = 1_765_584_100_000 // a time just after the messages below
+
 describe('waTimestampMs', () => {
 	it('turns Baileys\' seconds, a number or a Long, into milliseconds', () => {
-		expect(waTimestampMs(1_765_584_000, 0)).toBe(1_765_584_000_000)
-		expect(waTimestampMs(proto.WebMessageInfo.fromObject({ messageTimestamp: '1765584000' }).messageTimestamp, 0)).toBe(1_765_584_000_000)
+		expect(waTimestampMs(1_765_584_000, RECEIVED)).toBe(1_765_584_000_000)
+		expect(waTimestampMs(proto.WebMessageInfo.fromObject({ messageTimestamp: '1765584000' }).messageTimestamp, RECEIVED)).toBe(1_765_584_000_000)
+	})
+
+	it('reads a plain { low, high, unsigned } object, which has no toNumber of its own', () => {
+		expect(waTimestampMs({ low: 1_765_584_000, high: 0, unsigned: false } as never, RECEIVED)).toBe(1_765_584_000_000)
+		expect(waTimestampMs({ low: -5, high: -1, unsigned: false } as never, 77)).toBe(77) // a negative time is no time
+	})
+
+	it('cuts a time in the future back to the receive time plus the margin, so it cannot sort first for good', () => {
+		const receivedAt = RECEIVED
+		expect(waTimestampMs(1_765_584_000_000, receivedAt)).toBe(receivedAt + FUTURE_MARGIN_MS) // milliseconds read as seconds: the year 55840
+		expect(waTimestampMs(Number.POSITIVE_INFINITY, receivedAt)).toBe(receivedAt + FUTURE_MARGIN_MS)
+		expect(waTimestampMs(proto.WebMessageInfo.fromObject({ messageTimestamp: '1765584000000' }).messageTimestamp, receivedAt)).toBe(receivedAt + FUTURE_MARGIN_MS)
+		expect(waTimestampMs(1_765_584_000 + 600, receivedAt)).toBe(1_765_584_600_000) // ten minutes ahead is inside the margin
 	})
 
 	it('uses the receive time when the message carries no time', () => {
