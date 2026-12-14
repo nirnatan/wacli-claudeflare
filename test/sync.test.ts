@@ -81,7 +81,7 @@ describe('a run that drains', () => {
 			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
 		}))
 
-	it('waits for a buffered function that is still working after the flag, and stores what it emits', () =>
+	it('stores what a buffered function still working after the flag emits within the quiet time', () =>
 		inAccount('sync-buffered-work', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
@@ -89,29 +89,66 @@ describe('a run that drains', () => {
 			await settle(10)
 			const gate = Promise.withResolvers<void>()
 			void h.wa.last.bufferedWork(gate.promise, 'messages.upsert', append(message({ id: 'GATED', text: 'emitted after the gate' })))
-			await settle(3_000)
+			await settle(SYNC_TIMING.quietMs - 500)
 			gate.resolve()
-			await settle(3_000)
+			await settle(SYNC_TIMING.quietMs + 300)
 			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
 			expect(stored(h.sql, 'GATED')?.text).toBe('emitted after the gate')
 		}))
 
-	it('does not end while Baileys is buffering, however long it takes', () =>
+	it('cuts a buffered function that runs past the quiet time: after the flag, a tick\'s flush leaves `isBuffering()` false while it works', () =>
+		inAccount('sync-buffered-long', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(10)
+			const gate = Promise.withResolvers<void>()
+			void h.wa.last.bufferedWork(gate.promise, 'messages.upsert', append(message({ id: 'LONG', text: 'emitted too late' })))
+			await settle(SYNC_TIMING.pollMs + SYNC_TIMING.quietMs + 300)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } }) // the limit in PLAN.md, "Built in PR 7a"
+			gate.resolve()
+			await flush()
+			expect(stored(h.sql, 'LONG')).toBeNull()
+		}))
+
+	it('writes what a buffer opened after the flag holds on the next tick, and does not let that buffer hold the run open', () =>
 		inAccount('sync-buffering', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
 			h.wa.last.queueSent()
 			await settle(100)
-			h.wa.last.startQueue() // a message is being decrypted: Baileys buffers, so no map arrives
+			h.wa.last.startQueue()
+			h.wa.last.deliver('messages.upsert', append(message({ id: 'SLOW', text: 'held after the flag' })))
+			await settle(SYNC_TIMING.pollMs)
+			expect(stored(h.sql, 'SLOW')?.text).toBe('held after the flag')
+			expect(h.wa.last.ev.isBuffering()).toBe(false)
+			await settle(SYNC_TIMING.quietMs + 300)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+		}))
+
+	it('drains after a tick that lands between two buffered functions, instead of leaving Baileys buffering to the deadline', () =>
+		inAccount('sync-tick-between', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			socket.queueSent() // the look at the flag sets the next tick at +250 ms
 			let done = false
 			void run.then(() => (done = true))
-			await settle(20_000)
-			expect(done).toBe(false)
-			h.wa.last.deliver('messages.upsert', append(message({ id: 'SLOW', text: 'decrypted at last' })))
-			h.wa.last.ev.flush()
+			await settle(200)
+			void socket.receive(message({ id: 'A', text: 'first' })) // ends at once; Baileys checks its count 100 ms later
+			await flush()
+			await settle(60) // the tick at +250 lands in that gap
+			const gate = Promise.withResolvers<void>()
+			void socket.bufferedWork(gate.promise, 'messages.upsert', append(message({ id: 'B', at: 1, text: 'second' }))) // starts before A's check
+			await flush()
+			await settle(140) // A's check, at +300
+			gate.resolve() // B ends before the next tick
+			await flush()
 			await settle(SYNC_TIMING.quietMs + 300)
 			expect(done).toBe(true)
-			expect(stored(h.sql, 'SLOW')?.text).toBe('decrypted at last')
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+			expect(stored(h.sql, 'A')?.text).toBe('first')
+			expect(stored(h.sql, 'B')?.text).toBe('second')
 		}))
 
 	it('ends at its deadline when the queue never finishes, and still stores what Baileys holds', () =>
