@@ -5,13 +5,16 @@ import type { AuthenticationCreds } from 'baileys'
 import { expect, vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
+import { Sql } from '../src/db/sql'
 import { AuthStore } from '../src/wa/auth-store'
 import type { FakeSocket, FakeWhatsApp } from './fake-whatsapp'
 
-export const withStore = <T>(body: (store: AuthStore, storage: DurableObjectStorage) => T | Promise<T>) =>
-	runInDurableObject(env.ACCOUNT.getByName(`store-${crypto.randomUUID()}`), (_instance, state) =>
-		body(new AuthStore(state.storage), state.storage),
-	)
+/** An auth store on a fresh account's counting `Sql`; the body gets that `Sql` too, so there is one counter, as in the account. */
+export const withStore = <T>(body: (store: AuthStore, sql: Sql) => T | Promise<T>) =>
+	runInDurableObject(env.ACCOUNT.getByName(`store-${crypto.randomUUID()}`), (_instance, state) => {
+		const sql = new Sql(state.storage)
+		return body(new AuthStore(sql), sql)
+	})
 
 interface ApiInit {
 	method?: string
@@ -43,8 +46,11 @@ export const flush = async () => {
 }
 
 /** Writes the account's stored rows, then restarts its object so the next request loads them. */
-export async function seedAccount(name: string, seed: (store: AuthStore, storage: DurableObjectStorage) => void): Promise<void> {
-	await runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => seed(new AuthStore(state.storage), state.storage))
+export async function seedAccount(name: string, seed: (store: AuthStore, sql: Sql) => void): Promise<void> {
+	await runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => {
+		const sql = new Sql(state.storage)
+		seed(new AuthStore(sql), sql)
+	})
 	await abortAllDurableObjects()
 }
 

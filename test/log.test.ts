@@ -199,9 +199,9 @@ describe('command lines through the Worker', () => {
 	})
 
 	it('logs an unexpected throw as an internal error, with the real cause', async () => {
-		await seedAccount('logs-throw', (store, storage) => {
+		await seedAccount('logs-throw', (store, sql) => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
+			sql.run('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
 		const lines = captureLogs()
 		const res = await logout('logs-throw')
@@ -545,9 +545,9 @@ describe('what is never logged', () => {
 		})
 		expect((await startPairing({ method: 'code', phone: SPACED }, 'leak-upstream')).status).toBe(502)
 
-		await seedAccount('leak-throw', (store, storage) => {
+		await seedAccount('leak-throw', (store, sql) => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', SHORT_KEY) // V8 quotes a short input whole
+			sql.run('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', SHORT_KEY) // V8 quotes a short input whole
 		})
 		expect((await logout('leak-throw')).status).toBe(500)
 

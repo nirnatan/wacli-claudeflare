@@ -1,7 +1,7 @@
 import { BufferJSON, proto } from 'baileys'
 import type { AuthenticationCreds, SignalDataTypeMap, SignalKeyStore } from 'baileys'
-import { inList, Sql } from '../db/sql'
-import type { SqlRow } from '../db/sql'
+import { inList } from '../db/sql'
+import type { Sql, SqlRow } from '../db/sql'
 import { decodeState, encodeState, UNPAIRED } from './session-state'
 import type { SessionState } from './session-state'
 
@@ -19,9 +19,8 @@ export class AuthStore {
 	readonly keys: SignalKeyStore
 	readonly #sql: Sql
 
-	/** The account passes its counting `Sql`, so these rows count toward the daily budget; a test may pass plain storage. */
-	constructor(source: Sql | DurableObjectStorage) {
-		const sql = (this.#sql = source instanceof Sql ? source : new Sql(source))
+	constructor(sql: Sql) {
+		this.#sql = sql
 		sql.run(
 			'CREATE TABLE IF NOT EXISTS auth_creds (id INTEGER PRIMARY KEY CHECK (id = 1), creds TEXT NOT NULL, updated_at INTEGER NOT NULL)',
 		)

@@ -514,9 +514,9 @@ describe('command failures render as pages', () => {
 	})
 
 	it('answers 500 without a stack or the cause when the object breaks', async () => {
-		await seedAccount('ui-broken', (store, storage) => {
+		await seedAccount('ui-broken', (store, sql) => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
+			sql.run('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
 		const res = await post('/ui/accounts/ui-broken/connect', await signIn())

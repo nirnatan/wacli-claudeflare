@@ -106,9 +106,9 @@ describe('the auth routes on a paired account', () => {
 	})
 
 	it('answers 500 without leaking the cause when the stored creds are unreadable', async () => {
-		await seedAccount('broken-creds', (store, storage) => {
+		await seedAccount('broken-creds', (store, sql) => {
 			store.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
-			storage.sql.exec('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
+			sql.run('INSERT INTO auth_creds (id, creds, updated_at) VALUES (1, ?, 0)', 'not json')
 		})
 		const logged = captureLogs()
 		const res = await logout('broken-creds')

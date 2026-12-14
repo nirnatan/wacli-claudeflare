@@ -1,6 +1,5 @@
 import { initAuthCreds, proto } from 'baileys'
 import { describe, expect, it } from 'vitest'
-import { Sql } from '../src/db/sql'
 import { AuthStore } from '../src/wa/auth-store'
 import type { SessionState } from '../src/wa/session-state'
 import { withStore } from './helpers'
@@ -21,11 +20,11 @@ describe('creds', () => {
 		}))
 
 	it('keeps one row across saves', () =>
-		withStore((store, storage) => {
+		withStore((store, sql) => {
 			store.saveCreds(initAuthCreds())
 			const second = initAuthCreds()
 			store.saveCreds(second)
-			expect(storage.sql.exec('SELECT COUNT(*) AS n FROM auth_creds').one().n).toBe(1)
+			expect(sql.all('SELECT COUNT(*) AS n FROM auth_creds')).toEqual([{ n: 1 }])
 			expect(store.loadCreds()).toEqual(second)
 		}))
 })
@@ -100,7 +99,7 @@ describe('state and clear', () => {
 		}))
 
 	it('reset() deletes creds and keys and records the next state', () =>
-		withStore(async (store, storage) => {
+		withStore(async (store, sql) => {
 			store.saveCreds(initAuthCreds())
 			await store.keys.set({ session: { a: bytes(1) } })
 			store.saveState({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
@@ -109,7 +108,7 @@ describe('state and clear', () => {
 			expect(await store.keys.get('session', ['a'])).toEqual({})
 			expect(store.loadState()).toEqual({ kind: 'unpaired' })
 			for (const table of ['auth_creds', 'signal_keys']) {
-				expect(storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one().n).toBe(0)
+				expect(sql.all(`SELECT COUNT(*) AS n FROM ${table}`)).toEqual([{ n: 0 }])
 			}
 		}))
 
@@ -142,12 +141,12 @@ describe('state and clear', () => {
 		}))
 
 	it('survives constructing a second store over the same storage', () =>
-		withStore(async (first, storage) => {
+		withStore(async (first, sql) => {
 			const creds = initAuthCreds()
 			first.saveCreds(creds)
 			await first.keys.set({ session: { a: bytes(7) } })
 			first.saveState({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
-			const second = new AuthStore(storage)
+			const second = new AuthStore(sql)
 			expect(second.loadCreds()).toEqual(creds)
 			expect(await second.keys.get('session', ['a'])).toEqual({ a: bytes(7) })
 			expect(second.loadState()).toEqual({ kind: 'paired', jid: 'j@s.whatsapp.net', pairedAt: 1 })
@@ -155,10 +154,8 @@ describe('state and clear', () => {
 })
 
 describe('counted rows', () => {
-	it('counts what the store writes when it shares the account\'s Sql', () =>
-		withStore(async (_store, storage) => {
-			const sql = new Sql(storage)
-			const store = new AuthStore(sql)
+	it('counts what the store writes on the account\'s Sql', () =>
+		withStore(async (store, sql) => {
 			const written = () => sql.counts.written
 			let mark = written()
 			store.saveCreds(initAuthCreds())
