@@ -53,3 +53,34 @@ describe('rows written per text message, 100 in one map', () => {
 		expect(rows).toBe(0)
 	})
 })
+
+// PLAN.md, "Free tier budget": budget rows are what `rowsWritten` reports, the cursors' rows plus 2 for each FTS5 entry.
+describe('budget rows when maps are as Baileys flushes them', () => {
+	const existing = (sql: Sql, chats: string[]) => run(sql, { ...upsert(...chats.map((id, i) => message({ id: `S${i}`, chat: id, text: 'first', pushName: `Name ${i}` }))), 'contacts.update': chats.map((id, i) => ({ id, notify: `Name ${i}` })) })
+
+	it('is 8 a message when each map holds one message, as outside the offline catch-up: 100 maps to 30 existing chats cost 800, 600 of them counted', () =>
+		withStore((sql) => {
+			const chats = senders(30)
+			existing(sql, chats)
+			const before = sql.counts.written
+			let rows = 0
+			for (let i = 0; i < 100; i++) {
+				const chat = chats[i % 30]!
+				rows += run(sql, { ...upsert(message({ id: `L${i}`, chat, at: 100 + i, text: `live message ${i} with some words`, pushName: `Name ${i % 30}` })), 'contacts.update': [{ id: chat, notify: `Name ${i % 30}` }] }).rowsWritten
+			}
+			expect(rows).toBe(800) // 4 for the message, 2 for its FTS5 entry, 2 for its chat's one update
+			expect(sql.counts.written - before).toBe(600)
+		}))
+
+	it('is 705 for one busy map: 100 messages to 30 chats, 5 of them new, with 5 new contacts and 10 changed push names', () =>
+		withStore((sql) => {
+			const chats = senders(30)
+			existing(sql, chats.slice(0, 25))
+			const result = run(sql, {
+				...upsert(...Array.from({ length: 100 }, (_, i) => message({ id: `B${i}`, chat: chats[i % 30], at: 100 + i, text: `busy message ${i} with words` }))),
+				'contacts.update': chats.map((id, i) => ({ id, notify: i < 10 ? `New name ${i}` : `Name ${i}` })),
+			})
+			expect(result.messagesStored).toBe(100)
+			expect(result.rowsWritten).toBe(400 + 200 + 2 * 30 + 4 * 5 + 3 * 5 + 10)
+		}))
+})
