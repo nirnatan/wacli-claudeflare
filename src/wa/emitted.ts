@@ -43,7 +43,7 @@ const note = (seen: Map<string, Emitted>, event: keyof BaileysEventMap, data: un
 }
 
 /**
- * Wraps `ev.emit` so every message, and every edit, Baileys emits is noted as it is emitted. The buffer merges a `messages.update` into a pending
+ * Wraps `ev.emit` so every message, edit and status Baileys emits is noted as it is emitted. The buffer merges a `messages.update` into a pending
  * message with `Object.assign` (`Utils/event-buffer.js` about 425-438), so a receipt's or an edit's `messageTimestamp` replaces the message's own and
  * the last `status` merged replaces a higher one, and it hands over a live message whose key is in the pending history set inside that set (about
  * 414). Every socket layer calls `ev.emit` on this one object, so the wrapper sees each event first. Install it right after `makeWASocket` returns, once per socket.
