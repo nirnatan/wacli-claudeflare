@@ -495,7 +495,7 @@ The inner query reads at most 1,000 matches whatever the word's frequency, and t
 
 ## Sending and the service mode
 
-**Two layers.** Built: `defineCommand` refuses an `outbound` command in read-only mode before it parses parameters (PR 2c). PR 9 adds the second, so a misclassified command still cannot send: `Session` gives any command that needs WhatsApp a narrow `Fetcher` (history and media re-upload requests, `onWhatsApp`), and a `Sender` (`sendMessage`) only to `outbound` commands in `read-send` mode; otherwise it throws `forbidden`. A lint rule allows `import ... from 'baileys'` only under `src/wa/`.
+**Two layers.** Built: `defineCommand` refuses an `outbound` command in read-only mode before it parses parameters (PR 2c). PR 9 adds the second, so a misclassified command still cannot send: `Session` gives any command that needs WhatsApp a narrow `Fetcher` (history and media re-upload requests, `onWhatsApp`), and a `Sender` (`sendMessage`) only to `outbound` commands in `read-send` mode; otherwise it throws `forbidden`. A lint rule allows a value import of `makeWASocket` only under `src/wa/`, so nothing else can build a socket. Baileys' pure helpers (`jidDecode` in `src/ui/views.ts`) stay importable anywhere, as "Baileys first" in `AGENTS.md` asks.
 
 **The first outbound command**, `messages.send`, text only (**proposal**):
 

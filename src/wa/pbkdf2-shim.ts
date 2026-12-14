@@ -2,7 +2,7 @@
 // `subtle` object it captured at load, so this computes that one request as an HMAC chain, which no cap covers.
 
 export const MAX_RUNTIME_ITERATIONS = 100_000
-export const MAX_SHIM_ITERATIONS = 1_000_000 // about 0.8 s of CPU: room for WhatsApp to raise the count, a bound on a mistaken caller
+export const MAX_SHIM_ITERATIONS = 1_000_000 // 5 to 7.5 s of CPU on the edge: room for WhatsApp to raise the count, a bound on a mistaken caller
 const KEY_BITS = 256
 const INSTALLED = Symbol.for('wacli.pbkdf2-shim')
 

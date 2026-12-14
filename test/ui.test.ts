@@ -255,6 +255,7 @@ describe('QR pairing', () => {
 		const wa = new FakeWhatsApp()
 		await useFake(name, wa, (socket) => later(() => socket.offerQr(REAL_QR)))
 		const cookie = await signIn()
+		const startedAt = Date.now()
 
 		const started = await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
 		expect(started.status).toBe(303)
@@ -284,7 +285,9 @@ describe('QR pairing', () => {
 		expect(paired.forms).toContain(`Check connection -> /ui/accounts/${name}/connect`)
 		expect(paired.forms).toContain(`Log out this device -> /ui/accounts/${name}/logout`)
 		expect(paired.text).toContain('+15550001111')
-		expect(paired.text).toContain(`${new Date().toISOString().slice(0, 10)}T`)
+		const since = Date.parse(/since ([\dT:.Z-]+)\./.exec(paired.text)?.[1] ?? '')
+		expect(since).toBeGreaterThanOrEqual(startedAt)
+		expect(since).toBeLessThanOrEqual(Date.now())
 	})
 
 	it('cancels a shown QR and returns to the unpaired page', async () => {
