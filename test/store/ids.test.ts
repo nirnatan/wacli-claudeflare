@@ -11,15 +11,31 @@ describe('opaque ids', () => {
 	it('round-trips a chat and a message id', () => {
 		expect(chatKey(chat(42))).toBe('chat_42')
 		expect(parseChatKey('chat_42')).toBe(42)
-		expect(messageKey(message(1_765_584_000_000_001))).toBe('msg_1765584000000001')
-		expect(parseMessageKey('msg_1765584000000001')).toBe(1_765_584_000_000_001)
+		expect(messageKey(message(1_765_584_000_000_001))).toBe('msg_mnetxydfjoz')
+		expect(parseMessageKey('msg_mnetxydfjoz')).toBe(1_765_584_000_000_001)
+		expect(messageKey(message(1))).toBe('msg_b')
+		expect(messageKey(message(26))).toBe('msg_ba')
+		expect(parseMessageKey('msg_cluyitphillf')).toBe(Number.MAX_SAFE_INTEGER)
+	})
+
+	it('writes no decimal digit in any message key a stored message can have, so no logged path holds a run of 7', () => {
+		const first = messageIdBase(ms(Date.UTC(2009, 0, 1))) // before WhatsApp's first message
+		const last = messageIdBase(ms(Number.MAX_SAFE_INTEGER)) + SECOND_SLOT - 1 // the clamped last second, with its last counter
+		let seed = 1
+		const random = () => (seed = (Math.imul(seed, 48271) >>> 0) % 2_147_483_647) / 2_147_483_647
+		const ids = [first, first + 1, last, last - 1, ...Array.from({ length: 100_000 }, () => first + Math.floor(random() * (last - first)))]
+		for (const id of ids) {
+			const key = messageKey(message(id))
+			expect(key).toMatch(/^msg_[b-z][a-z]{10,11}$/)
+			expect(parseMessageKey(key)).toBe(id)
+		}
 	})
 
 	it.each(['chat_', 'chat_0', 'chat_01', 'chat_-1', 'chat_1.5', 'chat_1e3', 'chat_ 1', 'chat_1 ', 'chat_+1', 'msg_1', 'CHAT_1', '1', '', 'chat_9007199254740993', 'chat_12345678901234567'])('refuses %j as a chat id', (key) => {
 		expect(parseChatKey(key)).toBeNull()
 	})
 
-	it.each(['msg_', 'msg_0', 'msg_x', 'chat_1', 'msg_1_2', 'msg_9007199254740993'])('refuses %j as a message id', (key) => {
+	it.each(['msg_', 'msg_a', 'msg_amnetxydfjoz', 'msg_MNETXYDFJOZ', 'msg_Mnetxydfjoz', 'msg_-b', 'msg_+b', 'msg_ b', 'msg_b ', 'msg_b_c', 'msg_1765584000000001', 'msg_1', 'msg_cluyitphillg', 'msg_bbbbbbbbbbbbb', 'msg_é', 'chat_1', 'MSG_b', 'b'])('refuses %j as a message id', (key) => {
 		expect(parseMessageKey(key)).toBeNull()
 	})
 })

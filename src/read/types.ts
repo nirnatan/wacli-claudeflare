@@ -66,7 +66,7 @@ export interface ReactionView {
 }
 
 export interface MessageView {
-	id: string // msg_<n>; ids rise with time, and newer messages have higher ids
+	id: string // msg_ and about 11 letters; opaque
 	chat: string // chat_<n>
 	time: IsoTime // when WhatsApp stamped it
 	from: Person

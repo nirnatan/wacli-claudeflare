@@ -15,8 +15,22 @@ const parseNumber = (text: string): number | null => {
 
 export const chatKey = (id: ChatId): string => `chat_${id}`
 export const parseChatKey = (key: string): ChatId | null => (key.startsWith('chat_') ? (parseNumber(key.slice(5)) as ChatId | null) : null) // the brand only marks where the number came from
-export const messageKey = (id: MessageId): string => `msg_${id}`
-export const parseMessageKey = (key: string): MessageId | null => (key.startsWith('msg_') ? (parseNumber(key.slice(4)) as MessageId | null) : null)
+/**
+ * A message id written in base 26 with the letters a to z (a is 0), so `msg_` and 11 letters for any message since 2009. Letters, not
+ * digits: a decimal id is 16 digits that a model miscopies or does arithmetic on, and a logged URL path must hold no run of 7 digits.
+ */
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+
+const toLetters = (n: number): string => (n < 26 ? '' : toLetters(Math.floor(n / 26))) + LETTERS[n % 26]
+
+export const messageKey = (id: MessageId): string => `msg_${toLetters(id)}`
+
+export const parseMessageKey = (key: string): MessageId | null => {
+	const letters = /^msg_([b-z][a-z]{0,11})$/.exec(key)?.[1] // a leading a is a leading zero
+	let id = 0
+	for (const letter of letters ?? '') id = id * 26 + LETTERS.indexOf(letter)
+	return Number.isSafeInteger(id) && id > 0 ? (id as MessageId) : null // the brand only marks where the number came from
+}
 
 const MAX_SECOND = Math.floor(Number.MAX_SAFE_INTEGER / SECOND_SLOT) - 1 // the year 2255
 
