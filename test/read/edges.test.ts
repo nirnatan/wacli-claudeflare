@@ -100,3 +100,30 @@ describe('media details', () => {
 		expect((await json(await get(ACCOUNT, `/messages/${ids.sizeOnly}`))).item.media).toEqual({ size: 99 })
 	})
 })
+
+describe('a person held as two contact rows', () => {
+	const account = 'read-split-names'
+	const PN = '15550006010@s.whatsapp.net'
+	const LID = '11112223334450@lid'
+	let chats: { dm: string; group: string }
+
+	beforeAll(async () => {
+		chats = await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			upsertContact(sql, { jids: [PN], pushName: 'Pushy' }, 1) // learned before the mapping: two rows, never merged
+			upsertContact(sql, { jids: [LID], savedName: 'Saved Sam' }, 1)
+			const dm = ensureChat(sql, [PN, LID], 1).row.id
+			const group = ensureChat(sql, [GROUP_D], 1).row.id
+			updateChat(sql, group, { groupMeta: { subject: 'G', description: null, owner: null, addressingMode: 'lid', participants: [{ jid: PN, altJid: LID, admin: null }] } }, 1)
+			return { dm: `chat_${dm}`, group: `chat_${group}` }
+		})
+	})
+
+	it('names the chat by the saved name on either row before a push name on the other', async () => {
+		expect((await json(await get(account, `/chats/${chats.dm}`))).item.name).toBe('Saved Sam')
+	})
+
+	it('names a group member the same way', async () => {
+		expect((await json(await get(account, `/chats/${chats.group}`))).item.group.participants).toEqual([{ jid: PN, altJid: LID, name: 'Saved Sam', admin: null }])
+	})
+})

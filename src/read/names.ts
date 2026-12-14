@@ -3,21 +3,21 @@ import type { Sql } from '../db/sql'
 import { findContacts } from '../store/contacts'
 import type { ContactRow } from '../store/types'
 
-/** What to call a contact: the name the owner saved, else the verified business name, else the name the person gave WhatsApp. */
-export const bestName = ({ savedName, verifiedName, pushName }: Pick<ContactRow, 'savedName' | 'verifiedName' | 'pushName'>): string | null => savedName || verifiedName || pushName || null
+type Named = Pick<ContactRow, 'savedName' | 'verifiedName' | 'pushName'>
 
-export type NameOf = (jid: string | null | undefined) => string | null
+/** What to call a person held as these contact rows: a name the owner saved on any of them, else a verified business name, else the name the person gave WhatsApp. */
+export const bestName = (rows: readonly Named[]): string | null =>
+	rows.find((row) => row.savedName)?.savedName || rows.find((row) => row.verifiedName)?.verifiedName || rows.find((row) => row.pushName)?.pushName || null
+
+/** The name of the person these JIDs stand for; pass every form known (a chat's `jid` and `altJid`), because a person can be two contact rows. */
+export type NameOf = (...jids: (string | null | undefined)[]) => string | null
 
 /**
  * The names of everyone these JIDs stand for, read with one statement for the whole page, and a lookup over the answer. A contact is found
- * by either of its forms, and its name answers to both, so a chat held under a LID gets the name of a contact stored under the phone number.
+ * by either of its forms, so a chat held under a LID gets the name of a contact stored under the phone number.
  */
 export function namesOf(sql: Sql, jids: Iterable<string | null | undefined>): NameOf {
-	const names = new Map<string, string>()
-	for (const row of findContacts(sql, [...jids])) {
-		const name = bestName(row)
-		if (name === null) continue
-		for (const form of [row.lid, row.pn]) if (form !== null) names.set(form, name)
-	}
-	return (jid) => (jid ? (names.get(jidNormalizedUser(jid)) ?? null) : null)
+	const byForm = new Map<string, ContactRow>()
+	for (const row of findContacts(sql, [...jids])) for (const form of [row.lid, row.pn]) if (form !== null) byForm.set(form, row)
+	return (...forms) => bestName(forms.flatMap((jid) => byForm.get(jidNormalizedUser(jid ?? '')) ?? []))
 }

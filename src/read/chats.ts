@@ -12,7 +12,7 @@ import type { ChatDetail, ChatView, ChatsLookupResult, GroupView } from './types
 
 /** A person's name is the contact's; a group's is its subject, from the chat or from the stored group details. */
 export const chatNameOf = (row: ChatRow, names: NameOf): string | null =>
-	row.kind === 'dm' ? (names(row.jid) ?? names(row.altJid) ?? row.name) : (row.name ?? row.groupMeta?.subject ?? null)
+	row.kind === 'dm' ? (names(row.jid, row.altJid) ?? row.name) : (row.name ?? row.groupMeta?.subject ?? null)
 
 /** The JIDs whose contacts name these chats; only a person's chat is named by a contact. */
 export const chatJids = (rows: readonly ChatRow[]): string[] => rows.flatMap((row) => (row.kind === 'dm' ? [row.jid, row.altJid ?? ''] : []))
@@ -40,7 +40,7 @@ export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
 	const group: GroupView | null = meta && {
 		description: meta.description,
 		ownerJid: meta.owner,
-		participants: meta.participants.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid) ?? names(p.altJid), admin: p.admin })),
+		participants: meta.participants.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })),
 	}
 	return { ...chatView(row, names), altJid: row.altJid, group }
 }

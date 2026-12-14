@@ -7,7 +7,7 @@ import type { ContactView } from './types'
 export const contactView = (row: ContactRow): ContactView => ({
 	pn: row.pn,
 	lid: row.lid,
-	name: bestName(row),
+	name: bestName([row]),
 })
 
 /** Oldest stored first; a contact needs no lookup to name it. */
