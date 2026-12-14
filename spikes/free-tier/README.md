@@ -26,7 +26,7 @@ The two `*.test.ts` scripts need the Workers test pool, which only picks up file
 
   The earlier Node script is gone. Its bundle no longer ran in Node, because the page now loads Baileys (a dynamic `require` of `crypto`) and `tokenMatches` uses workerd's `crypto.subtle.timingSafeEqual`.
 
-  **On the edge.** Local CPU is not edge CPU (`AGENTS.md`, "Testing lessons"). Run `npx wrangler tail wacli-claudeflare --format json > tail.json`, start a QR pairing on `/ui`, load `/ui/accounts/<account>` 20 times one second apart, cancel, and stop the tail. Read `cpuTime` of the gateway invocations whose `event.request.url` ends in that path: `jq -r 'select(.event.request.url? // "" | endswith("/ui/accounts/<account>")) | .cpuTime' tail.json | sort -n`. The pass mark is under 8 ms at the maximum. On 2026-12-14, before this change, it read 5 to 40 ms, median 19 ms.
+  **On the edge.** Local CPU is not edge CPU (`AGENTS.md`, "Testing lessons"). Run `npx wrangler tail wacli-claudeflare --format json > tail.json`, start a QR pairing on `/ui`, load `/ui/accounts/<account>` 20 times one second apart, cancel, and stop the tail. Read `cpuTime` of the gateway invocations whose `event.request.url` ends in that path: `jq -r 'select(.event.request.url? // "" | endswith("/ui/accounts/<account>")) | .cpuTime' tail.json | sort -n`. The pass mark is under 8 ms at the maximum. On 2026-12-14 it read 5 to 40 ms, median 19 ms, before this change and 0 to 5 ms, median 1 ms, after it.
 
 ## What the wacli schema measured
 
