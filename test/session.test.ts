@@ -186,6 +186,12 @@ describe('a restart in the middle of pairing', () => {
 })
 
 describe('status with connect', () => {
+	it('opens no socket while unpaired', () =>
+		withSession(async ({ session, wa }) => {
+			expect(await session.status({ connect: true })).toEqual({ state: { kind: 'unpaired' } })
+			expect(wa.sockets).toHaveLength(0)
+		}))
+
 	it('reports a paired account as connected once the socket opens', () =>
 		withSession(async ({ session, wa }) => {
 			const status = session.status({ connect: true })
