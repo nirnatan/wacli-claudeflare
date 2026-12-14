@@ -168,6 +168,14 @@ describe('a receipt', () => {
 			expect(stored(sql, 'G', GROUP)?.status).toBe(Status.READ)
 		}))
 
+	it('takes a play by our own device as a read of someone else\'s voice note', () =>
+		withStore((sql) => {
+			run(sql, upsert(message({ id: 'V', chat: GROUP, participant: BOB, message: { audioMessage: { ptt: true } } })))
+			run(sql, { 'message-receipt.update': [{ key: keyOf('V', GROUP), receipt: { userJid: ME, playedTimestamp: T0 + 9 } }] })
+			expect(stored(sql, 'V', GROUP)?.status).toBe(Status.READ)
+			expect(findChat(sql, [GROUP])?.row.unreadCount).toBe(0)
+		}))
+
 	it('counts a receipt for a message that is not stored', () =>
 		withStore((sql) => {
 			expect(run(sql, receipt('NOPE', BOB, { receiptTimestamp: T0 })).unmatchedUpdates).toBe(1)

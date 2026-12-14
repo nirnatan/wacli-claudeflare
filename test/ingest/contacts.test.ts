@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findChat } from '../../src/store/chats'
 import { findContact } from '../../src/store/contacts'
-import { ANN, ANN_LID, BOB, BOB_LID, contact, message, run, upsert } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, BOB_LID, message, run, upsert } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 const named = (sql: Parameters<Parameters<typeof withStore>[0]>[0], jid: string) => findContact(sql, [jid])?.row
@@ -9,7 +9,7 @@ const named = (sql: Parameters<Parameters<typeof withStore>[0]>[0], jid: string)
 describe('contacts', () => {
 	it('stores the names a contact carries, found by either form, and an unchanged one writes nothing', () =>
 		withStore((sql) => {
-			const map = { 'contacts.upsert': [contact({ id: ANN_LID, phoneNumber: ANN, name: 'Ann Saved', notify: 'Ann', verifiedName: 'Ann Ltd' })] }
+			const map = { 'contacts.upsert': [{ id: ANN_LID, phoneNumber: ANN, name: 'Ann Saved', notify: 'Ann', verifiedName: 'Ann Ltd' }] }
 			expect(run(sql, map)).toMatchObject({ events: 1, failures: 0 })
 			expect(named(sql, ANN)).toMatchObject({ lid: ANN_LID, pn: ANN, savedName: 'Ann Saved', pushName: 'Ann', verifiedName: 'Ann Ltd' })
 			expect(run(sql, map).rowsWritten).toBe(0)
@@ -40,7 +40,7 @@ describe('contacts', () => {
 
 	it('teaches the call the pair, so a message that follows finds the chat by either form', () =>
 		withStore((sql) => {
-			run(sql, { 'contacts.upsert': [contact({ id: ANN_LID, phoneNumber: ANN, notify: 'Ann' })], ...upsert(message({ id: 'A', chat: ANN_LID, text: 'by LID' })) })
+			run(sql, { 'contacts.upsert': [{ id: ANN_LID, phoneNumber: ANN, notify: 'Ann' }], ...upsert(message({ id: 'A', chat: ANN_LID, text: 'by LID' })) })
 			expect(findChat(sql, [ANN_LID])?.row).toMatchObject({ jid: ANN_LID, altJid: ANN })
 		}))
 })

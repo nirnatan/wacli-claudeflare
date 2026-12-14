@@ -2,7 +2,7 @@ import { WAMessageAddressingMode } from 'baileys'
 import type { GroupMetadata } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import { findChat } from '../../src/store/chats'
-import { ANN, ANN_LID, BOB, chat, GROUP, message, run, T0, upsert } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, chat, GROUP, message, run, storeMappings, T0, upsert } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 const row = (sql: Parameters<Parameters<typeof withStore>[0]>[0], jid = ANN) => findChat(sql, [jid])?.row
@@ -63,10 +63,11 @@ describe('chats.update', () => {
 			expect(row(sql)?.unreadCount).toBe(2)
 		}))
 
-	it('finds the chat by its other form, through the mapping the caller resolved', () =>
-		withStore((sql) => {
+	it('finds the chat by its other form, through the mapping Baileys stored', () =>
+		withStore(async (sql) => {
 			run(sql, upsert(message({ id: 'A', text: 'one' })))
-			run(sql, { 'chats.update': [{ id: ANN_LID, name: 'by LID' }] }, { pnOfLid: new Map([[ANN_LID, ANN]]) })
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			run(sql, { 'chats.update': [{ id: ANN_LID, name: 'by LID' }] })
 			expect(row(sql)?.name).toBe('by LID')
 		}))
 })

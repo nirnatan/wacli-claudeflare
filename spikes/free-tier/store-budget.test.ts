@@ -8,8 +8,6 @@ import { deleteChat, deleteChatMessages, deleteMessages, editMessage, insertMess
 import { ensureStoreSchema } from '../src/store/schema'
 import { searchMessages } from '../src/store/search'
 import type { ChatId, EpochMs } from '../src/store/types'
-import { ingest } from '../src/ingest/ingest'
-import { shapedMessage } from './store/baileys-messages'
 import { bulkMessages } from './store/helpers'
 
 // The numbers PLAN.md records for PR 5: rows written per case, FTS5 shadow rows, rows read and time on 100,000 messages, bytes per message.
@@ -62,7 +60,7 @@ it('measures the store', async () => {
 		const other = ensureChat(sql, ['15550004444@s.whatsapp.net'], 1).row.id
 		for (let i = 0; i < 10; i++) insertMessage(sql, { chatId: other, waId: `D${i}`, fromMe: false, ts: ms(T + i * 1000), kind: 'text', text: `message ${i}`, source: 'live' })
 		m('delete a chat of 10 text messages', () => deleteChat(sql, other))
-		m('unread count by a delta', () => updateChat(sql, chat, { unreadCount: (n) => n + 1 }, 5))
+		m('unread count changed', () => updateChat(sql, chat, { unreadCount: 1 }, 5))
 		ensureChat(sql, ['15550005555@s.whatsapp.net'], 1)
 		upsertContact(sql, { jids: ['15550005555@s.whatsapp.net'] }, 1)
 		m('lid-mapping fill, chat', () => fillChatJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 6))
@@ -122,18 +120,7 @@ it('measures the store', async () => {
 		return r
 	})
 
-	// Storage: 1,000 messages of the shapes a chat holds, through ingest, with and without the encoded payload.
-	const bytes = (raw: 'all' | 'none') =>
-		fresh('storage', (sql) => {
-			const maps = (from: number) => Array.from({ length: 100 }, (_, i) => shapedMessage(from + i, T + (from + i) * 1000))
-			ingest(sql, { 'messages.upsert': { type: 'notify', messages: maps(0) } }, { receivedAt: T + 2_000_000, me: [], history: { messages: 0, rows: 0 }, raw })
-			const empty = sql.databaseSize
-			for (let from = 100; from < 1000; from += 100) ingest(sql, { 'messages.upsert': { type: 'notify', messages: maps(from) } }, { receivedAt: T + 2_000_000, me: [], history: { messages: 0, rows: 0 }, raw })
-			return { bytesPerMessage: (sql.databaseSize - empty) / 900, rawPayloadBytes: sql.all<{ n: number }>('SELECT coalesce(sum(length(raw)), 0) / 1000.0 AS n FROM messages')[0]?.n }
-		})
-	const lean = await bytes('none')
-	const full = await bytes('all')
-	out.storage = { withoutRaw: lean.bytesPerMessage, withRaw: full.bytesPerMessage, rawPayload: full.rawPayloadBytes, daysTo1GBAt10000PerDay: { withoutRaw: 1024 ** 3 / lean.bytesPerMessage / 10_000, withRaw: 1024 ** 3 / full.bytesPerMessage / 10_000 } }
+	// Storage per message is a real test now, with its figures asserted: test/store/storage.test.ts.
 
 	console.log('STORE_BUDGET', JSON.stringify(out, null, 1))
 }, 120_000)

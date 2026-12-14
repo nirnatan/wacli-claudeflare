@@ -4,7 +4,7 @@ import type { Sql } from '../../src/db/sql'
 import { ingest } from '../../src/ingest/ingest'
 import { findChat } from '../../src/store/chats'
 import { getMessageByKey } from '../../src/store/messages'
-import { ANN, ANN_LID, BOB, BOB_LID, chat, contact, edit, GROUP, keyOf, message, OPTIONS, reaction, revoke, run, Status, T0, update, upsert } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, BOB_LID, chat, edit, GROUP, keyOf, message, OPTIONS, reaction, revoke, run, Status, T0, update, upsert } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 afterEach(() => {
@@ -50,6 +50,41 @@ describe('a map with a broken event in the middle', () => {
 			expect(sql.all('SELECT count(*) AS n FROM chats')).toEqual([{ n: 1 }])
 		}))
 
+	it('lets nothing of a failed item reach the next: not its counters, its chat update or its unread count, though SQLite reuses the chat id it rolled back', () =>
+		withStore((sql) => {
+			const bad = (id: string, at: number) => Object.assign(message({ id, chat: ANN, at, text: 'fails after its row is written' }), { reactions: [{ text: '👍', key: 5 }] }) // a reaction proto refuses
+			const result = run(sql, upsert(bad('BAD', 50), message({ id: 'GOOD', chat: CAROL, at: 1, text: 'good' })))
+			expect(result).toMatchObject({ messagesStored: 1, newestMessageAt: (T0 + 1) * 1000, failures: 1 })
+			expect(findChat(sql, [ANN])).toBeNull()
+			expect(findChat(sql, [CAROL])?.row).toMatchObject({ id: 1, unreadCount: 1, lastMessageAt: (T0 + 1) * 1000 }) // the id BAD's chat had
+			const history = run(sql, { 'messaging-history.set': { chats: [], contacts: [], messages: [bad('HBAD', 60), message({ id: 'H1', at: 10, text: 'one' }), message({ id: 'H2', at: 5, text: 'two' })], isLatest: true } }, { history: { messages: 2, rows: Number.POSITIVE_INFINITY } })
+			expect(history).toMatchObject({ messagesStored: 2, historyStored: 2, historySkipped: 0, historyStopped: null, failures: 1 })
+		}))
+
+	it('counts a hostile map as failures and returns a result: a getter that throws, a list that is not one, a JID that is not a string', () =>
+		withStore((sql) => {
+			const hostile = new Proxy({ 'contacts.upsert': [{ id: ANN, name: 'Ann' }] }, {
+				get: (target, name, receiver) => {
+					if (name === 'messages.upsert') throw new Error('a getter that throws')
+					return Reflect.get(target, name, receiver)
+				},
+			})
+			expect(run(sql, hostile as never)).toMatchObject({ failures: 1, firstFailure: 'a getter that throws' })
+			expect(sql.all('SELECT saved_name AS n FROM contacts')).toEqual([{ n: 'Ann' }])
+			const numbered = message({ id: 'X', text: 'a chat JID that is a number' })
+			Object.assign(numbered.key, { remoteJid: 5 })
+			expect(run(sql, { 'chats.delete': 5, 'messages.upsert': { type: 'notify', messages: [numbered] } } as never)).toMatchObject({ failures: 2, messagesStored: 0 })
+		}))
+
+	it('returns a result when the options cannot be read, or the transaction itself throws', () =>
+		withStore((sql) => {
+			expect(ingest(sql, upsert(message({ id: 'A', text: 'x' })), { ...OPTIONS, me: 5 as never })).toMatchObject({ failures: 1, messagesStored: 0, rowsWritten: 0, firstFailure: expect.any(String) })
+			vi.spyOn(sql, 'transaction').mockImplementation(() => {
+				throw new Error('the storage is gone')
+			})
+			expect(ingest(sql, upsert(message({ id: 'A', text: 'x' })), OPTIONS)).toMatchObject({ failures: 1, messagesStored: 0, firstFailure: 'the storage is gone' })
+		}))
+
 	it('counts an event that is not what its name says, and goes on', () =>
 		withStore((sql) => {
 			const events = { 'messages.update': { not: 'a list' }, 'chats.upsert': 7, 'messages.delete': null, 'contacts.upsert': [{ id: ANN, name: 'Ann' }] } as never
@@ -90,7 +125,7 @@ const dump = (sql: Sql) =>
 describe('the same map written twice', () => {
 	const events = {
 		'lid-mapping.update': { lid: BOB_LID, pn: BOB },
-		'contacts.upsert': [contact({ id: ANN_LID, phoneNumber: ANN, name: 'Ann', notify: 'Ann P' })],
+		'contacts.upsert': [{ id: ANN_LID, phoneNumber: ANN, name: 'Ann', notify: 'Ann P' }],
 		'contacts.update': [{ id: BOB, notify: 'Bob' }],
 		'chats.upsert': [chat({ id: BOB, name: 'Bob', unreadCount: 2, archived: true, pinned: 3, muteEndTime: 5 })],
 		'groups.upsert': [{ id: GROUP, subject: 'Family', owner: ANN, participants: [{ id: ANN, admin: 'admin' as const }, { id: BOB }] }],
@@ -129,3 +164,4 @@ describe('the same map written twice', () => {
 })
 
 const ME_JID = '15559990000@s.whatsapp.net'
+const CAROL = '15550003333@s.whatsapp.net'

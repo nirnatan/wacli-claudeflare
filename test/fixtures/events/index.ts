@@ -1,8 +1,12 @@
-import { proto } from 'baileys'
-import type { BaileysEventMap, Chat, Contact, WAMessage, WAMessageKey, WAMessageUpdate } from 'baileys'
+import { addTransactionCapability, makeEventBuffer, proto } from 'baileys'
+import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
+import type { BaileysEventMap, Chat, WAMessage, WAMessageKey, WAMessageUpdate } from 'baileys'
 import { Sql } from '../../../src/db/sql'
 import { ingest } from '../../../src/ingest/ingest'
 import type { IngestEvents, IngestOptions, IngestResult } from '../../../src/ingest/types'
+import { AuthStore } from '../../../src/wa/auth-store'
+import { tapEmitted } from '../../../src/wa/emitted'
+import { silentLogger } from '../../../src/wa/socket-options'
 
 /** Test numbers only: the 555 range and a made-up LID. */
 export const ME = '15559990000@s.whatsapp.net'
@@ -18,7 +22,7 @@ export const T0 = 1_765_584_000 // a message time, in seconds
 export const { Status, StubType } = proto.WebMessageInfo
 export type StatusValue = proto.WebMessageInfo.Status
 
-export const OPTIONS: IngestOptions = { receivedAt: RECEIVED, me: [ME, ME_LID], history: { messages: Number.POSITIVE_INFINITY, rows: Number.POSITIVE_INFINITY } }
+export const OPTIONS: IngestOptions = { receivedAt: RECEIVED, me: [ME, ME_LID], emitted: new Map(), history: { messages: Number.POSITIVE_INFINITY, rows: Number.POSITIVE_INFINITY } }
 
 export interface MessageInit {
 	id: string
@@ -71,7 +75,41 @@ export const reaction = (target: WAMessageKey, text: string, at: number, by: WAM
 
 export const chat = (init: Chat): Chat => proto.Conversation.fromObject(init)
 
-export const contact = (init: Contact): Contact => init
-
 /** Runs `ingest` with the fixture's options, and the counters it returns. */
 export const run = (sql: Sql, events: IngestEvents, options: Partial<IngestOptions> = {}): IngestResult => ingest(sql, events, { ...OPTIONS, ...options })
+
+/** Stores LID mappings as a live socket does: Baileys' own `LIDMappingStore` over this account's key store. */
+export const storeMappings = (sql: Sql, ...pairs: { lid: string; pn: string }[]): Promise<void> =>
+	new LIDMappingStore(addTransactionCapability(new AuthStore(sql).keys, silentLogger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }), silentLogger).storeLIDPNMappings(pairs)
+
+/**
+ * Baileys' own event buffer, with the tap the sync installs. `flush` buffers, runs `emits`, flushes, and returns the one map `ev.process` handed
+ * over, so a test sees what the buffer made of its events, not what it emitted. `ingest` passes the tap's notes as `emitted`.
+ */
+export const realBuffer = () => {
+	const ev = makeEventBuffer(silentLogger)
+	const emitted = tapEmitted(ev)
+	let flushed: IngestEvents = {}
+	ev.process((map) => {
+		flushed = map
+	})
+	return {
+		emitted,
+		emit: <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): void => {
+			ev.emit(event, data)
+		},
+		flush(emits: () => void): IngestEvents {
+			flushed = {}
+			ev.buffer()
+			emits()
+			ev.flush()
+			return flushed
+		},
+		ingest(sql: Sql, map: IngestEvents, options: Partial<IngestOptions> = {}): IngestResult {
+			return run(sql, map, { emitted, ...options })
+		},
+	}
+}
+
+/** A delivery or read receipt for a message in a one-to-one chat, as `Socket/messages-recv.js` (about 1199) emits it. */
+export const receiptUpdate = (key: WAMessageKey, status: proto.WebMessageInfo.Status, at: number): WAMessageUpdate => update(key, { status, messageTimestamp: T0 + at })

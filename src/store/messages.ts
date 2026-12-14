@@ -78,8 +78,8 @@ export const insertMessage = (sql: Sql, message: NewMessage): { id: MessageId; i
 	const id = allocateId(sql, message.ts)
 	const text = message.text ?? null
 	const inserted = sql.all<{ id: number }>(
-		`INSERT INTO messages (id, chat_id, wa_id, from_me, sender_jid, ts, kind, text, quoted_wa_id, media_mime, media_size, media_name, status, source, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, wa_id) DO NOTHING RETURNING id`,
+		`INSERT INTO messages (id, chat_id, wa_id, from_me, sender_jid, ts, kind, text, quoted_wa_id, media_mime, media_size, media_name, status, edited_at, source, raw)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, wa_id) DO NOTHING RETURNING id`,
 		id,
 		message.chatId,
 		message.waId,
@@ -93,6 +93,7 @@ export const insertMessage = (sql: Sql, message: NewMessage): { id: MessageId; i
 		message.mediaSize ?? null,
 		message.mediaName ?? null,
 		message.status ?? null,
+		message.editedAt ?? null,
 		message.source,
 		blob(message.raw),
 	).length === 1

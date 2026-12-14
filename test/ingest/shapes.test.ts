@@ -42,7 +42,7 @@ describe('updates that are thin', () => {
 		withStore((sql) => {
 			run(sql, upsert(message({ id: 'M', fromMe: true, text: 'sent' })))
 			const result = run(sql, { 'messages.update': [{ key: { remoteJid: ANN }, update: { status: proto.WebMessageInfo.Status.DELIVERY_ACK } }], 'message-receipt.update': [{ key: keyOf('M', ANN, true), receipt: { receiptTimestamp: T0 + 1 } }, { key: { remoteJid: ANN }, receipt: { receiptTimestamp: 1 } }] })
-			expect(result).toMatchObject({ failures: 2, firstFailure: 'an update names a message id' })
+			expect(result).toMatchObject({ failures: 2, firstFailure: 'a message key has an id' })
 			expect(stored(sql, 'M')?.status).toBe(proto.WebMessageInfo.Status.DELIVERY_ACK) // a receipt with no user is a receipt of someone
 		}))
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { findChat, getChat } from '../../src/store/chats'
 import { getMessageByKey, getMessageRaw } from '../../src/store/messages'
 import type { Sql } from '../../src/db/sql'
-import { ANN, ANN_LID, BOB, GROUP, ME, ME_LID, message, RECEIVED, run, T0, upsert, Status, StubType } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, GROUP, ME, ME_LID, message, RECEIVED, run, Status, storeMappings, StubType, T0, upsert } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 const stored = (sql: Sql, id: string, jid = ANN) => {
@@ -75,15 +75,10 @@ describe('the raw payload', () => {
 			expect(decoded.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage?.jpegThumbnail?.length ?? 0).toBe(0)
 		}))
 
-	it('is kept for every message, for media only, or for none, as asked', () =>
+	it('is kept for every message', () =>
 		withStore((sql) => {
-			const both = [photo(), message({ id: 'T', at: 1, text: 'just text' })]
-			run(sql, upsert(...both), { raw: 'media' })
-			expect([rawOf(sql, 'P') !== null, rawOf(sql, 'T') !== null]).toEqual([true, false])
-			run(sql, upsert(message({ id: 'N1', at: 2, text: 'x' })), { raw: 'none' })
-			expect(rawOf(sql, 'N1')).toBeNull()
-			run(sql, upsert(message({ id: 'N2', at: 3, text: 'x' })))
-			expect(rawOf(sql, 'N2')).not.toBeNull()
+			run(sql, upsert(photo(), message({ id: 'T', at: 1, text: 'just text' })))
+			expect([rawOf(sql, 'P') !== null, rawOf(sql, 'T') !== null]).toEqual([true, true])
 		}))
 })
 
@@ -122,6 +117,12 @@ describe('the status of a message', () => {
 			run(sql, upsert(message({ id: 'R', text: 'read elsewhere', status: Status.READ }), message({ id: 'U', at: 1, text: 'unread' })))
 			expect(stored(sql, 'R')?.status).toBe(Status.READ)
 			expect(findChat(sql, [ANN])?.row.unreadCount).toBe(1)
+		}))
+
+	it('takes PLAYED from a receipt folded into a voice note of ours, above READ', () =>
+		withStore((sql) => {
+			run(sql, upsert(message({ id: 'V', fromMe: true, message: { audioMessage: { ptt: true } }, status: Status.SERVER_ACK, extra: { userReceipt: [{ userJid: BOB, readTimestamp: T0 + 5, playedTimestamp: T0 + 6 }] } })))
+			expect(stored(sql, 'V')?.status).toBe(Status.PLAYED)
 		}))
 
 	it('takes the highest status from the receipts Baileys folded into a message of ours, and reads none into one of someone else\'s', () =>
@@ -169,7 +170,7 @@ describe('what is not stored as a row', () => {
 		withStore((sql) => {
 			const nameless = message({ id: '', text: 'no id' })
 			const result = run(sql, upsert(nameless, message({ id: 'OK', text: 'fine' })))
-			expect(result).toMatchObject({ messagesStored: 1, failures: 1, firstFailure: 'a message has an id' })
+			expect(result).toMatchObject({ messagesStored: 1, failures: 1, firstFailure: 'a message key has an id' })
 			expect(stored(sql, 'OK')?.text).toBe('fine')
 		}))
 })
@@ -199,12 +200,12 @@ describe('which chat a message belongs to', () => {
 			expect(stored(sql, 'B')?.chatId).toBe(findChat(sql, [ANN])?.row.id)
 		}))
 
-	it('uses the mapping the caller resolved when a LID arrives with no alternate, and fills the chat from either side', () =>
-		withStore((sql) => {
-			const pnOfLid = new Map([[ANN_LID, ANN]])
-			run(sql, upsert(message({ id: 'A', chat: ANN_LID, text: 'by LID' })), { pnOfLid })
+	it('uses the mapping Baileys stored when a LID arrives with no alternate, and fills the chat from either side', () =>
+		withStore(async (sql) => {
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			run(sql, upsert(message({ id: 'A', chat: ANN_LID, text: 'by LID' })))
 			expect(findChat(sql, [ANN_LID])?.row).toMatchObject({ jid: ANN_LID, altJid: ANN })
-			run(sql, upsert(message({ id: 'B', chat: ANN, at: 1, text: 'by phone' })), { pnOfLid })
+			run(sql, upsert(message({ id: 'B', chat: ANN, at: 1, text: 'by phone' })))
 			expect(sql.all('SELECT count(*) AS n FROM chats')).toEqual([{ n: 1 }])
 		}))
 

@@ -4,7 +4,7 @@ import { findChat } from '../../src/store/chats'
 import { findContact } from '../../src/store/contacts'
 import { getMessageByKey } from '../../src/store/messages'
 import { listMessages } from '../../src/store/messages'
-import { ANN, ANN_LID, BOB, chat, contact, message, run } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, chat, message, run } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 const set = (messages: ReturnType<typeof message>[], over: Record<string, unknown> = {}) => ({
@@ -19,7 +19,7 @@ describe('messaging-history.set', () => {
 			const result = run(
 				sql,
 				set(days(3), {
-					contacts: [contact({ id: ANN, name: 'Ann Saved' })],
+					contacts: [{ id: ANN, name: 'Ann Saved' }],
 					chats: [chat({ id: ANN, lidJid: ANN_LID, name: 'Ann', unreadCount: 7, conversationTimestamp: 1_765_584_020, archived: false })],
 					lidPnMappings: [{ lid: BOB_LID_FOR_TEST, pn: BOB }],
 				}),
@@ -52,7 +52,7 @@ describe('messaging-history.set', () => {
 
 	it('stops writing messages at the row budget, and still writes the chats and contacts', () =>
 		withStore((sql) => {
-			const result = run(sql, set(days(20), { chats: [chat({ id: BOB, name: 'Bob' })], contacts: [contact({ id: BOB, notify: 'Bob' })] }), { history: { messages: Number.POSITIVE_INFINITY, rows: 40 } })
+			const result = run(sql, set(days(20), { chats: [chat({ id: BOB, name: 'Bob' })], contacts: [{ id: BOB, notify: 'Bob' }] }), { history: { messages: Number.POSITIVE_INFINITY, rows: 40 } })
 			expect(result.historyStopped).toBe('budget')
 			expect(result.historyStored).toBeGreaterThan(0)
 			expect(result.historyStored).toBeLessThan(20)

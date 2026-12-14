@@ -92,8 +92,7 @@ export const fillChatJids = (sql: Sql, mapping: { lid: string; pn: string }, now
 }
 
 /** The unread count a patch asks for, floored at 0; a count that is not a whole number is refused, since it would store as NULL or a fraction. */
-const unreadOf = (asked: ChatPatch['unreadCount'], stored: number): number | undefined => {
-	const count = typeof asked === 'function' ? asked(stored) : asked
+const unreadOf = (count: number | undefined): number | undefined => {
 	if (count !== undefined && !Number.isSafeInteger(count)) throw new RangeError('an unread count is a whole number')
 	return count === undefined ? undefined : Math.max(count, 0)
 }
@@ -107,7 +106,7 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 	const set = setClause([
 		['name', patch.name, current.name],
 		['last_message_at', patch.lastMessageAt !== undefined && patch.lastMessageAt > current.lastMessageAt ? patch.lastMessageAt : undefined, current.lastMessageAt],
-		['unread_count', unreadOf(patch.unreadCount, current.unreadCount), current.unreadCount],
+		['unread_count', unreadOf(patch.unreadCount), current.unreadCount],
 		['archived', patch.archived === undefined ? undefined : Number(patch.archived), Number(current.archived)],
 		['pinned_at', patch.pinnedAt, current.pinnedAt],
 		['muted_until', patch.mutedUntil, current.mutedUntil],

@@ -279,29 +279,25 @@ describe('fillChatJids', () => {
 		}))
 })
 
-describe('updateChat with an unread function', () => {
-	it('adds and subtracts in the one update, floors at 0, and writes nothing when the count stays', () =>
+describe('updateChat with an unread count', () => {
+	it('sets the count in the one update, floors it at 0, and writes nothing when it stays', () =>
 		withStore((sql) => {
 			const chat = ensureChat(sql, [PN], 1).row.id
-			const up = rowsOf(sql, () => updateChat(sql, chat, { unreadCount: (n) => n + 3 }, 2))
+			const up = rowsOf(sql, () => updateChat(sql, chat, { unreadCount: 3 }, 2))
 			expect(up.written).toBe(1)
 			expect(getChat(sql, chat)).toMatchObject({ unreadCount: 3, updatedAt: 2 })
-			updateChat(sql, chat, { unreadCount: (n) => n - 1 }, 3)
-			expect(getChat(sql, chat)?.unreadCount).toBe(2)
-			updateChat(sql, chat, { unreadCount: (n) => n - 5 }, 4)
+			updateChat(sql, chat, { unreadCount: -5 }, 4)
 			expect(getChat(sql, chat)).toMatchObject({ unreadCount: 0, updatedAt: 4 })
-			const floor = rowsOf(sql, () => [updateChat(sql, chat, { unreadCount: (n) => n - 1 }, 5), updateChat(sql, chat, { unreadCount: (n) => n }, 5)])
+			const floor = rowsOf(sql, () => [updateChat(sql, chat, { unreadCount: -1 }, 5), updateChat(sql, chat, { unreadCount: 0 }, 5)])
 			expect(floor.written).toBe(0)
 			expect(getChat(sql, chat)?.updatedAt).toBe(4)
 			expect(sql.all('SELECT typeof(unread_count) AS t FROM chats')).toEqual([{ t: 'integer' }])
 		}))
 
-	it('refuses a count that is not a whole number, and a negative number floors at 0', () =>
+	it('refuses a count that is not a whole number', () =>
 		withStore((sql) => {
 			const chat = ensureChat(sql, [PN], 1).row.id
 			for (const count of [0.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => updateChat(sql, chat, { unreadCount: count }, 1)).toThrow(RangeError)
-			expect(() => updateChat(sql, chat, { unreadCount: () => 1.5 }, 1)).toThrow(RangeError)
-			expect(updateChat(sql, chat, { unreadCount: -4 }, 2)?.unreadCount).toBe(0)
-			expect(updateChat(sql, 42 as ChatId, { unreadCount: (n) => n + 1 }, 1)).toBeNull()
+			expect(updateChat(sql, 42 as ChatId, { unreadCount: 1 }, 1)).toBeNull()
 		}))
 })
