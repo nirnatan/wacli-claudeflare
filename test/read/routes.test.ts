@@ -6,7 +6,11 @@ import { ensureChat, updateChat } from '../../src/store/chats'
 import { upsertContact } from '../../src/store/contacts'
 import { insertMessage } from '../../src/store/messages'
 import { TEXT_BOUND } from '../../src/read/messages'
-import { parseChatKey } from '../../src/store/ids'
+import { chatKey, parseChatKey } from '../../src/store/ids'
+import { addTransactionCapability } from 'baileys'
+import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
+import { AuthStore } from '../../src/wa/auth-store'
+import { silentLogger } from '../silent-logger'
 import type { ChatId, EpochMs } from '../../src/store/types'
 import { ANN, ANN_LID, BOB, GROUP } from '../fixtures/events'
 import { failure } from '../helpers'
@@ -179,6 +183,21 @@ describe('POST /chats/lookup', () => {
 			['15550004444@s.whatsapp.net', 'Dee'],
 			['97531246809753@lid', 'Dee'],
 		])
+	})
+
+	it('finds a chat held under a LID when only the mapping Baileys keeps knows the pair, with no contact for either form', async () => {
+		const account = 'read-lookup-mapping'
+		const lid = await runInDurableObject(env.ACCOUNT.getByName(account), async (_instance, state) => {
+			const sql = new Sql(state.storage)
+			const mappings = new LIDMappingStore(addTransactionCapability(new AuthStore(sql).keys, silentLogger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }), silentLogger)
+			await mappings.storeLIDPNMappings([{ lid: '97531246801111:2@lid', pn: '15550005555:2@s.whatsapp.net' }])
+			return chatKey(ensureChat(sql, ['97531246801111@lid'], 1).row.id)
+		})
+		expect(await json(await post(account, '/chats/lookup', { phone: '+1 555 000 5555' }))).toEqual({
+			items: [{ id: lid, jid: '97531246801111@lid', kind: 'dm', name: null, lastMessageAt: null, unreadCount: 0, archived: false, pinned: false }],
+			contact: null,
+			syncedAt: null,
+		})
 	})
 
 	it.each([[{ phone: 'abc' }], [{ phone: '123' }], [{ phone: 15550001111 }], [{}], [{ phone: '15550001111', extra: 1 }]])('refuses %j', async (body) => {
