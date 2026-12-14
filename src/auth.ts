@@ -21,7 +21,7 @@ const trimmed = (raw: unknown): string => (typeof raw === 'string' ? raw.trim() 
  */
 export const secretsOf = (env: Env): { readonly api: string; readonly agent: string } => ({ api: trimmed(env.API_TOKEN), agent: trimmed((env as { AGENT_TOKEN?: unknown }).AGENT_TOKEN) })
 
-/** An empty value is unset, as `.dev.vars.example` leaves it. */
+/** An empty value is unset. */
 export function readAuth(env: Env): AuthSetting {
 	const { api, agent } = secretsOf(env)
 	if (agent === '') return { mode: 'shared' }

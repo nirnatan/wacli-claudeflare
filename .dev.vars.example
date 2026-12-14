@@ -1,2 +1,3 @@
 API_TOKEN=
-AGENT_TOKEN=
+# AGENT_TOKEN is not read from this file: wrangler.jsonc declares secrets, so wrangler dev loads only API_TOKEN here.
+# Pass it with --var instead (AGENTS.md, "Auth").
