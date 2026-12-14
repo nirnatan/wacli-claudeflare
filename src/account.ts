@@ -12,6 +12,7 @@ import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
+import { installBufferShim } from './wa/buffer-shim'
 import { describeError, SessionError } from './wa/errors'
 import { checkPairingKey } from './wa/pairing-key-check'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
@@ -34,6 +35,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		super(ctx, env)
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
+		installBufferShim() // protobufjs, which encodes every message the store keeps and the socket sends, needs it for strings of 40 characters or more
 		const sql = new Sql(ctx.storage)
 		ensureStoreSchema(sql)
 		this.session = new Session(new AuthStore(sql), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
