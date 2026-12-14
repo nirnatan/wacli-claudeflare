@@ -42,7 +42,7 @@ export default defineConfig({
 					name: 'unit-gateway',
 					include: ['test/**/*.test.ts'],
 					exclude: ['test/ws-shim.test.ts', 'test/handshake.test.ts'],
-					setupFiles: ['./test/production-limits.ts'],
+					setupFiles: ['./test/production-limits.ts', './test/offline.ts'], // the canary project alone may reach WhatsApp
 					testTimeout: 30_000, // the first request cold-starts the Worker
 				},
 			},

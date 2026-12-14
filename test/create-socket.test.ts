@@ -2,7 +2,9 @@ import { Buffer } from 'node:buffer'
 import { derivePairingCodeKey, initAuthCreds } from 'baileys'
 import type { AuthenticationState } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWaSocket, forgetWaVersion } from '../src/wa/socket-options'
+import { forgetWaVersion } from '../src/wa/socket-options'
+
+const { createWaSocket } = await vi.importActual<typeof import('../src/wa/socket-options')>('../src/wa/socket-options') // the setup file replaces it with a refusal
 
 const { makeWASocket } = vi.hoisted(() => ({ makeWASocket: vi.fn() }))
 
