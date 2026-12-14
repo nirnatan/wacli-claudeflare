@@ -15,7 +15,7 @@ A WhatsApp service on a Cloudflare Worker, built on Baileys from npm, with REST 
 | Path | What lives there |
 |---|---|
 | `src/gateway.ts` | The Worker entry point: bearer auth, `/v1/version`, `/internal/handshake`, and the REST router for the rest. It hands `/ui` and `/ui/*` to the pairing pages. |
-| `src/api/` | The REST layer. `routes.ts` holds `ROUTES`, the one table of method, path, command and parameter sources. `router.ts` matches a request and builds the raw parameters. See "The REST routes" below. |
+| `src/api/` | The REST layer. `routes.ts` holds `ROUTES`, the one table of method, path, command and parameter sources, and `QUERY`, the closed set of query names with their decoders. `router.ts` matches a request, decodes the query, reads the body and builds the raw parameters. See "The REST routes" below. |
 | `src/account.ts` | The `Account` Durable Object. `execute(name, params)` runs a command and logs it, and the object binds its name to the session's log lines. |
 | `src/log.ts` | The one writer of log lines: a builder per kind, the level table, and the redaction. See "Logging" below. |
 | `src/commands/` | The commands. `defineCommand` pairs a valibot schema with a `run` function. `registry.ts` lists every command. `run.ts` holds `runCommand`, the one call from the Worker into an account. |
@@ -83,7 +83,7 @@ node --test "scripts/*.test.mjs"
 
 **Deploys.** Cloudflare Workers Builds deploys `main` to production on every merge and builds a preview for every pull request. The Worker requires the `API_TOKEN` secret and fails closed without it. A preview does not inherit production's secrets or top-level `vars`: it has its own `API_TOKEN`, and `wrangler.jsonc` repeats the variables under `previews`. Before the first deploy of any Worker name, run `wrangler deployments list` to check that the name is not already in use.
 
-**Right after a merge, two versions answer.** Cloudflare served the old and the new version side by side for about a minute. A smoke test in that window gave mixed results: a correct sign-in got 401 from the old version. Repeat a failing check after a minute before you investigate. Observed on 2026-12-13.
+**Right after a merge, two versions answer.** Cloudflare served the old and the new version side by side for about a minute. A smoke test in that window gave mixed results: a correct sign-in got 401 from the old version. Repeat a failing check after a minute before you investigate. Observed on 2026-12-13. For the same minute an `Account` object may still run the previous version, so a new command can answer `params` "there is no command named ..." until the rollout ends (inferred from how `Account.execute` checks the name, not verified).
 
 ## Baileys on workerd
 
@@ -178,17 +178,17 @@ The port of wacli's Go store was removed after the owner chose Baileys with a le
 
 ## The REST routes
 
-`ROUTES` in `src/api/routes.ts` is the one table. Each row names a method, a path under `/v1/accounts/:account`, a command, and for each parameter its source (`path`, `query` or `body`). A row adds no logic: the router in `src/api/router.ts` builds the raw parameters from those sources and calls `Account.execute`, and the command's schema validates them.
+`ROUTES` in `src/api/routes.ts` is the one table, a list of `route({ method, path, command, params })` calls under `/v1/accounts/:account`. A row adds no logic: the router in `src/api/router.ts` builds the raw parameters from the row and calls `Account.execute`, and the command's schema validates them.
 
-- **The `Route` type** rejects a command that does not exist, a parameter the command's schema lacks, and a query source for a name outside `QueryName` (`cursor`, `limit`, `kind`, `force`). A phone number in a query string therefore means changing that type. `test/api-routes.test.ts` checks the same at run time, and that path parameters match the `:name` segments.
-- **The router refuses, with `params` (400),** a query key the route does not list, a repeated query key, a body key the route does not list, any body on a route with no body parameters, and a body that is not a JSON object. A refused request never reaches the command. A `GET` cannot carry a body in Workers at all.
-- **Query values are text.** `force=true` reaches the schema as the string `"true"`, so a command with a query parameter uses the schema helper in `src/commands/params.ts`. The router does not coerce.
-- **Wrong method on a known path is 404** (`not_found`), and the message names the methods the path takes. There is no 405: it would need a code of its own for no gain.
+- **The URL is closed.** Cloudflare logs the path and the query, so no JID, phone number or message text may appear there. `UrlName` is `QueryName` (the keys of `QUERY`: `cursor`, `limit`, `kind`, `force`) plus `chat` and `message`. A `:name` path segment is a path parameter: the path says so, and `params` lists only query and body sources. `route()` does not compile when a path segment is not in `UrlName` or is not a parameter of the command, when a path parameter is also declared, when a query source names something outside `QueryName`, or when a `GET` or `DELETE` declares a body. Errors read like `Type '"/x/:phone"' is not assignable to type '":phone must be a parameter of auth.start and one of UrlName"'`. `test/api-routes.test.ts` holds one `@ts-expect-error` per rule, and a run-time test for what the compiler cannot see: two rows with one method and path.
+- **The router decodes query values.** Each `QUERY` entry is a valibot schema from text to the value: `limit=25` reaches the command as `25`, `force=true` as `true`. A value that does not decode, a query name the route does not declare, and a repeated name are `params` (400). A command's schema is therefore the same for the pages and for REST. A body is parsed as JSON and passed on as it is.
+- **Bodies are bounded.** A route with no body parameters refuses a request that has a body (`params`) without reading it. A route with one reads at most `MAX_BODY_BYTES` (4 x 65,536 + 1,024: WhatsApp's text limit is about 65,000 characters, per the owner, up to 4 bytes each, plus the JSON around it), counting the bytes as they arrive, so Content-Length is never trusted. A longer body is `params`. The gateway Worker has 10 ms of CPU a request on the Free plan, which is why the router never reads a body it does not need.
+- **Wrong method on a known path is 404** (`not_found`), and the message names the methods the path takes. There is no 405: it would need a code of its own for no gain. `not_found` is the router's answer for an unknown route or account; no command throws it yet.
 - **A rejected account name is 404.** `401` comes first, before the router says whether anything exists.
-- **One error shape** on every API response: `{ "error": { "code", "message" } }`, status from `HTTP_STATUS` in `src/http.ts`. A `budget` failure also sends `Retry-After`. A call into the account that throws is a 500 in that shape, plus an `api` log line.
+- **One error shape** on every API response: `{ "error": { "code", "message" } }`, status from `HTTP_STATUS` in `src/http.ts`. The router does not catch. `fetch` in `src/gateway.ts` wraps every path but `/ui` (which `handleUi` wraps), so a throw from any account call is a 500 in that shape plus an `unexpected` log line.
 - **`GET /status` takes no parameters,** so `auth.status`'s `connect` is not reachable over REST: a connection attempt is not a safe `GET`. The pairing page still passes it, because it calls the command directly.
 - **`auth.cancel` returns** `{ cancelled: true, state }` after ending a pairing, `{ cancelled: false, state }` when nothing is pairing (so `DELETE /pairing` is idempotent), and `conflict` (409) once the phone has accepted.
-- **Adding a route** is one row in `ROUTES`, plus its command in the registry and its `effect` in `test/service-mode.test.ts`. The router stays as it is.
+- **Adding a route:** (1) the command, with its schema, in the registry, and its `effect` in `test/service-mode.test.ts`; (2) one `route({ ... })` row in `ROUTES`; (3) a new query name only by adding it to `QUERY` with its decoder, and a new path name only by adding it to `UrlName`. The router stays as it is. If the compiler refuses the row, read its message before touching the types.
 
 ## Service mode
 
@@ -219,18 +219,17 @@ The service runs unattended, so a failure or a slow run has to show in Workers L
 
 - Every call through `Account.execute` writes one `command` line, and an unexpected throw is folded into it. A path that runs a command another way, such as the scheduled sync or the alarm, must write its own line (`sync`, `alarm`). The wrapper stays in `Account.execute`, not in `defineCommand`, so those paths do not log twice.
 - `Connection` ends every attempt in one method, `#finish`, which emits an `ended` event. `Session` forwards it, and reports a `pairing` event when a pairing ends (`#endPairing`). `Account` binds its name to both with `sessionLog`, so neither class knows the account. `Account.handshake` writes its `connect` line through the same builder, then a `pairingKey` line for the self-test.
-- `handleUi` writes a `page` line for an unexpected page error. The REST router writes an `api` line when the call into the account throws, which no `command` line can record.
+- An error nothing expected, caught where a request enters, writes one `unexpected` line with `surface`: `handleUi` for a page (`page`) and the gateway's `fetch` for every other path (`api`). A command that fails is the `command` line instead.
 
 **Fields per kind.** Every line has `kind`, `outcome` (`ok` or `error`), and on failure `error: { code, message }`.
 
 | Kind | Fields | Failure codes |
 |---|---|---|
-| `command` | `name`, `account`, `durationMs` | `params`, `forbidden`, `not_found`, `conflict`, `budget`, `upstream`, `timeout`, `internal` |
+| `command` | `name`, `account`, `durationMs` | `params`, `forbidden`, `conflict`, `upstream`, `timeout`, `internal` |
 | `connect` | `openedBy`, `ending`, `account`, `openMs` (absent when it never opened), `durationMs` (the attempt's whole life) | the ending |
 | `pairing` | `method` (`qr` or `code`), `account`, `durationMs` (from the start of the pairing) | `conflict`, `upstream`, `timeout` |
 | `pairingKey` | `account`, `capped` (absent when not learned), `durationMs` (the derivation's wall time, absent when it did not return) | `failed` |
-| `page` | none | `internal` |
-| `api` | none | `internal` |
+| `unexpected` | `surface` (`api` or `page`) | `internal` |
 
 `openedBy` is `pairing`, `pairingRestart` (the reconnect WhatsApp asks for after the phone accepts), `status`, `logout` or `handshake`. It names what opened the connection. A command that reuses an open connection does not change it: `auth.logout` inside the settle time after `auth.status { connect: true }` logs a connect line with `openedBy: 'status'`, and the `auth.logout` command line is the record of the logout.
 
@@ -247,7 +246,7 @@ Endings, and when each is a failure:
 | `failed` | The socket could not be built, or the session gave up on it after an upstream failure. | error |
 | `timeout` | It did not open in time, or the pairing deadline passed. | error |
 
-**Levels.** Cloudflare's issue detection counts console logs at error level, so a caller's mistake must not look like an outage. `levelOf` in `src/log.ts` reads the kind and the code from the `LEVEL` table: a success goes to `console.log`; `params`, `forbidden`, `not_found`, `conflict` and `budget` go to `console.warn` with `outcome: 'error'`, because each is a caller's mistake or a quota the service enforces on purpose; `internal`, `upstream`, `timeout`, every failed or revoked connection, every failed pairing, a failed `pairingKey` self-test, and an `api` line go to `console.error`. `unauthorized` has a status but no line and no `LEVEL` entry, because it never reaches a command and Cloudflare's invocation log already records the 401. A router `not_found` or `params` refusal also writes no line. One object per line, because Workers Logs indexes an object's fields and stores a string as one message.
+**Levels.** Cloudflare's issue detection counts console logs at error level, so a caller's mistake must not look like an outage. `levelOf` in `src/log.ts` reads the kind and the code from the `LEVEL` table: a success goes to `console.log`; `params`, `forbidden` and `conflict` go to `console.warn` with `outcome: 'error'`, because each is a caller's mistake; `internal`, `upstream`, `timeout`, every failed or revoked connection, every failed pairing, a failed `pairingKey` self-test, and an `unexpected` line go to `console.error`. `unauthorized` has a status but no line and no `LEVEL` entry, because it never reaches a command and Cloudflare's invocation log already records the 401. A router `not_found` or `params` refusal also writes no line. One object per line, because Workers Logs indexes an object's fields and stores a string as one message.
 
 **Timings.** `durationMs` and `openMs` are wall time. `Date.now()` in a Durable Object advances only on I/O, so a duration is the time between I/O events and measures no CPU work.
 
