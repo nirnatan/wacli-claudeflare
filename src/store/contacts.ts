@@ -1,8 +1,10 @@
-import { isLidUser, isPnUser, jidNormalizedUser } from 'baileys'
-import { inList } from '../db/sql'
+import { isLidUser, isPnUser } from 'baileys'
 import type { Sql } from '../db/sql'
-import { contactCursor } from './ids'
-import type { ChatRow, ContactId, ContactInput, ContactRow, Page, Resolved } from './types'
+import { normalizeJids } from './chats'
+import { contactCursor, pageSize, toPage } from './ids'
+import { rowOfFirst, setClause } from './rows'
+import type { ColumnChange } from './rows'
+import type { ChatRow, ContactId, ContactInput, ContactRow, Filled, Page, Resolved } from './types'
 
 const COLUMNS = 'id, lid, pn, saved_name AS savedName, push_name AS pushName, verified_name AS verifiedName, updated_at AS updatedAt'
 
@@ -19,16 +21,18 @@ interface ContactSqlRow {
 
 const toContact = (row: ContactSqlRow): ContactRow => ({ ...row, id: row.id as ContactId })
 
-/** The JID as the `lid` column holds it, or null when it is not a LID. */
-const asLid = (jid: string | null | undefined): string | null => {
-	const normalized = jidNormalizedUser(jid ?? undefined)
-	return isLidUser(normalized) ? normalized : null
+/** The JIDs in the caller's order, and the first of each form, as the `lid` and `pn` columns hold them. */
+const formsOf = (jids: ContactInput['jids']) => {
+	const ordered = normalizeJids(jids)
+	return { ordered, lid: ordered.find((jid) => isLidUser(jid)) ?? null, pn: ordered.find((jid) => isPnUser(jid)) ?? null }
 }
 
-/** The JID as the `pn` column holds it, or null when it is not a phone-number JID. */
-const asPn = (jid: string | null | undefined): string | null => {
-	const normalized = jidNormalizedUser(jid ?? undefined)
-	return isPnUser(normalized) ? normalized : null
+type Found = { row: ContactRow; split: boolean }
+
+const find = (sql: Sql, { ordered, lid, pn }: ReturnType<typeof formsOf>): Found | null => {
+	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE lid = ? OR pn = ?`, lid, pn).map(toContact) // a null bind matches nothing
+	const row = rowOfFirst(ordered, rows, (r, jid) => r.lid === jid || r.pn === jid)
+	return row ? { row, split: rows.length > 1 } : null
 }
 
 export const getContact = (sql: Sql, id: ContactId): ContactRow | null => {
@@ -36,60 +40,53 @@ export const getContact = (sql: Sql, id: ContactId): ContactRow | null => {
 	return row ? toContact(row) : null
 }
 
-/** The contact either JID form belongs to; two rows (`split`) are never merged, and the one matching the phone number comes first. */
-export const findContact = (sql: Sql, forms: { lid?: string | null; pn?: string | null }): { row: ContactRow; split: boolean } | null => {
-	const lid = asLid(forms.lid)
-	const pn = asPn(forms.pn)
-	const byLid = inList('lid', lid === null ? [] : [lid])
-	const byPn = inList('pn', pn === null ? [] : [pn])
-	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE ${byLid.sql} OR ${byPn.sql} ORDER BY id`, ...byLid.args, ...byPn.args).map(toContact)
-	const row = rows.find((r) => r.pn === pn) ?? rows[0]
-	return row ? { row, split: rows.length > 1 } : null
+/** The contact any of these JIDs belongs to. When they match two rows (`split`), the row of the first JID that matches wins; rows are never merged. */
+export const findContact = (sql: Sql, jids: ContactInput['jids']): Found | null => find(sql, formsOf(jids))
+
+/** The contact a one-to-one chat is with, found by the chat's `jid` first; the name of a DM comes from it. */
+export const contactOfChat = (sql: Sql, chat: Pick<ChatRow, 'jid' | 'altJid' | 'kind'>): ContactRow | null =>
+	chat.kind === 'dm' ? (findContact(sql, [chat.jid, chat.altJid])?.row ?? null) : null
+
+/** Fills a missing JID form (never one the row has, and nothing on a split) and changes the names given; no change writes no row. */
+const update = (sql: Sql, { row, split }: Found, forms: ReturnType<typeof formsOf>, names: readonly ColumnChange[], now: number): Filled<ContactRow> => {
+	const fill = (stored: string | null, known: string | null) => (split ? undefined : (stored ?? known)) // a form the row has is kept
+	const set = setClause([['lid', fill(row.lid, forms.lid), row.lid], ['pn', fill(row.pn, forms.pn), row.pn], ...names])
+	if (set === null) return { row, changed: false, split }
+	sql.run(`UPDATE contacts SET ${set.sql}, updated_at = ? WHERE id = ?`, ...set.args, now, row.id)
+	return { row: getContact(sql, row.id) as ContactRow, changed: true, split } // the row was found above, in the same synchronous call; RETURNING read no fewer rows (measured)
 }
 
-/** The contact a one-to-one chat is with, found by whichever of its JID forms the contact has; the name of a DM comes from it. */
-export const contactOfChat = (sql: Sql, chat: Pick<ChatRow, 'jid' | 'altJid' | 'kind'>): ContactRow | null => {
-	if (chat.kind !== 'dm') return null
-	const jids = [chat.jid, chat.altJid]
-	return findContact(sql, { lid: jids.find((jid) => asLid(jid)), pn: jids.find((jid) => asPn(jid)) })?.row ?? null
-}
-
-/**
- * Creates the contact, or fills what the one found lacks. A name left out is not touched and a name given as null clears it. A LID or
- * phone number the found row already has is never replaced, and nothing is filled when the two forms match two rows. A repeat writes no rows.
- */
+/** Creates the contact, or fills and renames the one found. A name left out is not touched and a name given as null clears it. */
 export const upsertContact = (sql: Sql, input: ContactInput, now: number): Resolved<ContactRow> => {
-	const lid = asLid(input.lid)
-	const pn = asPn(input.pn)
-	if (lid === null && pn === null) throw new RangeError('a contact needs a LID or a phone-number JID')
-	const found = findContact(sql, { lid, pn })
-	if (!found) {
-		const [row] = sql.all<ContactSqlRow>(
-			`INSERT INTO contacts (lid, pn, saved_name, push_name, verified_name, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${COLUMNS}`,
-			lid,
-			pn,
-			input.savedName ?? null,
-			input.pushName ?? null,
-			input.verifiedName ?? null,
-			now,
-		)
-		return { row: toContact(row as ContactSqlRow), created: true, split: false } // RETURNING gives the row it inserted
+	const forms = formsOf(input.jids)
+	if (forms.lid === null && forms.pn === null) throw new RangeError('a contact needs a LID or a phone-number JID')
+	const found = find(sql, forms)
+	if (found) {
+		const names: ColumnChange[] = [
+			['saved_name', input.savedName, found.row.savedName],
+			['push_name', input.pushName, found.row.pushName],
+			['verified_name', input.verifiedName, found.row.verifiedName],
+		]
+		const { row, split } = update(sql, found, forms, names, now)
+		return { row, created: false, split }
 	}
-	const { row, split } = found
-	const set: string[] = []
-	const args: SqlStorageValue[] = []
-	const change = (column: string, value: SqlStorageValue) => {
-		set.push(`${column} = ?`)
-		args.push(value)
-	}
-	if (!split && row.lid === null && lid !== null) change('lid', lid)
-	if (!split && row.pn === null && pn !== null) change('pn', pn)
-	if (input.savedName !== undefined && input.savedName !== row.savedName) change('saved_name', input.savedName)
-	if (input.pushName !== undefined && input.pushName !== row.pushName) change('push_name', input.pushName)
-	if (input.verifiedName !== undefined && input.verifiedName !== row.verifiedName) change('verified_name', input.verifiedName)
-	if (set.length === 0) return { row, created: false, split }
-	sql.run(`UPDATE contacts SET ${set.join(', ')}, updated_at = ? WHERE id = ?`, ...args, now, row.id)
-	return { row: getContact(sql, row.id) as ContactRow, created: false, split } // the row was just updated
+	const [row] = sql.all<ContactSqlRow>(
+		`INSERT INTO contacts (lid, pn, saved_name, push_name, verified_name, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${COLUMNS}`,
+		forms.lid,
+		forms.pn,
+		input.savedName ?? null,
+		input.pushName ?? null,
+		input.verifiedName ?? null,
+		now,
+	)
+	return { row: toContact(row as ContactSqlRow), created: true, split: false } // RETURNING gives the row it inserted
+}
+
+/** For `lid-mapping.update`: fills the other form on the contact that has either, and never creates a row. Null when no contact has either form. */
+export const fillContactJids = (sql: Sql, mapping: { lid: string; pn: string }, now: number): Filled<ContactRow> | null => {
+	const forms = formsOf([mapping.lid, mapping.pn])
+	const found = find(sql, forms)
+	return found ? update(sql, found, forms, [], now) : null
 }
 
 export interface ContactListRequest {
@@ -99,8 +96,7 @@ export interface ContactListRequest {
 
 /** Oldest stored first, by id. */
 export const listContacts = (sql: Sql, { after, limit }: ContactListRequest): Page<ContactRow> => {
-	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE id > ? ORDER BY id LIMIT ?`, after ?? 0, limit + 1).map(toContact)
-	const items = rows.slice(0, limit)
-	const last = items.at(-1)
-	return { items, nextCursor: rows.length > limit && last ? contactCursor.encode(last.id) : null }
+	const size = pageSize(limit)
+	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE id > ? ORDER BY id LIMIT ?`, after ?? 0, size + 1).map(toContact)
+	return toPage(rows, size, (last) => contactCursor.encode(last.id))
 }

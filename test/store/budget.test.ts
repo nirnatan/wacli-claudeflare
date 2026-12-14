@@ -42,18 +42,18 @@ describe('rows written', () => {
 		withStore((sql) => {
 			const chat = ensureChat(sql, ['15550001111@s.whatsapp.net', '24680135792468@lid'], 1).row
 			updateChat(sql, chat.id, { name: 'Ann', unreadCount: 2 }, 1)
-			upsertContact(sql, { pn: '15550001111@s.whatsapp.net', pushName: 'Ann' }, 1)
+			upsertContact(sql, { jids: ['15550001111@s.whatsapp.net'], pushName: 'Ann' }, 1)
 			const again = rowsOf(sql, () => {
 				ensureChat(sql, ['15550001111@s.whatsapp.net', '24680135792468@lid'], 2)
 				updateChat(sql, chat.id, { name: 'Ann', unreadCount: 2 }, 2)
-				upsertContact(sql, { pn: '15550001111@s.whatsapp.net', pushName: 'Ann' }, 2)
+				upsertContact(sql, { jids: ['15550001111@s.whatsapp.net'], pushName: 'Ann' }, 2)
 			})
 			expect(again.written).toBe(0)
 		}))
 
 	it('is at most 3 for a new contact and 4 for a new chat', () =>
 		withStore((sql) => {
-			expect(rowsOf(sql, () => upsertContact(sql, { lid: '24680135792468@lid', pn: '15550001111@s.whatsapp.net', pushName: 'Ann' }, 1)).written).toBeLessThanOrEqual(3)
+			expect(rowsOf(sql, () => upsertContact(sql, { jids: ['24680135792468@lid', '15550001111@s.whatsapp.net'], pushName: 'Ann' }, 1)).written).toBeLessThanOrEqual(3)
 			expect(rowsOf(sql, () => ensureChat(sql, ['15550002222@s.whatsapp.net'], 1)).written).toBe(4) // the row and its unique jid, unique alt_jid and chats_recent entries
 		}))
 

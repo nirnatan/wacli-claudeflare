@@ -95,8 +95,8 @@ export interface ContactRow {
 	updatedAt: number
 }
 
-/** What a caller knows about a contact. A field left out is not touched; a name given as null clears it. */
-export type ContactInput = Partial<Pick<ContactRow, 'lid' | 'pn' | 'savedName' | 'pushName' | 'verifiedName'>>
+/** What a caller knows about a contact: its JIDs, most trusted first, and names. A name left out is not touched; a name given as null clears it. */
+export type ContactInput = { jids: readonly (string | null | undefined)[] } & Partial<Pick<ContactRow, 'savedName' | 'pushName' | 'verifiedName'>>
 
 /** A page of a list; `nextCursor` is null on the last page. */
 export interface Page<T> {
@@ -104,9 +104,16 @@ export interface Page<T> {
 	nextCursor: string | null
 }
 
-/** `split` is true when the JIDs given matched two rows, which are never merged: the first match wins and nothing is filled. */
+/** `split` is true when the JIDs given matched two rows, which are never merged: the row of the first JID that matches wins and nothing is filled. */
 export interface Resolved<T> {
 	row: T
 	created: boolean
+	split: boolean
+}
+
+/** What a fill-only write did: `changed` when it filled a missing JID form; `split` as in `Resolved`. */
+export interface Filled<T> {
+	row: T
+	changed: boolean
 	split: boolean
 }
