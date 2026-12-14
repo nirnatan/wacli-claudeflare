@@ -11,6 +11,16 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
+describe('a malformed LID mapping row', () => {
+	it('is no mapping: the message is stored under its own JID, and nothing fails', () =>
+		withStore((sql) => {
+			sql.run("INSERT INTO signal_keys (type, id, value) VALUES ('lid-mapping', ?, '{not json')", ANN.replace(/@.*/, ''))
+			const result = run(sql, { 'messages.upsert': { type: 'notify' as const, messages: [message({ id: 'M', text: 'hello' })] } })
+			expect(result).toMatchObject({ failures: 0, messagesStored: 1 })
+			expect(findChat(sql, [ANN])?.row.altJid).toBeNull()
+		}))
+})
+
 describe('a map with a broken event in the middle', () => {
 	it('stores everything around it and counts the broken one', () =>
 		withStore((sql) => {

@@ -22,8 +22,17 @@ export const storedOtherForm = (sql: Sql, jid: string): string | null => {
 	const lid = isLidUser(jid)
 	if (!user || !(lid || isPnUser(jid))) return null
 	const value = text(sql.all("SELECT value FROM signal_keys WHERE type = 'lid-mapping' AND id = ?", lid ? `${user}_reverse` : user)[0], 'value')
-	const other = value === null ? null : deserialize(value)
+	const other = value === null ? null : parsedOrNull(value)
 	return typeof other === 'string' && other !== '' ? `${other}@${lid ? 's.whatsapp.net' : 'lid'}` : null
+}
+
+/** A stored value that does not parse is no value: one bad row must not fail a lookup, or every message ingest reads it for. */
+function parsedOrNull(stored: string): unknown {
+	try {
+		return deserialize(stored)
+	} catch {
+		return null
+	}
 }
 
 export type WipeReason = 'not_linked' | 'unlink_requested' | 'unlink_confirmed' | 'forced'

@@ -200,6 +200,18 @@ describe('POST /chats/lookup', () => {
 		})
 	})
 
+	it('finds the chat of a number whose LID mapping row does not parse, as if there were no mapping', async () => {
+		const account = 'read-lookup-bad-mapping'
+		await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			sql.run("INSERT INTO signal_keys (type, id, value) VALUES ('lid-mapping', '15550007777', '{not json')")
+			ensureChat(sql, ['15550007777@s.whatsapp.net'], 1)
+		})
+		const res = await post(account, '/chats/lookup', { phone: '15550007777' })
+		expect(res.status).toBe(200)
+		expect((await json(res)).items.map((chat: { jid: string }) => chat.jid)).toEqual(['15550007777@s.whatsapp.net'])
+	})
+
 	it('names a person held as two contact rows by the saved name on either, and carries both forms, as the chat views do', async () => {
 		const account = 'read-lookup-split'
 		await runInDurableObject(env.ACCOUNT.getByName(account), async (_instance, state) => {
