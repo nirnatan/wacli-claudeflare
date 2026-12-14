@@ -31,7 +31,11 @@ const failures = (): [string, () => Promise<Response>][] => [
 	['an unknown chat in a search', () => post(ACCOUNT, '/messages/search', { query: 'SECRETWORDS', chat: 'chat_SECRETID' })],
 	['a bad phone', () => post(ACCOUNT, '/chats/lookup', { phone: 'SECRET' })],
 	['a bad limit', () => get(ACCOUNT, '/chats?limit=SECRET')],
+	['a body key that is a JID', () => post(ACCOUNT, '/chats/lookup', { phone: '15550001111', 'SECRET15550001111@s.whatsapp.net': 1 })],
+	['a query name that is a phrase', () => get(ACCOUNT, '/chats?SECRET%20meet%20at%20noon=1')],
 ]
+
+const ROUTER_REFUSALS = new Set(['a bad limit', 'a body key that is a JID', 'a query name that is a phrase']) // refused before any command runs
 
 const keysOf = (value: unknown): string[] =>
 	typeof value !== 'object' || value === null ? [] : Object.entries(value).flatMap(([key, child]) => [key].concat(keysOf(child)))
@@ -58,7 +62,7 @@ describe('what the logs carry', () => {
 		const calls = [...requests(), ...failures()]
 		for (const [, call] of calls) await call()
 		const written = lines.filter((line) => line.kind === 'command')
-		expect(written).toHaveLength(calls.filter(([name]) => name !== 'a bad limit').length) // the router refuses a limit before any command runs
+		expect(written).toHaveLength(calls.filter(([name]) => !ROUTER_REFUSALS.has(name)).length)
 		const dump = JSON.stringify(lines)
 		expect(dump).not.toMatch(/<(jid|digits|secret|code)>/) // log masks these before a line is written, so a mask is the trace of something sensitive put in a line
 		expect(dump).not.toMatch(/@(s\.whatsapp\.net|lid|g\.us)/)

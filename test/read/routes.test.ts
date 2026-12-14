@@ -407,7 +407,7 @@ describe('POST /messages/search', () => {
 	it('takes the words in the body only: the query string has no place for them', async () => {
 		const res = await post(ACCOUNT, '/messages/search?query=picnic', { query: 'picnic' })
 		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual(failure('params', 'this route has no query parameter "query"'))
+		expect(await res.json()).toEqual(failure('params', 'this route takes no query parameters'))
 	})
 })
 

@@ -107,10 +107,14 @@ describe('a parameter from the wrong source is refused, and never reaches the co
 		expect(run).not.toHaveBeenCalled()
 	})
 
-	it('names the unknown query parameter', async () => {
+	it.each([
+		['a query name the route does not take', '/acct/session?a%20phrase%20someone%20typed=1', { method: 'DELETE' }, 'this route takes only the query parameters force'],
+		['a query name on a route that takes none', '/acct/status?connect=true', {}, 'this route takes no query parameters'],
+		['a body key the route does not take', '/acct/pairing', { method: 'POST', body: '{"method":"qr","15550001111@s.whatsapp.net":1}' }, 'this route takes only the body parameters method, phone'],
+	] as const)('names the parameters the route takes, and nothing the caller sent, for %s', async (_what, path, init: RequestInit, message) => {
 		const { call } = setup()
-		const res = await call('/acct/status?connect=true')
-		expect(await res.json()).toEqual(failure('params', 'this route has no query parameter "connect"'))
+		const res = await call(path, init)
+		expect(await res.json()).toEqual(failure('params', message))
 	})
 })
 
