@@ -456,13 +456,18 @@ describe('the schedule', () => {
 			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 		}))
 
-	it('says so in an alarm line when the alarm cannot be set, and does not throw', () =>
+	it('says so in an alarm line when the alarm cannot be set, and sets it on the next request', () =>
 		inAccount('sched-fail', async (h) => {
 			const lines = captureLogs()
-			vi.spyOn(h.storage, 'getAlarm').mockRejectedValue(new Error('storage is full'))
-			await expect(h.account.sync.ensureScheduled()).resolves.toBeUndefined()
+			const next = h.state().nextSyncAt
+			await h.storage.deleteAlarm()
+			vi.spyOn(h.storage, 'getAlarm').mockRejectedValueOnce(new Error('storage is full'))
+			await expect(h.account.sync.ensureScheduled()).resolves.toBe(false)
 			expect(lines).toEqual([{ kind: 'alarm', account: 'sched-fail', step: 'schedule', durationMs: expect.any(Number), outcome: 'error', error: { code: 'internal', message: 'storage is full' } }])
 			expect(lines.methods).toEqual(['error'])
+			expect(await h.storage.getAlarm()).toBeNull() // nothing would wake the object
+			await h.account.execute('auth.status', {})
+			expect(await h.storage.getAlarm()).toBe(next)
 		}))
 })
 
@@ -512,6 +517,18 @@ describe('the alarm', () => {
 			},
 			{ paired: false },
 		))
+
+	it('throws when it cannot set the next alarm, so Cloudflare retries it instead of leaving the account with none', () =>
+		inAccount('alarm-unset', async (h) => {
+			vi.setSystemTime(h.state().nextSyncAt! + 1_000)
+			vi.spyOn(h.storage, 'setAlarm').mockRejectedValue(new Error('storage is full'))
+			const fired = h.account.alarm().then(() => 'resolved', (err: unknown) => err)
+			await flush()
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(3_000)
+			expect(await fired).toEqual(new Error('the next alarm could not be set'))
+		}))
 
 	it('does not throw when the run fails, and backs off', () =>
 		inAccount('alarm-fail', async (h) => {

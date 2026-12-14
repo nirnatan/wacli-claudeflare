@@ -258,10 +258,10 @@ export class SyncRunner implements SyncPort {
 
 	/**
 	 * Makes the alarm match the state: a paired account has one at `next_sync_at`, never at or before now, and any other account none. Idempotent,
-	 * and it writes only when the alarm differs. It never throws; a failure is an `alarm` line. A run in flight sets the next alarm itself when it ends.
+	 * and it writes only when the alarm differs. It never throws: a failure is an `alarm` line and `false`. A run in flight sets the next alarm itself when it ends.
 	 */
-	async ensureScheduled(): Promise<void> {
-		if (this.#active) return
+	async ensureScheduled(): Promise<boolean> {
+		if (this.#active) return true
 		const startedAt = Date.now()
 		try {
 			const { sql, session, interval } = this.#deps
@@ -270,13 +270,15 @@ export class SyncRunner implements SyncPort {
 			if (session.state.kind !== 'paired') {
 				if (alarm !== null) await sql.deleteAlarm()
 				if (state.nextSyncAt !== null) this.#keep({ ...state, nextSyncAt: null })
-				return
+				return true
 			}
 			const due = alarmAt(state, Date.now(), interval.ms)
 			if (alarm !== due) await sql.setAlarm(due)
 			if (due !== state.nextSyncAt) this.#keep({ ...state, nextSyncAt: due })
+			return true
 		} catch (err) {
 			log(alarmLine(this.#deps.account, { step: 'schedule', durationMs: Date.now() - startedAt, error: { code: 'internal', message: describeError(err) } }))
+			return false
 		}
 	}
 

@@ -64,13 +64,17 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		})
 	}
 
-	/** The scheduled sync. It writes its own `alarm` line, and the run writes a `sync` line. A thrown alarm is retried up to 6 times, so nothing here throws. */
+	/**
+	 * The scheduled sync. It writes its own `alarm` line, and the run writes a `sync` line. It throws only when the next alarm could not be set: the
+	 * fired alarm is spent, so only Cloudflare's retry (up to 6 times) wakes the object again.
+	 */
 	async alarm(): Promise<void> {
 		const startedAt = Date.now()
 		const due = this.sync.nextSyncAt()
 		const report = await this.sync.run('alarm')
 		const error = report.ok || report.failure.code !== 'internal' ? undefined : { code: 'internal' as const, message: report.failure.message }
 		log(alarmLine(this.#account, { step: 'fire', durationMs: Date.now() - startedAt, ...(due === null ? {} : { lateMs: Math.max(0, startedAt - due) }), error }))
+		if (!(await this.sync.ensureScheduled())) throw new Error('the next alarm could not be set')
 	}
 
 	async handshake(): Promise<HandshakeReport> {
@@ -86,6 +90,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
+		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
