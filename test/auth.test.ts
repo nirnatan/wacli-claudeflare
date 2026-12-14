@@ -337,10 +337,24 @@ describe('the options a command takes, and the scope each needs', () => {
 
 describe('who reads the secrets', () => {
 	const sources = import.meta.glob<string>(['../src/**/*.ts', '!../src/gen/**'], { eager: true, query: '?raw', import: 'default' })
+	const SAYS_THE_NAME = [ // user-facing text on the account page, which reads nothing
+		'../src/ui/views.ts: ? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent\'s key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`',
+		'../src/ui/views.ts: : html`<p class="muted">An agent\'s key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`',
+	]
+	const naming = (files: Record<string, string>) =>
+		Object.entries(files).flatMap(([path, text]) => (path === '../src/auth.ts' ? [] : text.split('\n').filter((line) => /API_TOKEN|AGENT_TOKEN/.test(line)).map((line) => `${path}: ${line.trim()}`)))
 
-	it('is src/auth.ts alone, so every reader gets them trimmed', () => {
-		const readers = Object.entries(sources).filter(([, text]) => /\bAPI_TOKEN\b(?!['`])|\.AGENT_TOKEN\b/.test(text.replace(/(['`]).*?\1/g, ''))).map(([path]) => path)
-		expect(readers).toEqual(['../src/auth.ts'])
+	it('is src/auth.ts alone, so every reader gets them trimmed: any other line that names one is user-facing text', () => {
+		expect(naming(sources)).toEqual(SAYS_THE_NAME)
+	})
+
+	it.each([
+		['an indexed read', "const t = env['API_TOKEN']"],
+		['a template-literal key', 'const t = env[`AGENT_TOKEN`]'],
+		['destructuring', 'const { AGENT_TOKEN: t } = env'],
+		['Reflect.get', "const t = Reflect.get(env, 'AGENT_TOKEN')"],
+	])('catches %s', (_how, line) => {
+		expect(naming({ '../src/gateway.ts': `import x\n${line}\n` })).toEqual([`../src/gateway.ts: ${line}`])
 	})
 })
 
