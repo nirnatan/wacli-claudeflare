@@ -157,6 +157,23 @@ describe('a run that drains', () => {
 			expect(stored(h.sql, 'B')?.text).toBe('second')
 		}))
 
+	it('stores what Baileys emits after the final flush while `end()` awaits the close, until it destroys the buffer', () =>
+		inAccount('sync-emit-in-end', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			const end = socket.end.bind(socket)
+			socket.end = (error) => {
+				queueMicrotask(() => socket.deliver('messages.upsert', append(message({ id: 'IN-END', text: 'its receipt resolved during the close' })))) // not buffering: the final flush closed the buffer
+				end(error)
+			}
+			socket.queueSent()
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+			await flush()
+			expect(stored(h.sql, 'IN-END')?.text).toBe('its receipt resolved during the close')
+		}))
+
 	it('ends at its deadline when the queue never finishes, and still stores what Baileys holds', () =>
 		inAccount('sync-deadline', async (h) => {
 			const { run } = await startRun(h)

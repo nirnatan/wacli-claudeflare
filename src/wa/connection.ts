@@ -21,7 +21,6 @@ export type ConnectEnding = CloseReason | 'loggedOut' | 'unlinkFailed' | 'failed
 export interface SocketHooks {
 	flag(): void // WhatsApp has sent the whole offline queue (`receivedPendingNotifications`); Baileys may still be processing it
 	beforeEnd(): void // the socket is about to be ended, which destroys Baileys' event buffer without flushing it
-	release(): void // the socket has ended
 }
 
 export interface SocketContext {
@@ -216,7 +215,6 @@ export class Connection<H extends SocketHooks> {
 			attempt.intake?.beforeEnd() // a close from WhatsApp emits its update before Baileys destroys the buffer, so what it holds can still be stored
 		} catch {} // the end goes on whatever the hook did
 		if (attempt.socket) endSocket(attempt.socket)
-		attempt.intake?.release()
 		const { openedBy, openMs, startedAt } = attempt
 		this.#emit({ type: 'ended', openedBy, ending, ...(openMs === undefined ? {} : { openMs }), durationMs: Date.now() - startedAt, message })
 	}

@@ -37,17 +37,14 @@ export class Intake implements SocketHooks {
 	flagAt: number | null = null
 	activityAt = Date.now() // the last map, or the flag
 	readonly #socket: WaSocket
-	readonly #emitted: Map<string, unknown> // the tap's notes, kept to clear them when the socket ends
 	readonly #onChange: () => void
-	#stop: () => void
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
 	constructor(socket: WaSocket, creds: AuthenticationCreds, sql: Sql, onChange: () => void) {
 		const emitted = tapEmitted(socket.ev)
 		this.#socket = socket
 		this.#onChange = onChange
-		this.#emitted = emitted as Map<string, unknown> // `tapEmitted` hands out the map it fills, typed read-only
-		this.#stop = socket.ev.process((map) => {
+		socket.ev.process((map) => { // Baileys' `end()` removes it when it destroys the buffer, so what it emits while it closes is stored
 			const result = ingest(sql, map, {
 				receivedAt: Date.now(),
 				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
@@ -81,11 +78,5 @@ export class Intake implements SocketHooks {
 	/** Releases what Baileys' buffer holds into ingest, and returns once it has been written. */
 	beforeEnd(): void {
 		this.#socket.ev.flush()
-	}
-
-	/** Drops the tap's notes and the handler: the socket is over. */
-	release(): void {
-		this.#stop()
-		this.#emitted.clear()
 	}
 }

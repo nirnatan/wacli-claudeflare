@@ -17,7 +17,7 @@ afterEach(() => {
 	vi.useRealTimers()
 })
 
-const hooks = () => ({ flag: vi.fn(), beforeEnd: vi.fn(), release: vi.fn() }) satisfies SocketHooks
+const hooks = () => ({ flag: vi.fn(), beforeEnd: vi.fn() }) satisfies SocketHooks
 type Hooks = ReturnType<typeof hooks>
 
 const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn> }) => Promise<T>) =>
@@ -50,7 +50,6 @@ describe('the hooks of a connection', () => {
 				const opened = session.openForRun('alarm')
 				await flush()
 				mine.beforeEnd.mockImplementation(() => order.push(`beforeEnd, closed: ${wa.last.closed}`))
-				mine.release.mockImplementation(() => order.push(`release, closed: ${wa.last.closed}`))
 				wa.last.open()
 				await opened
 				wa.last.ev.emit('connection.update', { receivedPendingNotifications: false })
@@ -58,7 +57,8 @@ describe('the hooks of a connection', () => {
 				wa.last.queueSent()
 				expect(mine.flag).toHaveBeenCalledTimes(1)
 				session.concludeRun(mine)
-				expect(order).toEqual(['beforeEnd, closed: false', 'release, closed: true'])
+				expect(order).toEqual(['beforeEnd, closed: false'])
+				expect(wa.last.closed).toBe(true)
 			},
 		)
 	})
@@ -77,7 +77,6 @@ describe('the hooks of a connection', () => {
 				await opened
 				session.concludeRun(mine)
 				expect(wa.last.calls).toContain('end')
-				expect(mine.release).toHaveBeenCalledTimes(1)
 			},
 		)
 	})
