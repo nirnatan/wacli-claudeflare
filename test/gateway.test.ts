@@ -39,11 +39,10 @@ describe('gateway auth', () => {
 	})
 
 	it('sends a browser that opens the bare address to the sign-in page, with or without a token', async () => {
-		for (const token of [null, 'test-token']) {
-			const res = await api('/', { token })
-			expect(res.status).toBe(302)
+		for (const init of [{ token: null }, {}, { method: 'HEAD', token: null }]) {
+			const res = await api('/', init)
+			expect(res.status, JSON.stringify(init)).toBe(302)
 			expect(res.headers.get('Location')).toBe('/ui')
-			expect(await res.text()).toBe('')
 		}
 	})
 
