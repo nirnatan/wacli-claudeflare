@@ -110,7 +110,7 @@ export function createRouter(routes: readonly Route[]) {
 		})
 		if (atPath.length === 0) return errorResponse('not_found', 'there is no such route')
 		const hit = atPath.find(({ entry }) => entry.route.method === request.method)
-		if (!hit) return errorResponse('not_found', `this route does not take ${request.method}; it takes ${atPath.map(({ entry }) => entry.route.method).join(', ')}`)
+		if (!hit) return errorResponse('not_found', `this route takes only ${atPath.map(({ entry }) => entry.route.method).join(', ')}`)
 
 		const raw = await gather(request, url, hit.entry, hit.matched)
 		if (raw instanceof Response) return raw

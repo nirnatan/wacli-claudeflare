@@ -284,7 +284,7 @@ describe('routes that do not exist', () => {
 		const { run, call } = setup()
 		const res = await call('/acct/pairing', { method: 'GET' })
 		expect(res.status).toBe(404)
-		expect(await res.json()).toEqual(failure('not_found', 'this route does not take GET; it takes POST, DELETE'))
+		expect(await res.json()).toEqual(failure('not_found', 'this route takes only POST, DELETE'))
 		expect((await call('/acct/status', { method: 'DELETE' })).status).toBe(404)
 		expect(run).not.toHaveBeenCalled()
 	})
