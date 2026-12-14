@@ -2,10 +2,11 @@ import * as v from 'valibot'
 import type { Session } from '../wa/session'
 import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
+import type { Sql } from '../db/sql'
 import type { SyncPort } from '../wa/sync'
 
 export class CommandError extends Error {
-	readonly code: 'params' | 'forbidden' | 'budget'
+	readonly code: 'params' | 'forbidden' | 'budget' | 'not_found'
 	readonly retryAfterSeconds: number | undefined // for `budget`: seconds until the day's allowance resets
 
 	constructor(code: CommandError['code'], message: string, retryAfterSeconds?: number) {
@@ -32,6 +33,12 @@ export class CommandError extends Error {
  * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
  * connect. The scheduled sync will use that.
  */
+/**
+ * A command's parameters. Every command builds its object with this, so a missing key is refused in the service's words: valibot's own text
+ * would be `Invalid key: Expected "phone" but received undefined`. Each entry's schema carries its own message for a wrong-typed value.
+ */
+export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => v.object(entries, (issue) => `${String(issue.path?.[0]?.key)} is required`)
+
 export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
 
 const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch', 'local', 'read'])
@@ -40,6 +47,7 @@ export interface CommandContext {
 	readonly session: Session
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
+	readonly sql: Sql // the read commands' only way into the store
 }
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
@@ -54,17 +62,20 @@ export interface CommandFailure {
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema
 	readonly effect: CommandEffect
+	readonly description?: string // what an agent reads to choose the command (PR 8b's tools); every read command has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
+	readonly description?: string
 	readonly params: Schema
-	run(context: CommandContext, params: v.InferOutput<Schema>): Promise<Result>
+	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
 }): Command<Schema, Result> {
 	return {
 		params: spec.params,
 		effect: spec.effect,
+		description: spec.description,
 		execute: async (context, rawParams) => {
 			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
 				throw new CommandError('forbidden', 'this service is in read-only mode, so it cannot do this on WhatsApp; the mode is a deploy setting (SERVICE_MODE), not something a caller can change')

@@ -1,0 +1,135 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { Sql } from '../../src/db/sql'
+import { commandNamed } from '../../src/commands/registry'
+import type { CommandName } from '../../src/commands/registry'
+import type { CommandContext } from '../../src/commands/define'
+import { ensureChat, updateChat } from '../../src/store/chats'
+import { chatKey, messageKey } from '../../src/store/ids'
+import { ensureStoreSchema } from '../../src/store/schema'
+import type { ChatId, GroupMeta } from '../../src/store/types'
+import type { Session } from '../../src/wa/session'
+import { bulkMessages } from '../store/helpers'
+
+// PLAN.md, PR 8, "Free tier budget": rows read by each read command on 100,000 messages in 1,000 chats, 1,000 contacts and a group of 256.
+const hash = (i: number) => Math.imul(i, 2654435761) >>> 0
+const pn = (i: number) => `${15550000000 + i}@s.whatsapp.net`
+const GROUP = '120363000000000001@g.us'
+
+const name = `read-budget-${crypto.randomUUID()}`
+let group: ChatId
+let dm: ChatId
+let heavy: ChatId // 400 messages, each quoting the one 200 before it and carrying 50 reactions in 5 emojis, one of them the owner's
+let crowd: ChatId // a group of 1,024 members, each with a LID and a phone number
+let lastMessage: number
+
+beforeAll(async () => {
+	await runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => {
+		const sql = new Sql(state.storage)
+		ensureStoreSchema(sql)
+		const members = Array.from({ length: 256 }, (_, i) => pn(i))
+		group = ensureChat(sql, [GROUP], 1).row.id
+		const dms = Array.from({ length: 999 }, (_, i) => ensureChat(sql, [pn(i)], 1).row.id)
+		dm = dms[5] as ChatId
+		sql.run(`INSERT INTO contacts (pn, push_name, updated_at) SELECT value ->> 0, value ->> 1, 1 FROM json_each(?)`, JSON.stringify(Array.from({ length: 1000 }, (_, i) => [pn(i), `Person ${i}`])))
+		const chatOf = (i: number): ChatId => (i % 10 === 0 ? group : (dms[hash(i) % 999] as ChatId))
+		bulkMessages(sql, chatOf, 100_000, (i) => (hash(i + 7) % 5 === 0 ? `the quick needle ${i}` : `ordinary words number ${i}`))
+		sql.run("UPDATE messages SET sender_jid = '1555000' || printf('%04d', id % 30) || '@s.whatsapp.net' WHERE chat_id = ?", group) // 30 senders, all in the group
+		sql.run("UPDATE messages SET quoted_wa_id = 'B' || (CAST(substr(wa_id, 2) AS INTEGER) - 10) WHERE chat_id = ? AND CAST(substr(wa_id, 2) AS INTEGER) % 50 = 0 AND CAST(substr(wa_id, 2) AS INTEGER) > 0", group)
+		sql.run(`UPDATE messages SET reactions = '[{"key":{"fromMe":false,"participant":"15550000007@s.whatsapp.net","id":"R"},"text":"👍","senderTimestampMs":1}]' WHERE chat_id = ? AND id % 7 = 0`, group)
+		sql.run('UPDATE chats SET last_message_at = (SELECT max(ts) FROM messages WHERE chat_id = chats.id)')
+		const meta: GroupMeta = { subject: 'Big group', description: null, owner: members[0] as string, addressingMode: null, participants: members.map((jid, i) => ({ jid, altJid: null, admin: i === 0 ? 'superadmin' : null })) }
+		updateChat(sql, group, { name: 'Big group', groupMeta: meta }, 2)
+		lastMessage = (sql.all<{ id: number }>('SELECT max(id) AS id FROM messages')[0] as { id: number }).id
+		heavy = ensureChat(sql, ['120363000000000002@g.us'], 1).row.id
+		const EMOJIS = ['👍', '❤️', '😂', '🙏', '😮']
+		const reactions = (i: number) => JSON.stringify(Array.from({ length: 50 }, (_, j) => ({ key: j === 0 ? { fromMe: true, id: 'R0' } : { fromMe: false, participant: pn((i * 49 + j) % 1_000), id: `R${j}` }, text: EMOJIS[j % 5], senderTimestampMs: 1 })))
+		const heavyRows = Array.from({ length: 400 }, (_, i) => [(1_800_000_000 + i) * 1_000_000, `H${i}`, (1_800_000_000 + i) * 1000, pn(i % 30), i >= 200 ? `H${i - 200}` : null, reactions(i)]) // reactors spread over all 1,000 contacts, as in a real group, and the owner among them
+		sql.run(
+			`INSERT INTO messages (id, chat_id, wa_id, from_me, ts, kind, text, sender_jid, quoted_wa_id, reactions, source)
+			SELECT value ->> 0, ?, value ->> 1, 0, value ->> 2, 'text', 'a reply', value ->> 3, value ->> 4, value ->> 5, 'live' FROM json_each(?)`,
+			heavy,
+			JSON.stringify(heavyRows),
+		)
+		crowd = ensureChat(sql, ['120363000000000003@g.us'], 1).row.id
+		const crowdMeta: GroupMeta = { subject: 'Crowd', description: null, owner: null, addressingMode: 'lid', participants: Array.from({ length: 1_024 }, (_, i) => ({ jid: `${30000000000000 + i}@lid`, altJid: pn(i), admin: null })) }
+		updateChat(sql, crowd, { name: 'Crowd', groupMeta: crowdMeta }, 2)
+	})
+}, 120_000)
+
+const inObject = <T>(body: (sql: Sql) => Promise<T>): Promise<T> => runInDurableObject(env.ACCOUNT.getByName(name), (_instance, state) => body(new Sql(state.storage)))
+
+/** The whole command, parameters and all, as the router calls it, counted by the same `Sql` the account has. */
+const measure = async (sql: Sql, command: CommandName, params: object) => {
+	const context = { sql, mode: 'read-only', session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
+	const before = sql.counts.read
+	const result = (await commandNamed(command).execute(context, params)) as { items?: unknown[] }
+	return { read: sql.counts.read - before, returned: result.items?.length ?? 1, bytes: new TextEncoder().encode(JSON.stringify(result)).byteLength }
+}
+
+// Each mark is the figure measured on this fixture (2026-12-14, local workerd), so a change that reads more fails here and must say why in
+// PLAN.md ("Read responses"); one that reads less lowers the mark. A name costs about 3 rows: the JSON list's row, the
+// index entry and the contact row, so a page of chats reads 4 rows a chat and a search that spreads over many chats about 8 a hit. Rows written
+// are the Free plan's binding limit (100,000 a day) and rows read are not (5,000,000), so storing names on the chat row, which saves reads and
+// costs a write whenever a name changes, was not done.
+const MARKS: [label: string, command: CommandName, params: () => object, returned: number, atMost: number][] = [
+	['a page of 50 chats', 'chats.list', () => ({ limit: 50 }), 50, 199],
+	['the 3 groups among 1,002 chats', 'chats.list', () => ({ kind: 'group', limit: 50 }), 3, 1_002],
+	['a one-to-one chat', 'chats.get', () => ({ chat: chatKey(dm) }), 1, 5],
+	['a group of 256 members, each named', 'chats.get', () => ({ chat: chatKey(group) }), 1, 770],
+	['a group of 1,024 members, each with both forms', 'chats.get', () => ({ chat: chatKey(crowd) }), 1, 5_097],
+	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 13],
+	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 95],
+	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 56],
+	['50 hits for a word in 20,000 messages of 1,000 chats', 'messages.search', () => ({ query: 'needle', limit: 50 }), 50, 387],
+	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 148],
+	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 48],
+	['one message', 'messages.get', () => ({ message: messageKey(lastMessage as never) }), 1, 8],
+	['a page of 50 contacts', 'contacts.list', () => ({ limit: 50 }), 50, 51],
+]
+
+describe('rows read on 100,000 messages', () => {
+	it.each(MARKS)('reads at most its mark for %s', (_label, command, params, returned, atMost) =>
+		inObject(async (sql) => {
+			const measured = await measure(sql, command, params())
+			expect(measured.returned).toBe(returned)
+			expect(measured.read).toBeLessThanOrEqual(atMost)
+		}),
+	)
+
+	// A list counts reactions and names no reactor: with them named, these pages read 3,803 and 3,023 rows and returned 1,296,203 and 129,833 bytes.
+	it.each([
+		[200, 200, 893, 95_303],
+		[undefined, 20, 173, 9_743],
+	])('reads and returns at most its marks for a page (limit %s) of messages with 50 reactions each from many people', (limit, returned, atMost, bytes) =>
+		inObject(async (sql) => {
+			const measured = await measure(sql, 'messages.list', { chat: chatKey(heavy), limit })
+			expect(measured.returned).toBe(returned)
+			expect(measured.read).toBeLessThanOrEqual(atMost)
+			expect(measured.bytes).toBeLessThanOrEqual(bytes)
+		}),
+	)
+
+	it('reads for a name only once for a page, however many rows share it', () =>
+		inObject(async (sql) => {
+			const one = await measure(sql, 'messages.list', { chat: chatKey(group), limit: 1 })
+			const fifty = await measure(sql, 'messages.list', { chat: chatKey(group), limit: 50 })
+			expect(fifty.read - one.read).toBeLessThanOrEqual(110) // 49 more messages, and the senders and quotes they add: not a lookup for every message
+		}))
+
+	it('pages 20 messages and 20 hits when no limit is given, and 50 chats and contacts', () =>
+		inObject(async (sql) => {
+			expect((await measure(sql, 'messages.list', { chat: chatKey(group) })).returned).toBe(20)
+			expect((await measure(sql, 'messages.search', { query: 'needle' })).returned).toBe(20)
+			expect((await measure(sql, 'chats.list', {})).returned).toBe(50)
+			expect((await measure(sql, 'contacts.list', {})).returned).toBe(50)
+		}))
+
+	it('takes under 500 ms for a page of messages: ten times the live mark, so only a pathological slowdown fails here, under any parallel load', () =>
+		inObject(async (sql) => {
+			const start = performance.now()
+			for (let i = 0; i < 10; i++) await measure(sql, 'messages.list', { chat: chatKey(group), limit: 50 })
+			expect((performance.now() - start) / 10).toBeLessThan(500) // PR 8's Perf check holds the 50 ms mark, on the deployed service
+		}))
+})

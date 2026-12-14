@@ -92,6 +92,7 @@ describe('log', () => {
 	it.each([
 		['a bad parameter', commandLine('a', 'auth.start', 1, { code: 'params', message: 'm' }), 'warn'],
 		['a refused command', commandLine('a', 'auth.start', 1, { code: 'forbidden', message: 'm' }), 'warn'],
+		['an id nothing has', commandLine('a', 'chats.get', 1, { code: 'not_found', message: 'm' }), 'warn'],
 		['a conflict', commandLine('a', 'auth.start', 1, { code: 'conflict', message: 'm' }), 'warn'],
 		['an upstream failure', commandLine('a', 'auth.start', 1, { code: 'upstream', message: 'm' }), 'error'],
 		['a command timeout', commandLine('a', 'auth.start', 1, { code: 'timeout', message: 'm' }), 'error'],

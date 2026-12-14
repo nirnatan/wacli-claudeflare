@@ -46,14 +46,27 @@ export const getChat = (sql: Sql, id: ChatId): ChatRow | null => {
 	return row ? toChat(row) : null
 }
 
+const matching = (sql: Sql, candidates: readonly string[]): ChatRow[] => {
+	const byJid = inList('jid', candidates)
+	const byAlt = inList('alt_jid', candidates)
+	return sql.all<ChatSqlRow>(`SELECT ${COLUMNS} FROM chats WHERE ${byJid.sql} OR ${byAlt.sql}`, ...byJid.args, ...byAlt.args).map(toChat)
+}
+
 /** The chat any of these JIDs belongs to. When they match two rows (`split`), the row of the first JID that matches wins; rows are never merged. */
 export const findChat = (sql: Sql, jids: readonly string[]): { row: ChatRow; split: boolean } | null => {
 	const candidates = normalizeJids(jids)
-	const byJid = inList('jid', candidates)
-	const byAlt = inList('alt_jid', candidates)
-	const rows = sql.all<ChatSqlRow>(`SELECT ${COLUMNS} FROM chats WHERE ${byJid.sql} OR ${byAlt.sql}`, ...byJid.args, ...byAlt.args).map(toChat)
+	const rows = matching(sql, candidates)
 	const row = rowOfFirst(candidates, rows, (r, jid) => r.jid === jid || r.altJid === jid)
 	return row ? { row, split: rows.length > 1 } : null
+}
+
+/** Every chat any of these JIDs belongs to, newest activity first: a split leaves two rows for one person, and a lookup shows both. */
+export const findChats = (sql: Sql, jids: readonly (string | null | undefined)[]): ChatRow[] => matching(sql, normalizeJids(jids)).sort((a, b) => b.lastMessageAt - a.lastMessageAt || b.id - a.id)
+
+/** The chats with these ids, in no order; an id nothing has is left out. */
+export const getChats = (sql: Sql, ids: readonly ChatId[]): ChatRow[] => {
+	const list = inList('id', ids)
+	return sql.all<ChatSqlRow>(`SELECT ${COLUMNS} FROM chats WHERE ${list.sql}`, ...list.args).map(toChat)
 }
 
 /** Gives a found one-to-one chat the other JID form when it has none. A split fills nothing, and another row holding that form makes a split. */

@@ -1,7 +1,7 @@
 import { proto } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import { messageCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
-import { deleteChat, deleteChatMessages, deleteMessages, editMessage, getMessage, getMessageByKey, getMessageRaw, insertMessage, listMessages, raiseMessageStatus, revokeMessage, setMessageReactions } from '../../src/store/messages'
+import { deleteChat, deleteChatMessages, deleteMessages, editMessage, getMessage, getMessageByKey, getMessageRaw, getMessagesByWaIds, insertMessage, listMessages, raiseMessageStatus, revokeMessage, setMessageReactions } from '../../src/store/messages'
 import { searchMessages } from '../../src/store/search'
 import type { ChatId, MessageId } from '../../src/store/types'
 import { getChat } from '../../src/store/chats'
@@ -466,5 +466,22 @@ describe('listMessages', () => {
 			const chat = aChat(sql)
 			const ids = Array.from({ length: 5 }, (_, i) => insertMessage(sql, text(chat, `S${i}`, T, 'same second')).id)
 			expect(walk(sql, chat, 2).flat()).toEqual([...ids].reverse())
+		}))
+})
+
+describe('getMessagesByWaIds', () => {
+	it('returns the messages of one chat with the ids given, and not those of another chat or an id nothing has', () =>
+		withStore((sql) => {
+			const chat = aChat(sql)
+			const other = aChat(sql, '15550002222@s.whatsapp.net')
+			insertMessage(sql, text(chat, 'A', 1000, 'one'))
+			insertMessage(sql, text(chat, 'B', 2000, 'two'))
+			insertMessage(sql, text(other, 'A', 3000, 'elsewhere'))
+			expect(
+				getMessagesByWaIds(sql, chat, ['A', 'B', 'MISSING'])
+					.map((row) => row.text)
+					.sort((x, y) => String(x).localeCompare(String(y))),
+			).toEqual(['one', 'two'])
+			expect(getMessagesByWaIds(sql, chat, [])).toEqual([])
 		}))
 })

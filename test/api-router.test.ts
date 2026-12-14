@@ -107,10 +107,14 @@ describe('a parameter from the wrong source is refused, and never reaches the co
 		expect(run).not.toHaveBeenCalled()
 	})
 
-	it('names the unknown query parameter', async () => {
+	it.each([
+		['a query name the route does not take', '/acct/session?a%20phrase%20someone%20typed=1', { method: 'DELETE' }, 'this route takes only the query parameters force'],
+		['a query name on a route that takes none', '/acct/status?connect=true', {}, 'this route takes no query parameters'],
+		['a body key the route does not take', '/acct/pairing', { method: 'POST', body: '{"method":"qr","15550001111@s.whatsapp.net":1}' }, 'this route takes only the body parameters method, phone'],
+	] as const)('names the parameters the route takes, and nothing the caller sent, for %s', async (_what, path, init: RequestInit, message) => {
 		const { call } = setup()
-		const res = await call('/acct/status?connect=true')
-		expect(await res.json()).toEqual(failure('params', 'this route has no query parameter "connect"'))
+		const res = await call(path, init)
+		expect(await res.json()).toEqual(failure('params', message))
 	})
 })
 
@@ -280,14 +284,14 @@ describe('routes that do not exist', () => {
 		const { run, call } = setup()
 		const res = await call('/acct/pairing', { method: 'GET' })
 		expect(res.status).toBe(404)
-		expect(await res.json()).toEqual(failure('not_found', 'this route does not take GET; it takes POST, DELETE'))
+		expect(await res.json()).toEqual(failure('not_found', 'this route takes only POST, DELETE'))
 		expect((await call('/acct/status', { method: 'DELETE' })).status).toBe(404)
 		expect(run).not.toHaveBeenCalled()
 	})
 })
 
 describe('errors', () => {
-	const STATUS = { params: 400, forbidden: 403, conflict: 409, budget: 429, internal: 500, upstream: 502, timeout: 504 } as const
+	const STATUS = { params: 400, forbidden: 403, not_found: 404, conflict: 409, budget: 429, internal: 500, upstream: 502, timeout: 504 } as const
 
 	it.each(Object.entries(STATUS))('answers a %s failure with status %i in the one error shape', async (code, status) => {
 		const { call } = setup(async () => ({ ok: false, code, error: 'why' }) as CommandFailure)
@@ -297,6 +301,6 @@ describe('errors', () => {
 	})
 
 	it('pins the status of every code', () => {
-		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401, not_found: 404 })
+		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401 })
 	})
 })

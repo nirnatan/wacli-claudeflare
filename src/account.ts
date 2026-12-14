@@ -35,6 +35,7 @@ const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed'
 export class Account extends DurableObject<Env> implements CommandContext {
 	readonly session: Session<Intake>
 	readonly sync: SyncRunner
+	readonly sql: Sql
 	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 	readonly mode: ServiceMode
@@ -46,6 +47,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)
+		this.sql = sql
 		ensureStoreSchema(sql)
 		const write = sessionLog(this.#account)
 		this.session = new Session(

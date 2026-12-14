@@ -26,7 +26,7 @@ export type Surface = 'api' | 'page'
 
 /** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
 const LEVEL = {
-	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', budget: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
+	command: { params: 'warn', forbidden: 'warn', conflict: 'warn', budget: 'warn', not_found: 'warn', upstream: 'error', timeout: 'error', internal: 'error' },
 	connect: { closed: 'error', revoked: 'error', restartRequired: 'error', unlinkFailed: 'error', failed: 'error', timeout: 'error' },
 	pairing: { conflict: 'warn', upstream: 'error', timeout: 'error' },
 	pairingKey: { failed: 'error' },

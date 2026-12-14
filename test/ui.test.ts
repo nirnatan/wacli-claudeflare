@@ -471,7 +471,7 @@ describe('pairing by code', () => {
 	)
 
 	it.each([
-		['a missing phone field', { method: 'code' }, '&quot;phone&quot;'],
+		['a missing phone field', { method: 'code' }, 'phone is required'],
 		['an unknown method', { method: 'sms' }, 'method must be &quot;qr&quot; or &quot;code&quot;'],
 		['no method', {}, 'method must be &quot;qr&quot; or &quot;code&quot;'],
 	])('re-renders the unpaired page for %s', async (_case, form, message) => {

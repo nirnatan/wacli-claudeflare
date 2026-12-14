@@ -1,7 +1,6 @@
-import * as v from 'valibot'
 import { SessionError } from '../wa/errors'
 import type { SyncFailure } from '../wa/sync'
-import { CommandError, defineCommand } from './define'
+import { CommandError, defineCommand, paramsOf } from './define'
 
 /** A failed run becomes the error its caller sees: the run has already written `sync_state` and its log line. */
 function failed({ code, message, retryAfterSeconds }: SyncFailure): Error {
@@ -14,7 +13,7 @@ export const syncCommands = {
 	// `fetch`, so read-only mode allows it: a service that never syncs has nothing to read. Every run still makes WhatsApp tell senders their messages were delivered.
 	sync: defineCommand({
 		effect: 'fetch',
-		params: v.object({}),
+		params: paramsOf({}),
 		run: async ({ sync }) => {
 			const report = await sync.run('command')
 			if (!report.ok) throw failed(report.failure)

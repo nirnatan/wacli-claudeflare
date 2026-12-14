@@ -198,4 +198,10 @@ describe('storedOtherForm', () => {
 			await store.keys.set({ 'lid-mapping': { '15550002222': 7 as never, '97531246809753_reverse': '' } })
 			expect(['15550009999@s.whatsapp.net', '120363000000000001@g.us', 'not a jid', '15550002222@s.whatsapp.net', '97531246809753@lid'].map((jid) => storedOtherForm(sql, jid))).toEqual([null, null, null, null, null])
 		}))
+
+	it('is null for a stored value that does not parse: a row that is not a mapping is no mapping', () =>
+		withStore((_store, sql) => {
+			sql.run("INSERT INTO signal_keys (type, id, value) VALUES ('lid-mapping', '15550003333', '{not json'), ('lid-mapping', '97531246803333_reverse', '')")
+			expect([storedOtherForm(sql, '15550003333@s.whatsapp.net'), storedOtherForm(sql, '97531246803333@lid')]).toEqual([null, null])
+		}))
 })

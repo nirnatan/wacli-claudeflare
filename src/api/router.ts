@@ -36,6 +36,10 @@ function compile(route: Route): Compiled {
 
 const rejected = (message: string): Response => errorResponse('params', message)
 
+/** The refusal of a name the route does not take. It names what the route takes and never what was sent, which can be a JID or a phrase. */
+const takesOnly = (where: 'query' | 'body', keys: ReadonlySet<string>): Response =>
+	rejected(keys.size === 0 ? `this route takes no ${where} parameters` : `this route takes only the ${where} parameters ${[...keys].join(', ')}`)
+
 async function readBody(request: Request, limit: number): Promise<string | Response> {
 	const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = request.body?.getReader()
 	if (!reader) return ''
@@ -67,7 +71,7 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 	pathKeys.forEach((key, index) => (raw[key] = matched[index + 1]))
 
 	for (const key of new Set(url.searchParams.keys())) {
-		if (!isQueryName(key) || !queryKeys.has(key)) return rejected(`this route has no query parameter ${JSON.stringify(key)}`)
+		if (!isQueryName(key) || !queryKeys.has(key)) return takesOnly('query', queryKeys)
 		const values = url.searchParams.getAll(key)
 		if (values.length > 1) return rejected(`query parameter ${key} is repeated`)
 		const decoded = v.safeParse(QUERY[key], values[0])
@@ -87,7 +91,7 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 	if (typeof body !== 'object' || body === null || Array.isArray(body)) return rejected('body must be a JSON object')
 	if (tooDeep(body)) return rejected(`the body nests deeper than ${MAX_DEPTH} levels`)
 	for (const [key, value] of Object.entries(body)) {
-		if (!bodyKeys.has(key)) return rejected(`this route has no body parameter ${JSON.stringify(key)}`)
+		if (!bodyKeys.has(key)) return takesOnly('body', bodyKeys)
 		raw[key] = value
 	}
 	return raw
@@ -106,7 +110,7 @@ export function createRouter(routes: readonly Route[]) {
 		})
 		if (atPath.length === 0) return errorResponse('not_found', 'there is no such route')
 		const hit = atPath.find(({ entry }) => entry.route.method === request.method)
-		if (!hit) return errorResponse('not_found', `this route does not take ${request.method}; it takes ${atPath.map(({ entry }) => entry.route.method).join(', ')}`)
+		if (!hit) return errorResponse('not_found', `this route takes only ${atPath.map(({ entry }) => entry.route.method).join(', ')}`)
 
 		const raw = await gather(request, url, hit.entry, hit.matched)
 		if (raw instanceof Response) return raw
