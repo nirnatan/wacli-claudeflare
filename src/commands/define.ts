@@ -56,17 +56,20 @@ export interface CommandFailure {
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema
 	readonly effect: CommandEffect
+	readonly description?: string // what an agent reads to choose the command (PR 8b's tools); every read command has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
+	readonly description?: string
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
 }): Command<Schema, Result> {
 	return {
 		params: spec.params,
 		effect: spec.effect,
+		description: spec.description,
 		execute: async (context, rawParams) => {
 			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
 				throw new CommandError('forbidden', 'this service is in read-only mode, so it cannot do this on WhatsApp; the mode is a deploy setting (SERVICE_MODE), not something a caller can change')
