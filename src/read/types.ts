@@ -3,10 +3,11 @@ import type { ChatKind, MessageKind } from '../store/types'
 /**
  * What the read commands return, written once for the REST routes, the MCP tools (PR 8b) and the tests.
  *
- * Every time is whole milliseconds since 1970-01-01T00:00:00Z (UTC), in every field of every result; a time the store does not have is null.
+ * Every time is an ISO 8601 string in UTC with milliseconds (`2026-12-14T09:30:00.000Z`), in every field of every result, because a
+ * language model reads it without arithmetic and a client parses it in one call; the store keeps milliseconds and the views convert.
  * Every id is opaque: a client passes it back as it got it. A JID appears only in a body, never in a URL.
  */
-export type Millis = number
+export type IsoTime = string
 
 /** Someone in a conversation. `me` is the account's owner, whose JID and name the store does not keep, so both are null. */
 export interface Person {
@@ -22,7 +23,7 @@ export interface ChatView {
 	kind: ChatKind
 	isGroup: boolean
 	name: string | null // a group's subject; for a person the contact's name, else WhatsApp's name for the chat
-	lastMessageAt: Millis | null // null for a chat with no stored message
+	lastMessageAt: IsoTime | null // null for a chat with no stored message
 	unreadCount: number // approximate: counted from the messages stored here, so it can differ from the phone's
 	archived: boolean
 	pinned: boolean
@@ -61,18 +62,18 @@ export interface QuotedView {
 export interface ReactionView {
 	emoji: string
 	by: Person
-	time: Millis | null
+	time: IsoTime | null
 }
 
 export interface MessageView {
 	id: string // msg_<n>; ids rise with time, and newer messages have higher ids
 	chat: string // chat_<n>
-	time: Millis // when WhatsApp stamped it
+	time: IsoTime // when WhatsApp stamped it
 	from: Person
 	kind: MessageKind
 	text: string | null // the text, or a media message's caption; null for a revoked message and for media with no caption
-	editedAt: Millis | null // set when the text shown is an edit
-	revokedAt: Millis | null // set when the sender deleted it for everyone; the text is gone
+	editedAt: IsoTime | null // set when the text shown is an edit
+	revokedAt: IsoTime | null // set when the sender deleted it for everyone; the text is gone
 	media: MediaView | null // the kind and its details, never the bytes (media download is PR 10)
 	quoted: QuotedView | null
 	reactions: ReactionView[]
@@ -108,7 +109,7 @@ export interface One<T> {
 
 /** What every read result carries besides its own fields: the time of the last successful sync, so a caller can tell how stale the data is; null before the first one. */
 export interface Synced {
-	syncedAt: Millis | null
+	syncedAt: IsoTime | null
 }
 
 /** What each read command returns; `defineRead` adds `Synced` to every one. */

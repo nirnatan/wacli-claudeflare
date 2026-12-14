@@ -9,6 +9,7 @@ import type { SearchRequest } from '../store/search'
 import type { ChatId, ChatRow, MessageId, MessageRow } from '../store/types'
 import { chatJids, chatNameOf, chatView } from './chats'
 import { namesOf } from './names'
+import { isoTime, isoTimeOrNull } from './time'
 import type { NameOf } from './names'
 import type { ChatView, MediaView, MessageInChat, MessageView, Person, QuotedView, ReactionView, SearchHit } from './types'
 
@@ -70,7 +71,7 @@ const reactionsOf = (row: MessageRow, { names }: Resolution): ReactionView[] =>
 		.filter((reaction) => reaction.text)
 		.map((reaction) => {
 			const jid = reactorJid(reaction.key)
-			return { emoji: reaction.text as string, by: reaction.key?.fromMe ? me() : { jid, name: names(jid), me: false }, time: Number(reaction.senderTimestampMs) || null } // the store keeps the time as a number
+			return { emoji: reaction.text as string, by: reaction.key?.fromMe ? me() : { jid, name: names(jid), me: false }, time: isoTimeOrNull(Number(reaction.senderTimestampMs) || null) } // the store keeps the time as a number
 		})
 
 /** The messages these rows quote, from their own chats: one statement for each chat that has a quote. */
@@ -104,12 +105,12 @@ function quotedView(row: MessageRow, resolved: Resolved): QuotedView | null {
 const messageView = (row: MessageRow, resolved: Resolved): MessageView => ({
 	id: messageKey(row.id),
 	chat: chatKey(row.chatId),
-	time: row.ts,
+	time: isoTime(row.ts),
 	from: personOf(row, resolved),
 	kind: row.kind,
 	text: row.text,
-	editedAt: row.editedAt,
-	revokedAt: row.revokedAt,
+	editedAt: isoTimeOrNull(row.editedAt),
+	revokedAt: isoTimeOrNull(row.revokedAt),
 	media: mediaOf(row),
 	quoted: quotedView(row, resolved),
 	reactions: reactionsOf(row, resolved),

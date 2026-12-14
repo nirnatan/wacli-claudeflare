@@ -6,6 +6,7 @@ import { chatKey } from '../store/ids'
 import type { ChatRow } from '../store/types'
 import { contactView } from './contacts'
 import { namesOf } from './names'
+import { isoTimeOrNull } from './time'
 import type { NameOf } from './names'
 import type { ChatDetail, ChatView, ChatsLookupResult, GroupView } from './types'
 
@@ -23,7 +24,7 @@ export const chatView = (row: ChatRow, names: NameOf): ChatView => ({
 	kind: row.kind,
 	isGroup: row.kind === 'group',
 	name: chatNameOf(row, names),
-	lastMessageAt: row.lastMessageAt || null, // 0 is the column's default for a chat with no message
+	lastMessageAt: isoTimeOrNull(row.lastMessageAt || null), // 0 is the column's default for a chat with no message
 	unreadCount: row.unreadCount,
 	archived: row.archived,
 	pinned: row.pinnedAt !== null,

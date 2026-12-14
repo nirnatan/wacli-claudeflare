@@ -1,4 +1,5 @@
 import type * as v from 'valibot'
+import { isoTimeOrNull } from '../read/time'
 import type { Synced } from '../read/types'
 import { defineCommand } from './define'
 import type { Command, CommandContext } from './define'
@@ -8,4 +9,4 @@ export const defineRead = <Schema extends v.GenericSchema, Result extends object
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result
 }): Command<Schema, Result & Synced> =>
-	defineCommand({ effect: 'read', params: spec.params, run: (context, params) => ({ ...spec.run(context, params), syncedAt: context.sync.status().lastSuccessAt }) })
+	defineCommand({ effect: 'read', params: spec.params, run: (context, params) => ({ ...spec.run(context, params), syncedAt: isoTimeOrNull(context.sync.status().lastSuccessAt) }) })

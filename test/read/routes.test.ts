@@ -9,7 +9,7 @@ import { parseChatKey } from '../../src/store/ids'
 import type { ChatId, EpochMs } from '../../src/store/types'
 import { ANN, ANN_LID, BOB, GROUP } from '../fixtures/events'
 import { failure } from '../helpers'
-import { CY, get, LONG_TEXT, post, seedReadAccount, STRANGER_LID, SYNCED_AT, T } from './fixture'
+import { CY, get, iso, LONG_TEXT, post, seedReadAccount, STRANGER_LID, SYNCED_AT, T } from './fixture'
 import type { Seeded } from './fixture'
 
 const ACCOUNT = 'read-main'
@@ -21,7 +21,7 @@ beforeAll(async () => {
 
 const json = async (res: Response): Promise<any> => res.json() // a response body is whatever the route sent
 
-const ann = () => ({ id: k.ann, jid: ANN_LID, altJid: ANN, kind: 'dm', isGroup: false, name: 'Ann Example', lastMessageAt: T + 8_500, unreadCount: 2, archived: false, pinned: true })
+const ann = () => ({ id: k.ann, jid: ANN_LID, altJid: ANN, kind: 'dm', isGroup: false, name: 'Ann Example', lastMessageAt: iso(T + 8_500), unreadCount: 2, archived: false, pinned: true })
 
 describe('GET /chats', () => {
 	it('lists chats newest activity first, named by their contacts, with the time of the last sync', async () => {
@@ -29,13 +29,13 @@ describe('GET /chats', () => {
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({
 			items: [
-				{ id: k.group, jid: GROUP, altJid: null, kind: 'group', isGroup: true, name: 'Trip planning', lastMessageAt: T + 13_000, unreadCount: 0, archived: false, pinned: false },
-				{ id: k.bob, jid: BOB, altJid: null, kind: 'dm', isGroup: false, name: 'Bob P', lastMessageAt: T + 9_000, unreadCount: 1, archived: false, pinned: false },
+				{ id: k.group, jid: GROUP, altJid: null, kind: 'group', isGroup: true, name: 'Trip planning', lastMessageAt: iso(T + 13_000), unreadCount: 0, archived: false, pinned: false },
+				{ id: k.bob, jid: BOB, altJid: null, kind: 'dm', isGroup: false, name: 'Bob P', lastMessageAt: iso(T + 9_000), unreadCount: 1, archived: false, pinned: false },
 				ann(),
 				{ id: k.empty, jid: CY, altJid: null, kind: 'dm', isGroup: false, name: 'Cy Shop', lastMessageAt: null, unreadCount: 0, archived: false, pinned: false },
 			],
 			nextCursor: null,
-			syncedAt: SYNCED_AT,
+			syncedAt: iso(SYNCED_AT),
 		})
 	})
 
@@ -114,7 +114,7 @@ describe('GET /chats/:chat', () => {
 				kind: 'group',
 				isGroup: true,
 				name: 'Trip planning',
-				lastMessageAt: T + 13_000,
+				lastMessageAt: iso(T + 13_000),
 				unreadCount: 0,
 				archived: false,
 				pinned: false,
@@ -128,12 +128,12 @@ describe('GET /chats/:chat', () => {
 					],
 				},
 			},
-			syncedAt: SYNCED_AT,
+			syncedAt: iso(SYNCED_AT),
 		})
 	})
 
 	it('returns a one-to-one chat with no group', async () => {
-		expect(await json(await get(ACCOUNT, `/chats/${k.ann}`))).toEqual({ item: { ...ann(), group: null }, syncedAt: SYNCED_AT })
+		expect(await json(await get(ACCOUNT, `/chats/${k.ann}`))).toEqual({ item: { ...ann(), group: null }, syncedAt: iso(SYNCED_AT) })
 	})
 
 	it.each([['chat_9999'], ['chat_0'], ['chat_01'], ['chat_-1'], ['chat_1.5'], ['chat_'], ['chat_99999999999999999999'], ['msg_1'], ['1'], ['x']])('answers not_found for %s, and never quotes it', async (id) => {
@@ -150,7 +150,7 @@ describe('POST /chats/lookup', () => {
 		expect(await res.json()).toEqual({
 			items: [ann()],
 			contact: { pn: ANN, lid: ANN_LID, name: 'Ann Example', savedName: 'Ann Example', pushName: 'Annie', verifiedName: null },
-			syncedAt: SYNCED_AT,
+			syncedAt: iso(SYNCED_AT),
 		})
 	})
 
@@ -161,7 +161,7 @@ describe('POST /chats/lookup', () => {
 	})
 
 	it('answers an unknown number with nothing, not an error', async () => {
-		expect(await json(await post(ACCOUNT, '/chats/lookup', { phone: '15550009999' }))).toEqual({ items: [], contact: null, syncedAt: SYNCED_AT })
+		expect(await json(await post(ACCOUNT, '/chats/lookup', { phone: '15550009999' }))).toEqual({ items: [], contact: null, syncedAt: iso(SYNCED_AT) })
 	})
 
 	it('finds a chat held only under the LID the contact has for the number, and both rows of a split', async () => {
@@ -202,38 +202,38 @@ describe('GET /chats/:chat/messages', () => {
 		const body = await json(res)
 		expect(body.chat).toEqual(ann())
 		expect(body.nextCursor).toBeNull()
-		expect(body.syncedAt).toBe(SYNCED_AT)
+		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 		const person = { jid: ANN_LID, name: 'Ann Example', me: false }
 		const base = { chat: k.ann, editedAt: null, revokedAt: null, media: null, quoted: null, reactions: [] }
 		expect(body.items).toEqual([
-			{ ...base, id: k.m.ghost, time: T + 8_500, from: person, kind: 'text', text: 'about that oops', quoted: { id: k.m.revoked, text: null, from: person } },
-			{ ...base, id: k.m.orphan, time: T + 8_000, from: person, kind: 'text', text: 'as I said', quoted: { id: null, text: null, from: null } },
+			{ ...base, id: k.m.ghost, time: iso(T + 8_500), from: person, kind: 'text', text: 'about that oops', quoted: { id: k.m.revoked, text: null, from: person } },
+			{ ...base, id: k.m.orphan, time: iso(T + 8_000), from: person, kind: 'text', text: 'as I said', quoted: { id: null, text: null, from: null } },
 			{
 				...base,
 				id: k.m.quoting,
-				time: T + 7_000,
+				time: iso(T + 7_000),
 				from: { jid: null, name: null, me: true },
 				kind: 'text',
 				text: 'which picnic?',
 				quoted: { id: k.m.hello, text: 'hello from Ann about the picnic', from: person },
 				reactions: [
-					{ emoji: '👍', by: person, time: T + 7_500 },
-					{ emoji: '❤️', by: { jid: null, name: null, me: true }, time: T + 7_600 },
+					{ emoji: '👍', by: person, time: iso(T + 7_500) },
+					{ emoji: '❤️', by: { jid: null, name: null, me: true }, time: iso(T + 7_600) },
 				],
 			},
-			{ ...base, id: k.m.photo, time: T + 6_000, from: person, kind: 'image', text: 'the park gate', media: { mime: 'image/jpeg', size: 2_048, name: null } },
-			{ ...base, id: k.m.revoked, time: T + 4_000, from: person, kind: 'text', text: null, revokedAt: T + 5_000 },
-			{ ...base, id: k.m.edited, time: T + 2_000, from: person, kind: 'text', text: 'can you bring plates and cups', editedAt: T + 3_000 },
-			{ ...base, id: k.m.reply, time: T + 1_000, from: { jid: null, name: null, me: true }, kind: 'text', text: 'sounds great, see you at the picnic' },
+			{ ...base, id: k.m.photo, time: iso(T + 6_000), from: person, kind: 'image', text: 'the park gate', media: { mime: 'image/jpeg', size: 2_048, name: null } },
+			{ ...base, id: k.m.revoked, time: iso(T + 4_000), from: person, kind: 'text', text: null, revokedAt: iso(T + 5_000) },
+			{ ...base, id: k.m.edited, time: iso(T + 2_000), from: person, kind: 'text', text: 'can you bring plates and cups', editedAt: iso(T + 3_000) },
+			{ ...base, id: k.m.reply, time: iso(T + 1_000), from: { jid: null, name: null, me: true }, kind: 'text', text: 'sounds great, see you at the picnic' },
 			{
 				...base,
 				id: k.m.hello,
-				time: T,
+				time: iso(T),
 				from: person,
 				kind: 'text',
 				text: 'hello from Ann about the picnic',
 				reactions: [
-					{ emoji: '😂', by: { jid: ANN, name: 'Ann Example', me: false }, time: T + 500 }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
+					{ emoji: '😂', by: { jid: ANN, name: 'Ann Example', me: false }, time: iso(T + 500) }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
 					{ emoji: '🙏', by: { jid: null, name: null, me: false }, time: null }, // one with no key and no time; the empty reaction after it was a removal and is not shown
 				],
 			},
@@ -298,7 +298,7 @@ describe('POST /messages/search', () => {
 		const body = await search({ query: 'picnic' })
 		expect(body.items.map((m: { id: string }) => m.id)).toEqual([k.m.quoting, k.m.reply, k.m.hello])
 		expect(body.items[1]).toMatchObject({ chat: k.ann, chatName: 'Ann Example', isExcerpt: false, from: { me: true }, text: 'sounds great, see you at the picnic' })
-		expect(body.syncedAt).toBe(SYNCED_AT)
+		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 	})
 
 	it('matches every word, in the text as it was edited, and never in a revoked one', async () => {
@@ -373,7 +373,7 @@ describe('POST /messages/search', () => {
 describe('GET /messages/:message', () => {
 	it('returns one message with its chat', async () => {
 		const body = await json(await get(ACCOUNT, `/messages/${k.m.quoting}`))
-		expect(body.syncedAt).toBe(SYNCED_AT)
+		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 		expect(body.item).toMatchObject({ id: k.m.quoting, chat: k.ann, chatName: 'Ann Example', text: 'which picnic?', quoted: { id: k.m.hello } })
 		expect(body.item.reactions).toHaveLength(2)
 	})
@@ -395,7 +395,7 @@ describe('GET /contacts', () => {
 				{ pn: null, lid: STRANGER_LID, name: null, savedName: null, pushName: null, verifiedName: null },
 			],
 			nextCursor: null,
-			syncedAt: SYNCED_AT,
+			syncedAt: iso(SYNCED_AT),
 		})
 	})
 
