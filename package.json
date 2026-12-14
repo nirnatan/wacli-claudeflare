@@ -9,7 +9,8 @@
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
     "lint": "wrangler types && oxlint --report-unused-disable-directives --deny-warnings",
     "test": "npm run gen && vitest run --project 'unit-*' --coverage",
-    "test:canary": "npm run gen && vitest run --project canary"
+    "test:canary": "npm run gen && vitest run --project canary",
+    "check:local-auth": "npm run gen && node scripts/check-local-auth.mjs"
   },
   "dependencies": {
     "baileys": "7.0.0-rc14",
