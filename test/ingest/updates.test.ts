@@ -232,7 +232,7 @@ describe('a delete', () => {
 			expectIndexMatchesText(sql)
 		}))
 
-	it('removes a chat with its messages for chats.delete, writes nothing for one already gone, and drops its pending update', () =>
+	it('removes a chat with its messages for chats.delete, and writes nothing for one already gone, nor for the update a message of the same map left pending', () =>
 		withStore((sql) => {
 			run(sql, upsert(message({ id: 'A', text: 'one' }), message({ id: 'Z', chat: BOB, text: 'other' })))
 			const result = run(sql, { ...upsert(message({ id: 'B', at: 1, text: 'two' })), 'chats.delete': [ANN, '15550007777@s.whatsapp.net'] }) // B opens a pending update for a chat deleted in the same map

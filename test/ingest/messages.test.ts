@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { findChat, getChat } from '../../src/store/chats'
 import { getMessageByKey, getMessageRaw } from '../../src/store/messages'
 import type { Sql } from '../../src/db/sql'
-import { ANN, ANN_LID, BOB, GROUP, ME, message, RECEIVED, run, T0, upsert, Status, StubType } from '../fixtures/events'
+import { ANN, ANN_LID, BOB, GROUP, ME, ME_LID, message, RECEIVED, run, T0, upsert, Status, StubType } from '../fixtures/events'
 import { withStore } from '../store/helpers'
 
 const stored = (sql: Sql, id: string, jid = ANN) => {
@@ -219,14 +219,14 @@ describe('which chat a message belongs to', () => {
 
 	it('ignores remoteJidAlt on a message we sent, where it may be our own JID', () =>
 		withStore((sql) => {
-			run(sql, upsert(message({ id: 'S', fromMe: true, chat: ANN, alt: ME, text: 'sent' })))
+			run(sql, upsert(message({ id: 'S', fromMe: true, chat: ANN, alt: ME_LID, text: 'sent' })))
 			expect(findChat(sql, [ANN])?.row.altJid).toBeNull()
-			expect(findChat(sql, [ME])).toBeNull()
+			expect(findChat(sql, [ME_LID])).toBeNull()
 		}))
 
 	it('puts a message from a broadcast list in the chat with its sender, and ignores remoteJidAlt there', () =>
 		withStore((sql) => {
-			run(sql, upsert(message({ id: 'BL', chat: '15550009999@broadcast', participant: BOB, alt: ME, text: 'a broadcast' })))
+			run(sql, upsert(message({ id: 'BL', chat: '15550009999@broadcast', participant: BOB, alt: ME_LID, text: 'a broadcast' })))
 			expect(findChat(sql, [BOB])?.row).toMatchObject({ kind: 'dm', altJid: null })
 			expect(findChat(sql, ['15550009999@broadcast'])).toBeNull()
 		}))

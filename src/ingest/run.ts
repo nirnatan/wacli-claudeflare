@@ -154,11 +154,6 @@ export class Run {
 		return pending
 	}
 
-	/** A chat that is gone has nothing left to update. */
-	dropPending(id: ChatId): void {
-		this.#pending.delete(id)
-	}
-
 	/** Raises the chat's `last_message_at`, once per call whatever the number of messages. */
 	touch(id: ChatId, ms: number): void {
 		const { patch } = this.pending(id)

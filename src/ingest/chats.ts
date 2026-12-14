@@ -45,8 +45,7 @@ export const updateChatFields = (run: Run, chat: ChatUpdate): void => {
 export const removeChat = (run: Run, id: string): void => {
 	const row = run.find([id, ...run.otherForm(jidNormalizedUser(id))])
 	if (row === null) return run.skip() // already gone: a repeat of the same event
-	deleteChat(run.sql, row.id)
-	run.dropPending(row.id)
+	deleteChat(run.sql, row.id) // a pending update of the chat finds no row at the flush, and writes nothing
 }
 
 const adminOf = (p: GroupParticipant): GroupMeta['participants'][number]['admin'] => p.admin ?? (p.isSuperAdmin ? 'superadmin' : p.isAdmin ? 'admin' : null)
