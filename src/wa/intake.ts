@@ -211,7 +211,7 @@ export class Intake implements SocketHooks {
 		}
 	}
 
-	/** Runs inside Baileys' frame decoder, so it must never throw: a throw there would drop the rest of the frames in that chunk. */
+	/** Runs inside Baileys' frame decoder, so it must never throw: a throw there would stop the decoder before the frames that follow in that chunk. */
 	#seeIb(node: BinaryNode): void {
 		try {
 			const children = getAllBinaryNodeChildren(node)

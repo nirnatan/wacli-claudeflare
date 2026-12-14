@@ -10,7 +10,7 @@ export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_0
 
 /**
  * Where an open run is: `draining` until WhatsApp says it has sent the offline queue, `settling` once it has (`receivedPendingNotifications`) while
- * Baileys still processes it, ten stanzas at a time until the socket closes. On production the flag never came (2026-12-14), so a run can end in `draining`.
+ * Baileys still processes it, ten stanzas at a time until the socket closes. A run the flag never reaches ends in `draining`, by the quiet rule.
  */
 export type OpenPhase = 'draining' | 'settling'
 
