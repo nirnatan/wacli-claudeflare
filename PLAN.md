@@ -13,7 +13,7 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 **What exists** (built, merged and deployed by Workers Builds, except the last item):
 
 - The message store (PR 5): `chats`, `messages`, `contacts` and the FTS5 index, with typed functions to upsert, read, page and search them, in `src/store/`; `Sql` in `src/db/sql.ts`, which counts every row read and written, and runs every statement `AuthStore` and the store make. Only ingest (PR 6) calls it.
-- A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and REST routes for the auth commands (PR 4): `GET /status`, `POST /pairing`, `DELETE /pairing`, `DELETE /session` under `/v1/accounts/:account`. The RPC route is gone.
+- A Worker with bearer authentication by scope (PR 8c, built on branch `feat-token-scopes`, **not deployed**: an optional `AGENT_TOKEN` carries `read` and `sync`, no bearer carries `admin`), `GET /v1/version`, `GET /internal/handshake`, and the REST route `GET /status` for the auth commands under `/v1/accounts/:account`. Pairing, cancelling and logging out were REST routes from PR 4 and are the pages' alone since PR 8c. The RPC route is gone.
 - Ingest (PR 6): `ingest(sql, events, options)` in `src/ingest/` writes the event map `ev.process` hands over into the store in one transaction, never throws, and returns the counters the sync reads back. 100 text messages cost 402 to 410 counted rows when they go to 1 to 5 existing chats (see [Ingest](#ingest) and [PR 6](#pr-6-ingest)). `Account` installs the buffer shim, because the edge has workerd's `utf8Write` bug. The sync (PR 7a) is its caller.
 - The read endpoints (PR 8, merged as #27 and live on production since 2026-12-14): seven `read` commands and their routes (`chats.list`, `chats.get`, `chats.lookup`, `messages.list`, `messages.search`, `messages.get`, `contacts.list`) answer from the store, with names, quotes and reactions resolved once for each page, never `raw`, and times as ISO 8601 strings in UTC (see [Read responses](#read-responses)). A live check on 2026-12-14 answered every route with 200 on real data, and found what was missing ([PR 8](#pr-8-read-endpoints)); its Perf box and the `chats.lookup` live check stay open.
 - The `Account` Durable Object: Baileys auth state in SQLite, QR and phone-code pairing, logout, the revoked-session marker; and a server-rendered pairing page at `/ui`.
@@ -37,8 +37,8 @@ Until PR 7a is deployed, nothing is synced or sent. **Inferred:** any connection
 3. PR 7c: connections for commands that need WhatsApp.
 4. PR 8: its perf check and the live check of `chats.lookup`.
 5. PR 8a: deploy it, and its live and perf checks (built: names, inbox, unread).
-6. PR 8c: OAuth for every caller, REST and MCP alike (owner decisions 13 and 14).
-7. PR 8b: an MCP endpoint over the same commands; it goes live only after PR 8c.
+6. PR 8c: the token split (built: an agent token that reads and syncs, and cannot pair or unlink); its live check and the owner setting `AGENT_TOKEN`.
+7. PR 8b: an MCP endpoint over the same commands; it inherits PR 8c's scopes.
 8. PR 9: sending text.
 9. PR 10: media download on demand.
 
@@ -71,8 +71,10 @@ Quoted exactly. Only these are settled.
 10. **The main use** (2026-12-14). "The service is going to be used mainly to connect an AI agent to my personal WhatsApp". So volume is one person's traffic, and correctness matters more than squeezing the write budget.
 11. **An MCP endpoint** (2026-12-14). "add MCP endpoint". See [PR 8b](#pr-8b-mcp-endpoint).
 12. **The pairing method** (2026-12-14). "I paired with QR code". The real pairing of 2026-12-14 was by QR code. Pairing by code has not run with a real phone.
-13. **OAuth, in its own pull request** (2026-12-14). "I want to add oauth but let's do it in it's own PR". See [PR 8c](#pr-8c-oauth). It replaces the token split of decision 16 as the way access is separated.
-14. **What OAuth protects** (2026-12-14). Asked "What should OAuth protect: the agent's access through MCP, or every caller including REST?", the owner answered "Every caller". So OAuth covers the REST routes and the MCP endpoint alike.
+13. **OAuth, in its own pull request** (2026-12-14). "I want to add oauth but let's do it in it's own PR". **Superseded by decision 15:** OAuth is now a later entry ([Later, if asked](#later-if-asked)), and [PR 8c](#pr-8c-the-token-split) is the token split.
+14. **What OAuth protects** (2026-12-14). Asked "What should OAuth protect: the agent's access through MCP, or every caller including REST?", the owner answered "Every caller". **Superseded by decision 15.** The token split covers every caller too: the REST routes and the MCP endpoint take the same bearer, whose scopes `bearerScopes` decides.
+
+15. **The token split instead of OAuth** (2026-12-14). Asked "Should I stop the OAuth build and do the scoped-token split instead?", the owner answered "Yes". So the agent's credential is a second secret, `AGENT_TOKEN`, that reads and syncs, and pairing, cancelling and logging out are done from the pages. See [PR 8c](#pr-8c-the-token-split).
 
 This plan reads decision 8 as: no fallback may drop either method.
 
@@ -97,15 +99,15 @@ Open. Each row has the default an agent builds if you do not answer.
 | 13 | No JID, phone number or message text in a URL | Opaque ids in paths; phone numbers and search words in `POST` bodies, because Cloudflare logs every URL path. |
 | 14 | The other design details marked **proposal** (done-rule timings, backoff, connection reuse, page size, the LID rule) | Built as written, then corrected by the live checks. |
 | 15 | What ingest drops or leaves unsettled | Accepted as listed in [What ingest does not settle](#what-ingest-does-not-settle), each with the pull request that settles it. |
-| 16 | How the agent's access is separated from the owner's | **Superseded by owner decisions 13 and 14**: OAuth for every caller, in its own pull request ([PR 8c](#pr-8c-oauth)). The split into an admin token and an agent token, recommended here before, is no longer the plan. Until PR 8c lands, the read routes ship behind the existing bearer token, which also reaches pairing and logout. The concern stays: every incoming message is untrusted text the agent reads, so a prompt injected through a message must not be able to unlink the device or switch pairing on. |
-| 17 | Which chats the agent may send to, and which it may not read, before sending is built | **Recommendation, not yet your decision.** A list of chats the agent may send to (default: none) and a list it may not read (default: none), decided before PR 9 and applied in the commands, not in the model's prompt. |
+| 16 | How the agent's access is separated from the owner's | **Settled by owner decision 15 and built in PR 8c** (branch `feat-token-scopes`, not deployed): an optional second secret, `AGENT_TOKEN`, is the API key and carries `read` and `sync`; no bearer carries `admin`; `API_TOKEN` stays the pages' password. The concern it answers: every incoming message is untrusted text the agent reads, so a prompt injected through a message must not be able to unlink the device or switch pairing on. While `AGENT_TOKEN` is unset, `API_TOKEN` is still accepted as a bearer with `read` and `sync`, so nothing breaks before the owner sets it. |
+| 17 | Which chats the agent may send to, and which it may not read, before sending is built | **Recommendation, not yet your decision.** A list of chats the agent may send to (default: none) and a list it may not read (default: none), decided before PR 9 and applied in the commands, not in the model's prompt. PR 9 decides the lists together with the credential that carries `send`: no token carries it today. |
 | 19 | A daily bound on rows read, before the MCP endpoint goes live | **Open.** Default: no bound until you decide. Reads have no bound today. The Free plan allows 5,000,000 rows read a day for all accounts together; the worst pages measured read 953 to 5,097 rows ([Read responses](#read-responses)), so 1,000 to 5,000 such calls a day would spend it, and an agent in a loop can make them. What happens at the cap is **inferred** from the documentation ("further operations ... may fail"): SQL fails until 00:00 UTC, the sync and the auth store's writes included. Options: (a) a read meter kept in memory per account, refusing with `budget` and `Retry-After` past a share of the day, as the write budget does (`ROWS_BUDGET`); (b) a cap on the group members named per call (a group of 1,024 costs about 5,000 rows); (c) both. |
 | 18 | Bring PR 7b (history sync) forward | **Finding, not yet your decision.** With history sync off (`shouldSyncHistoryMessage` returns `false`), every socket makes Baileys write a warning that disabling all sync keeps it from the initial LID mappings and leads to instability and session errors (`Socket/socket.js` line 36; seen on a real local socket on 2026-12-14 through the new logger lines). That is about 96 `warn` lines a day at 15 minutes until PR 7b. The default is to keep PR 7b in its place; the warning is a reason to bring it forward. |
 
 ## Architecture
 
 	client (curl, script, agent)
-	        |  HTTPS, Authorization: Bearer <API_TOKEN>
+	        |  HTTPS, Authorization: Bearer <AGENT_TOKEN, or API_TOKEN until it is set>
 	        v
 	Worker "gateway": /v1/accounts/:account/*  ->  route table  ->  command name + raw parameters
 	        |                                                          (and /ui, the pairing page)
@@ -561,7 +563,7 @@ PR 4 builds the routing layer. Later pull requests add routes.
 - **Bodies are bounded.** A route with no body parameters accepts an absent or empty body and refuses one with content after its first chunk. A route with one reads at most `MAX_BODY_BYTES`, 4 x 65,536 + 1,024 bytes (WhatsApp's text limit, about 65,000 characters per the owner and not checked, at up to 4 bytes each, plus the JSON), counted as the bytes arrive, and refuses more with `params`, as it does invalid UTF-8, a broken-off upload, and nesting deeper than 32 levels. The gateway Worker has 10 ms of CPU a request on the Free plan.
 - **Response bodies.** A list returns `{ items, nextCursor, syncedAt }`, `limit` 20 by default for messages and search and 50 for chats and contacts, with the cursors from [Tables](#tables); a `limit` outside 1 to 200 is `params`, not clamped, so a caller that asked for 500 learns it. A single item returns `{ item, syncedAt }`. `syncedAt` is the last successful sync, so a caller can see how stale the data is. **Every time in every read response is an ISO 8601 string in UTC with milliseconds (`2026-12-14T09:30:00.000Z`)**; the store keeps milliseconds. The read commands' exact shapes are in [Read responses](#read-responses). Any other command returns its result object. `POST /pairing` returns `auth.start`'s result: `{ method: 'qr', qr }` (the QR text, which the client draws), `{ method: 'code', code }`, or `{ method, linking: true }` once the phone has accepted.
 - **One error shape**: `{ "error": { "code": "<code>", "message": "<text>" } }`. The status comes from `HTTP_STATUS` in `src/http.ts`: `params` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `budget` 429, `internal` 500, `upstream` 502, `timeout` 504. `unauthorized`, `budget` and both kinds of `not_found` (the router's, for an unknown route or account, and a command's) are built. PR 7a, whose `sync` is the first command that checks the write budget, adds `budget` in one change: the status entry, the `CommandFailure` variant `{ ok: false, code: 'budget', error, retryAfterSeconds }`, the router's `Retry-After` (seconds to the next 00:00 UTC, rounded up, never negative), the `LEVEL` entry, the page hint, and the tests. **Built in PR 8:** `not_found` is a command error code (status 404, a warning-level `command` line, a page hint) for an id or a cursor the service did not make for that call, whether unknown, malformed, deleted, or made for another list. Its message names what was not found (`there is no such chat`) and never quotes what the caller sent.
-- **Bearer authentication** as today (`tokenMatches`). **Logs**: `Account.execute` writes the command line; the gateway adds none, because Cloudflare logs every invocation.
+- **Bearer authentication by scope** (PR 8c): the bearer carries `read` and `sync` (`AGENT_TOKEN`, or `API_TOKEN` while that is unset), and each command checks the scope it needs inside `execute`. A missing or wrong token is the 401 above with no log line; a scope refusal is `forbidden` (403). `AGENTS.md`, "Auth", has the rule. **Logs**: `Account.execute` writes the command line; the gateway adds none, because Cloudflare logs every invocation.
 
 ### Routes
 
@@ -571,10 +573,7 @@ All under `/v1/accounts/:account`, except the first two. Every row is a **propos
 |---|---|---|---|---|---|---|
 | GET | `/v1/version` | none | | | built | |
 | GET | `/internal/handshake` | none | | | built | |
-| GET | `/status` | `auth.status` | session | none | 4 | Carries `sync_state` from PR 7a; no separate health route. |
-| POST | `/pairing` | `auth.start` | session | body: `method`, `phone` | 4 | The phone number stays out of the URL. |
-| DELETE | `/pairing` | `auth.cancel` (new) | session | none | 4 | `cancelPairing`'s rule moves into `Session`. |
-| DELETE | `/session` | `auth.logout` | session | query: `force` | 4 | |
+| GET | `/status` | `auth.status` | session (needs `read`) | none | 4 | Carries `sync_state` from PR 7a; no separate health route. |
 | POST | `/sync` | `sync` | fetch | none | built (7a) | |
 | GET | `/chats` | `chats.list` | read | query: `kind`, `unread`, `cursor`, `limit` | built (8; `unread` 8a) | Groups are chats (`?kind=group`): one id space. `unread=true` keeps the chats with unread messages. |
 | POST | `/chats/lookup` | `chats.lookup` | read | body: `phone` | built (8) | A phone number to its chats and its person, from the store; the number is not in a URL. |
@@ -588,7 +587,7 @@ All under `/v1/accounts/:account`, except the first two. Every row is a **propos
 | POST | `/messages` | `messages.send` | outbound | body: `chat` or `phone`, `text`, `replyTo` | 9 | A first message to a number has no chat id yet. |
 | GET | `/messages/:message/media` | `media.get` | fetch | path: `message` | 10 | |
 
-The RPC route `POST /v1/accounts/:account/commands/:name` is removed in PR 4, once the three auth commands have routes. The pairing page does not use it: it calls `Account.execute` directly.
+`POST /pairing`, `DELETE /pairing` and `DELETE /session` were routes of PR 4 and were removed in PR 8c: `auth.start`, `auth.cancel` and `auth.logout` need `admin`, which no bearer carries, so only the pages call them. The RPC route `POST /v1/accounts/:account/commands/:name` is removed in PR 4, once the three auth commands have routes. The pairing page does not use it: it calls `Account.execute` directly.
 
 **OpenAPI** (**proposal**): not built until a client needs it; the route table and valibot schemas can generate it in one small pull request.
 
@@ -719,7 +718,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 	next:   PR 7a live checks ─┬─> PR 7b history
 	                    └─> PR 7c connections ─┬─> PR 9 send (blocked on reused ids, see PR 9)
 	        PR 8 live and perf checks ───────────┤
-	        PR 8a live and perf checks ─> PR 8c OAuth ─> PR 8b MCP endpoint live (decisions 17 and 19 first)
+	        PR 8a live and perf checks ─> PR 8c token split (built) ─> PR 8b MCP endpoint live (decisions 17 and 19 first)
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
 
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
@@ -953,26 +952,51 @@ Built on branch `feat-names-inbox` (not pushed, not deployed), widened by the li
 - [ ] Perf: run PR 8's Perf box as written after this pull request is deployed; its pass mark and its reading hold here. And the group query's cost: `groupFetch.ms` of the first run and the `Account` object's `cpuTime` for that run in the tail, against 360 to 480 ms for a run without the query.
 - [ ] Budget: rows written by the first day with the query against `budgetRows` of the last `sync` line: each attempt is 1 row, and 1 chat row for each group whose name or members changed. Pass: the day's total is within 1 + 11 + 4 rows of the day before, and a day where nothing changes adds at most 2 rows (4 only while WhatsApp does not answer).
 
-### PR 8c: OAuth
+### PR 8c: the token split
 
-- [ ] Owner decisions 13 ("I want to add oauth but let's do it in it's own PR") and 14 ("Every caller"): OAuth protects the REST routes and the MCP endpoint alike. It replaces the token split of decision 16 as the way the agent's access is separated from the owner's.
-- [ ] Order: after PR 8, and before the MCP endpoint (PR 8b) goes live. Until it lands, the read routes ship behind the existing bearer token.
-- [ ] **Open, not yet asked:** who the identity provider is; what becomes of the bearer token (kept for the pairing pages and scripts, or retired) and of the pairing pages' own sign-in (a cookie signed with the token today); and whether it fits the Free plan with no new paid product (Cloudflare Access is excluded, because it asks for payment details; whatever stores clients and tokens must be a Free plan binding, and the gateway's 10 ms of CPU a request must hold for token checks). Settle these with the owner before the pull request.
-- [ ] Unit: every REST route and every MCP tool refuses a request without a valid token; a token's scope limits what it reaches (an agent's token cannot reach pairing, logout or cancel); no token or code appears in a log line or a URL.
+Built on branch `feat-token-scopes` (not pushed, not deployed). Owner decision 15 (2026-12-14): asked "Should I stop the OAuth build and do the scoped-token split instead?", the owner answered "Yes". It replaces the earlier plan for this pull request, OAuth for every caller (decisions 13 and 14); [Later, if asked](#later-if-asked) keeps what the OAuth spike found. The rule is in `AGENTS.md` ("Auth"). Tick a Live box only after running it as written.
+
+- [x] Change: a closed scope type (`read`, `sync`, `send`, `admin`); each command's scope from its effect in one table that fails to compile for a new effect, `auth.status` alone naming its own (`read`, with `connect` asking for `admin`); the check inside `Account.execute`, with the caller's scopes in the context, first of all checks. An optional second secret, `AGENT_TOKEN`, is the bearer and carries `read` and `sync`; `API_TOKEN` stays the pages' password and cookie key, and the pages carry every scope. No bearer carries `admin`, so `POST /pairing`, `DELETE /pairing` and `DELETE /session` are gone from the route table. No dependency, binding or storage.
+- [x] Migration: while `AGENT_TOKEN` is unset, `API_TOKEN` is still accepted as a bearer with `read` and `sync`; once it is set, `API_TOKEN` is 401 as a bearer on account routes. `GET /v1/version` reports `auth: { mode: "shared" | "split" | "misconfigured", problem? }`. `GET /internal/handshake` takes only `API_TOKEN`, in every mode.
+- [x] A misconfigured `AGENT_TOKEN` (under 32 characters, or equal to `API_TOKEN`) is refused at the point of use: every account route answers 500 and no bearer is accepted, `/v1/version` and the account page say why, and for the equal case the pages close too.
+- [x] Unit: each command's scope, and that no route needs a scope outside the agent's; the (deploy, bearer) to scopes table in both modes; every route with each kind of bearer in both modes and both misconfigurations; the pages with the agent token (it cannot sign in) and with the API token (pairing, cancel and logout work); `Account.execute` with a bearer's scopes cannot unlink a paired account; a walk over the log lines for any token (`test/auth.test.ts`, `test/auth-pages.test.ts`). Each was shown to fail against a deliberate break.
+- [ ] Live, after the owner sets `AGENT_TOKEN` (`AGENTS.md`, "Auth", has the commands). `BASE` is the deployed Worker's URL, the tokens are read from `.prod.vars` and never printed; every command prints status codes and `auth`, never a token:
+
+		A=<the account name>; API=$(grep '^API_TOKEN=' .prod.vars | cut -d= -f2-)
+		h() { curl -sS -o /tmp/r.json -w '%{http_code}\n' "$@"; }
+		# before the secret is set (the migration mode)
+		h -H "Authorization: Bearer $API" $BASE/v1/version; jq -c .auth /tmp/r.json          # 200 {"mode":"shared"}
+		h -H "Authorization: Bearer $API" $BASE/v1/accounts/$A/status                           # 200
+		h -H "Authorization: Bearer $API" -X DELETE $BASE/v1/accounts/$A/session               # 404
+		# set AGENT_TOKEN, then wait a minute for the old version to stop answering
+		AGENT=$(grep '^AGENT_TOKEN=' .prod.vars | cut -d= -f2-)
+		h -H "Authorization: Bearer $AGENT" $BASE/v1/version; jq -c .auth /tmp/r.json       # 200 {"mode":"split"}
+		h -H "Authorization: Bearer $AGENT" $BASE/v1/accounts/$A/status                        # 200
+		h -H "Authorization: Bearer $AGENT" "$BASE/v1/accounts/$A/chats?limit=1"               # 200
+		h -H "Authorization: Bearer $AGENT" -X POST $BASE/v1/accounts/$A/sync                  # 200 (a real sync of the account)
+		h -H "Authorization: Bearer $API" $BASE/v1/accounts/$A/status                           # 401
+		h -H "Authorization: Bearer $AGENT" $BASE/internal/handshake                            # 401
+		h -H "Authorization: Bearer $AGENT" -X POST -d '{"method":"qr"}' $BASE/v1/accounts/$A/pairing   # 404
+		printf 'token=%s' "$AGENT" | curl -sS -o /dev/null -w '%{http_code}\n' -H "Origin: $BASE" -H 'Sec-Fetch-Site: same-origin' -d @- $BASE/ui/login   # 401, and no cookie
+
+	Pass: every status as commented. In a browser, `/ui` signs in with the API token and refuses the agent token ("That token was not accepted."), the account page reads "An agent's key (AGENT_TOKEN) can read and sync", and "Log out this device" is still offered. In `npx wrangler tail wacli-claudeflare --format json`, the 401s wrote no line, and no line holds either token.
+- [ ] Perf: none measured. The gateway makes the same one pair of SHA-256 digests per request as before (`/v1/version` makes two); **inferred**, not measured. Record the gateway CPU of one `GET /status` from the tail after the deploy.
 
 ### PR 8b: MCP endpoint
 
 - [ ] Depends on: PR 8 (the read commands), and PR 7a for anything live. Owner decision 11 ("add MCP endpoint"); the use is decision 10 (an AI agent reading the owner's personal WhatsApp).
-- [ ] Change: a remote MCP server on the same Worker, over the same commands the REST routes run (status, `sync`, list chats, read messages, search; send only once PR 9 lands and only in `read-send` mode), behind bearer authentication, with no new Cloudflare product. It calls `Account.execute` like the REST router, so validation, the service-mode check and the log line apply unchanged, and a tool is a command with a name and a description, not new logic.
+- [ ] Change: a remote MCP server on the same Worker, over the same commands the REST routes run (status, `sync`, list chats, read messages, search; send only once PR 9 lands and only in `read-send` mode), behind the same bearer authentication as the REST routes, with no new Cloudflare product. It calls `Account.execute` like the REST router, so validation, the service-mode check and the log line apply unchanged, and a tool is a command with a name and a description, not new logic.
 - [ ] **Open, to settle by a spike before the pull request:** whether to speak the protocol by hand or through an SDK. The spike checks the Free plan (the Worker's 10 ms of CPU a request, 50 subrequests) and the bundle size against the 6.25 MiB the Worker is at today, and runs a real MCP client against `wrangler dev`. **Open:** the transport (streamable HTTP, or the older HTTP with server-sent events). Neither is decided here.
-- [ ] Before this endpoint goes live: [PR 8c](#pr-8c-oauth) (OAuth for every caller, owner decisions 13 and 14), decision 17 (lists of chats the agent may send to and may not read) and decision 19 (a daily bound on rows read). Every incoming message is untrusted text that the agent will read.
+- [ ] Inherits [PR 8c](#pr-8c-the-token-split): a tool is a command, so `Account.execute` checks its scope, and the endpoint takes its bearer through `bearerScopes` and passes those scopes to `runCommand`, so the migration mode and the misconfiguration refusal apply to it as to REST. No tool for `auth.start`, `auth.cancel` or `auth.logout`; `auth.status`'s `connect` is refused to a bearer. Nothing grants `send` yet.
+- [ ] Before this endpoint goes live: decision 17 (lists of chats the agent may send to and may not read) and decision 19 (a daily bound on rows read). Every incoming message is untrusted text that the agent will read.
 - [ ] Tools: a tool's description is its command's `description` (every read command has one). Its input schema comes from the command's valibot schema: every read schema converts to JSON Schema (objects, strings, picklists, bounded integers with defaults) except `phone` in `chats.lookup`, whose transform strips separators before its pattern applies; that tool declares `{ phone: string }` and states the rule in words (separators and a leading plus are stripped, then 7 to 15 digits with the country code). Converting adds a dependency or a small hand-written mapper; decide which in the pull request.
-- [ ] Unit: each tool returns what its command returns, a tool call in read-only mode that would send is refused, and a call without a valid OAuth token is refused (PR 8c).
+- [ ] Unit: each tool returns what its command returns, a tool call in read-only mode that would send is refused, and a call without a valid bearer token is 401, and a bearer holding `read` and `sync` gets `forbidden` for a command that needs `admin` or `send` (PR 8c).
 - [ ] Live: connect an MCP client to a Preview, list chats, search, run `sync`. Pass: each answers, and the logs show one `command` line per call.
 
 ### PR 9: send text
 
 - [ ] Depends on: PRs 7c and 8. Review-gated.
+- [ ] **A separate credential for sending.** Nothing grants `send` today: `AGENT_TOKEN` carries `read` and `sync` only ([PR 8c](#pr-8c-the-token-split)). This pull request decides, with decision 17's lists, a separate send-capable token (a third secret, or a different rule), so that the key an agent reads with cannot send. Until then a `send` command is unreachable.
 - [ ] **Blocker: ids are reused** ([Read responses](#read-responses), "Known limits"). A send must not act on a chat id alone: require the chat's JID echoed with the id and refuse a mismatch, or first migrate the tables so no id is ever reused (`chats.id` with `AUTOINCREMENT`, a message counter that never steps back), which is a migration of production rows.
 - [ ] Files: `src/wa/session.ts`, `src/wa/sender.ts`, `src/commands/define.ts`, `src/commands/send.ts`, `src/api/routes.ts`, `.oxlintrc.json`, `test/send*.test.ts`, `test/service-mode.test.ts`.
 - [ ] Change: [Sending and the service mode](#sending-and-the-service-mode) (Baileys encodes a long text with the same protobufjs, so whether the edge needs the buffer shim matters here too; PR 6 settles it): `Fetcher` and `Sender`, the lint rule on `baileys` imports, `getMessage` from the store, `messages.send` and `POST /messages`, text only.
@@ -999,6 +1023,7 @@ Built on branch `feat-names-inbox` (not pushed, not deployed), widened by the li
 - **More commands**: reactions, edits, revokes, read receipts, typing; groups, profile, archive, pin and mute.
 - **Search in scripts newer than Unicode 6.1**: the `unicode61` tokenizer's tables are from Unicode 6.1. A reviewer reported (2026-12-14) that a query word made only of such letters, such as Adlam `𞤀` or Georgian Mtavruli `Ა`, matches nothing and that such messages are not indexed. In local workerd that did not reproduce (**measured**, 2026-12-14): `𞤀` and `Ა` were indexed and found. What failed is case folding: `𞤢` did not find `𞤀`, and `ა` did not find `Ა`. The edge's SQLite is **not verified**. A tokenizer with newer tables, if one is ever asked for, fixes both.
 - **Store upkeep**: storage caps, cleanup, stats, and a chat merge if `splitChats` or `unmatchedUpdates` is not near 0. By the plan's own rule the storage part is no longer "if asked": an account at 10,000 messages a day reaches 1 GB in 157 days with `raw` (see [Tables](#tables)).
+- **OAuth, if a client requires it.** Owner decision 15 chose the token split, so OAuth waits for an MCP client that cannot take a bearer token. The spike is on branch `spike-oauth`, commit `e14a036`, `spikes/oauth/` (`@cloudflare/workers-oauth-provider` 1.4.0 beside the gateway, a client that runs the whole flow). What it found (the spike counts every KV call, and also ran the library's storage over a Durable Object's SQLite): the library fits the Worker; its tokens and codes live in KV, so each costs KV writes on the Free plan; anonymous client registration can spend the day's KV writes, so registration would have to sit behind the owner's sign-in; Cloudflare Access is excluded, because it asks for payment details. It would add a dependency and a binding, which this change avoided. The spike's figures were not re-run for this change, and the limits were not re-read: read them from Cloudflare's current documentation before any OAuth work.
 - **Clients and accounts**: a CLI or MCP server over the REST API; an account registry with a cap.
 
 ## What stays unproven
@@ -1033,6 +1058,7 @@ Built on branch `feat-names-inbox` (not pushed, not deployed), widened by the li
 - **2026-12-14, PR 7a.** Building the sync changed three things. Every socket the `Connection` builds now stores what it receives, because the page's check connection would otherwise have kept dropping the queue it acknowledges. The first failure retries after one interval, not two. And the grouping question was answered by a measurement: ingesting each map as it arrives costs 8 rows a live message against 6.2 for a gap's queue, and a fixed 4 rows a run. The owner also decided the main use (an AI agent over a personal account), asked for an MCP endpoint, and said the pairing was by QR code; PR 8b and decisions 16 and 17 record the first two.
 
 - **2026-12-14, PR 8.** Building the read endpoints changed the proposal in four places. `messages.list` returns its chat, so an agent reading a conversation needs one call, not two. A name costs three rows of reads each, so a page of chats reads 4 a row and a search across many chats about 8 a hit, over the three the plan aimed at; the other way, storing names, costs writes, which are the binding limit. `limit` is rejected outside its range. And the live check's rule that no path holds 7 digits could not hold, because a message id is a time times 1,000,000: the rule skips `msg_` ids.
+- **2026-12-14, PR 8c.** The owner stopped the OAuth build for the token split ("Should I stop the OAuth build and do the scoped-token split instead?", "Yes"). It is a second secret and a scope check inside every command: the agent's key reads and syncs, and pairing, cancelling and logging out are the pages' alone, with their three REST routes removed. OAuth is a later entry, with the spike's findings.
 - **2026-12-14, PR 8 review.** Two independent reviews found the structure sound and the contract not ready for a language model. Times became ISO strings, message ids letters, a message view lost its null and empty fields, every list got one text rule at 2,000 characters, message lists default to 20, names are taken across both contact rows of a person, `chats.lookup` reads Baileys' LID mapping, and every read command has a description. The owner decided OAuth in its own pull request, for every caller (decisions 13 and 14), which replaces the token split of decision 16. Reused ids became a blocker for PR 9, a daily bound on reads became decision 19, and finding a person by name and an inbox read became PR 8a.
 
 `research/` describes wacli and stays as background.
