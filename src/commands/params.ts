@@ -1,0 +1,32 @@
+import * as v from 'valibot'
+import { MAX_PAGE_SIZE, parseChatKey, parseMessageKey } from '../store/ids'
+import type { ChatId, MessageId } from '../store/types'
+import { CommandError } from './define'
+
+export const DEFAULT_LIMIT = 50
+const LIMIT_MESSAGE = `limit must be a whole number from 1 to ${MAX_PAGE_SIZE}`
+
+/** A page size, rejected outside its range rather than clamped, so a caller that asked for 500 learns it got 200. */
+export const limit = v.optional(v.pipe(v.number(LIMIT_MESSAGE), v.integer(LIMIT_MESSAGE), v.minValue(1, LIMIT_MESSAGE), v.maxValue(MAX_PAGE_SIZE, LIMIT_MESSAGE)), DEFAULT_LIMIT)
+
+export const cursor = v.optional(v.string('cursor must be a string'))
+
+/** An opaque id as a client sends it. Whether it names anything is the command's answer, `not_found`, so a malformed id and an unknown one look alike. */
+export const idText = (name: string) => v.string(`${name} must be a string`)
+
+/** What a command says when a caller names something this service never made or no longer has. The message never quotes the input. */
+export const notFound = (what: string): never => {
+	throw new CommandError('not_found', `there is no such ${what}`)
+}
+
+export const chatIdOf = (key: string): ChatId => parseChatKey(key) ?? notFound('chat')
+export const messageIdOf = (key: string): MessageId => parseMessageKey(key) ?? notFound('message')
+
+const MAX_CURSOR_LENGTH = 128 // a real cursor is under 40 characters
+
+/** The position a cursor stands for, or null for the first page. A cursor this list did not make is `not_found`, whether it came from another list or from nowhere. */
+export function positionOf<Position>(text: string | undefined, decode: (text: string) => Position | null): Position | null {
+	if (text === undefined) return null
+	const position = text.length <= MAX_CURSOR_LENGTH ? decode(text) : null
+	return position ?? notFound('page: the cursor was not made by this list')
+}

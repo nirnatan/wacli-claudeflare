@@ -287,7 +287,7 @@ describe('routes that do not exist', () => {
 })
 
 describe('errors', () => {
-	const STATUS = { params: 400, forbidden: 403, conflict: 409, budget: 429, internal: 500, upstream: 502, timeout: 504 } as const
+	const STATUS = { params: 400, forbidden: 403, not_found: 404, conflict: 409, budget: 429, internal: 500, upstream: 502, timeout: 504 } as const
 
 	it.each(Object.entries(STATUS))('answers a %s failure with status %i in the one error shape', async (code, status) => {
 		const { call } = setup(async () => ({ ok: false, code, error: 'why' }) as CommandFailure)
@@ -297,6 +297,6 @@ describe('errors', () => {
 	})
 
 	it('pins the status of every code', () => {
-		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401, not_found: 404 })
+		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401 })
 	})
 })

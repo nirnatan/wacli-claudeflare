@@ -2,10 +2,11 @@ import * as v from 'valibot'
 import type { Session } from '../wa/session'
 import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
+import type { Sql } from '../db/sql'
 import type { SyncPort } from '../wa/sync'
 
 export class CommandError extends Error {
-	readonly code: 'params' | 'forbidden' | 'budget'
+	readonly code: 'params' | 'forbidden' | 'budget' | 'not_found'
 	readonly retryAfterSeconds: number | undefined // for `budget`: seconds until the day's allowance resets
 
 	constructor(code: CommandError['code'], message: string, retryAfterSeconds?: number) {
@@ -40,6 +41,7 @@ export interface CommandContext {
 	readonly session: Session
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
+	readonly sql: Sql // the read commands' only way into the store
 }
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'

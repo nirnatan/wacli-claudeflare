@@ -9,6 +9,7 @@ import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
 import { readServiceMode, SERVICE_MODES } from '../src/service-mode'
 import type { ServiceMode } from '../src/service-mode'
+import type { Sql } from '../src/db/sql'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
 import { api } from './helpers'
@@ -18,8 +19,9 @@ const withMode = (mode: unknown): Env => ({ ...env, SERVICE_MODE: mode }) as unk
 
 const noSession = undefined as unknown as Session // the commands these tests define never touch it
 const noSync = undefined as unknown as SyncPort
+const noSql = undefined as unknown as Sql
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync })
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql })
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
