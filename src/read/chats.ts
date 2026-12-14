@@ -3,7 +3,7 @@ import type { Sql } from '../db/sql'
 import { findChats } from '../store/chats'
 import { findContacts } from '../store/contacts'
 import { chatKey } from '../store/ids'
-import type { ChatRow } from '../store/types'
+import type { ChatName, ChatRow } from '../store/types'
 import { storedOtherForm } from '../wa/auth-store'
 import { contactView } from './contacts'
 import { namesOf } from './names'
@@ -18,11 +18,11 @@ export const chatNameOf = (row: ChatRow, names: NameOf): string | null =>
 /** The JIDs whose contacts name these chats; only a person's chat is named by a contact. */
 export const chatJids = (rows: readonly ChatRow[]): string[] => rows.flatMap((row) => (row.kind === 'dm' ? [row.jid, row.altJid ?? ''] : []))
 
-export const chatView = (row: ChatRow, names: NameOf): ChatView => ({
+export const chatView = (row: ChatName, name: string | null): ChatView => ({
 	id: chatKey(row.id),
 	jid: row.jid,
 	kind: row.kind,
-	name: chatNameOf(row, names),
+	name,
 	lastMessageAt: isoTimeOrNull(row.lastMessageAt || null), // 0 is the column's default for a chat with no message
 	unreadCount: row.unreadCount,
 	archived: row.archived,
@@ -32,7 +32,7 @@ export const chatView = (row: ChatRow, names: NameOf): ChatView => ({
 /** A page of chats with their names resolved by one contact lookup. */
 export function chatViews(sql: Sql, rows: readonly ChatRow[]): ChatView[] {
 	const names = namesOf(sql, chatJids(rows))
-	return rows.map((row) => chatView(row, names))
+	return rows.map((row) => chatView(row, chatNameOf(row, names)))
 }
 
 export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
@@ -43,7 +43,7 @@ export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
 		ownerJid: meta.owner,
 		participants: meta.participants.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })),
 	}
-	return { ...chatView(row, names), altJid: row.altJid, group }
+	return { ...chatView(row, chatNameOf(row, names)), altJid: row.altJid, group }
 }
 
 /**
@@ -55,5 +55,5 @@ export function lookupChats(sql: Sql, digits: string): ChatsLookupResult {
 	const mapped = storedOtherForm(sql, pn)
 	const contacts = findContacts(sql, [pn, mapped])
 	const rows = findChats(sql, [pn, mapped, ...contacts.map((contact) => contact.lid)]).filter((row) => row.kind === 'dm')
-	return { items: chatViews(sql, rows), contact: contacts.length === 0 ? null : contactView(contacts) }
+	return { items: chatViews(sql, rows), contact: contacts.length === 0 ? null : contactView(contacts, rows[0]?.id ?? null) }
 }

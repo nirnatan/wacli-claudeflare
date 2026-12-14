@@ -69,20 +69,23 @@ export const upsertGroup = (item: Item, group: GroupMetadata): Outcome => {
 	return 'done'
 }
 
-/** `groups.update` carries only what changed. Without a stored description of the group it sets only the name, since a half description would claim no participants. */
+/** A `groups.update` with the subject and the participants is the whole group, as the sync's group query emits it. */
+const isWhole = (group: Partial<GroupMetadata>): group is GroupMetadata => group.id !== undefined && group.subject !== undefined && group.participants !== undefined // rests on Baileys sending member changes as `group-participants.update`: a subject notification never carries participants
+
+const merged = (group: Partial<GroupMetadata>, meta: GroupMeta): GroupMeta => ({
+	subject: group.subject ?? meta.subject,
+	description: group.desc ?? meta.description,
+	owner: group.owner ?? group.ownerPn ?? meta.owner,
+	addressingMode: group.addressingMode ?? meta.addressingMode,
+	participants: group.participants ? group.participants.map(participantOf) : meta.participants,
+})
+
+/** Without stored details a partial update sets only the name, since half the details would claim no participants. An unknown chat is not created. */
 export const updateGroup = (item: Item, group: Partial<GroupMetadata>): Outcome => {
 	const row = item.find([chatId(group)])
 	if (row === null) return 'unknownChat'
-	const meta = currentMeta(item, row)
-	const next: GroupMeta | undefined = meta
-		? {
-				subject: group.subject ?? meta.subject,
-				description: group.desc ?? meta.description,
-				owner: group.owner ?? group.ownerPn ?? meta.owner,
-				addressingMode: group.addressingMode ?? meta.addressingMode,
-				participants: group.participants ? group.participants.map(participantOf) : meta.participants,
-			}
-		: undefined
+	const stored = currentMeta(item, row)
+	const next = isWhole(group) ? metaOf(group) : stored && merged(group, stored)
 	item.change(row, ({ patch }) => {
 		if (group.subject) patch.name = group.subject
 		if (next) patch.groupMeta = next

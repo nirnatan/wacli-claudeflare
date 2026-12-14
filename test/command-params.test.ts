@@ -17,8 +17,10 @@ const EVERY: Record<CommandName, true> = {
 	'chats.list': true,
 	'chats.get': true,
 	'chats.lookup': true,
+	'chats.find': true,
 	'messages.list': true,
 	'messages.search': true,
+	'messages.since': true,
 	'messages.get': true,
 	'contacts.list': true,
 }

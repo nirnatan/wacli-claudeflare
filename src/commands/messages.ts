@@ -1,12 +1,21 @@
 import * as v from 'valibot'
-import { messageDetail, messagePage, searchPage } from '../read/messages'
-import type { MessagesGetResult, MessagesListResult, MessagesSearchResult } from '../read/types'
+import { messageDetail, messagePage, searchPage, sincePage } from '../read/messages'
+import { ISO_TIME, isoTimeOrNull } from '../read/time'
+import type { MessagesGetResult, MessagesListResult, MessagesSearchResult, MessagesSinceResult } from '../read/types'
 import { getChat } from '../store/chats'
-import { messageCursor, searchCursor } from '../store/ids'
-import { getMessage } from '../store/messages'
+import { messageCursor, messageIdBase, searchCursor, sinceCursor } from '../store/ids'
+import { getMessage, SINCE_SCAN_ROWS } from '../store/messages'
+import type { EpochMs } from '../store/types'
 import { chatIdOf, cursor, idText, messageIdOf, messageLimit, notFound, positionOf } from './params'
 import { paramsOf } from './define'
 import { defineRead } from './read'
+
+const since = v.pipe(
+	v.string('since must be a string'),
+	v.regex(ISO_TIME, 'since must be an ISO 8601 time in UTC ending in Z'),
+	v.check((text) => isoTimeOrNull(Date.parse(text))?.slice(0, 19) === text.slice(0, 19), 'since must be a date and a time that exist'), // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
+	v.transform((text) => Date.parse(text) as EpochMs),
+)
 
 export const MAX_QUERY_LENGTH = 1_000 // characters; a search reads at most 32 words
 
@@ -30,6 +39,16 @@ export const messageCommands = {
 		run: ({ sql }, params): MessagesSearchResult => {
 			const chatId = params.chat === undefined ? null : (getChat(sql, chatIdOf(params.chat)) ?? notFound('chat')).id
 			return searchPage(sql, { query: params.query, chatId, after: positionOf(params.cursor, searchCursor.decode), limit: params.limit })
+		},
+	}),
+	// A time is no secret and its digit runs are at most 4 long, and a message id is letters, so both travel in the URL like a cursor: `GET /messages?since=...`.
+	'messages.since': defineRead({
+		description: `The inbox: messages of every chat, newest first, 20 by default, as messages.list shows them plus \`chat\` and \`chatName\`. With neither \`since\` nor \`after\` it lists the newest messages. \`incoming\` keeps others' messages. \`since\` (ISO, UTC) keeps those stamped at or after it; \`after\` (a message id) those after it in time order, never itself, so a message stored later with an older time is not found by it: keep a margin with \`since\`. A sync can store a message a sync interval or more after its stamp, and nothing records arrival: for what came since your last call, pass \`since\` earlier than that call by more than the sync interval and drop the ids you have seen. A page reads at most ${SINCE_SCAN_ROWS} messages: a short or empty page with a \`nextCursor\` means keep going.`,
+		params: paramsOf({ since: v.optional(since), after: v.optional(idText('after')), incoming: v.optional(v.boolean('incoming must be a boolean'), false), cursor, limit: messageLimit }),
+		run: ({ sql }, params): MessagesSinceResult => {
+			const after = params.after === undefined ? 0 : (getMessage(sql, messageIdOf(params.after)) ?? notFound('message')).id + 1 // a stale id is told, not read as an empty page
+			const fromId = Math.max(params.since === undefined ? 0 : messageIdBase(params.since), after)
+			return sincePage(sql, { fromId, sinceMs: params.since ?? null, incoming: params.incoming, before: positionOf(params.cursor, sinceCursor.decode), limit: params.limit })
 		},
 	}),
 	'messages.get': defineRead({

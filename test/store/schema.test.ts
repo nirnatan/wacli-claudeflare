@@ -9,12 +9,12 @@ describe('ensureStoreSchema', () => {
 		const names = await runInDurableObject(env.ACCOUNT.getByName(`schema-${crypto.randomUUID()}`), (_instance, state) =>
 			state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type IN ('table') AND name NOT LIKE 'messages_fts_%' AND name NOT LIKE '_cf_%' ORDER BY name").toArray().map((r) => r.name),
 		)
-		expect(names).toEqual(['auth_creds', 'chats', 'contacts', 'messages', 'messages_fts', 'session_meta', 'signal_keys', 'sync_state'])
+		expect(names).toEqual(['auth_creds', 'chats', 'contacts', 'group_query', 'messages', 'messages_fts', 'session_meta', 'signal_keys', 'sync_state'])
 	})
 
 	it('creates the tables, the indexes and the FTS5 table', () =>
 		withStore((sql) => {
-			const names = sql.all<{ name: string }>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts_%' AND name NOT IN ('auth_creds', 'signal_keys', 'session_meta', 'sync_state') ORDER BY name").map((r) => r.name)
+			const names = sql.all<{ name: string }>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts_%' AND name NOT IN ('auth_creds', 'signal_keys', 'session_meta', 'sync_state', 'group_query') ORDER BY name").map((r) => r.name)
 			expect(names).toEqual(['chats', 'chats_recent', 'contacts', 'messages', 'messages_chat', 'messages_fts'])
 		}))
 

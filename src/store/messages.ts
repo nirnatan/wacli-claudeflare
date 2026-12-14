@@ -1,7 +1,7 @@
 import { proto } from 'baileys'
 import { inList } from '../db/sql'
 import type { Sql } from '../db/sql'
-import { messageCursor, messageIdBase, pageSize, SECOND_SLOT, toPage } from './ids'
+import { messageCursor, messageIdBase, pageSize, SECOND_SLOT, sinceCursor, toPage } from './ids'
 import type { ChatId, EpochMs, MessageId, MessageKind, MessageRow, MessageSource, MessageStatus, NewMessage, Page } from './types'
 
 const COLUMNS = ['id', 'chat_id AS chatId', 'wa_id AS waId', 'from_me AS fromMe', 'sender_jid AS senderJid', 'ts', 'kind', 'text', 'quoted_wa_id AS quotedWaId', 'media_mime AS mediaMime', 'media_size AS mediaSize', 'media_name AS mediaName', 'status', 'reactions', 'edited_at AS editedAt', 'revoked_at AS revokedAt', 'source']
@@ -226,4 +226,34 @@ export const listMessages = (sql: Sql, { chatId, after, limit }: MessageListRequ
 	const size = pageSize(limit)
 	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, chatId, after ?? BEYOND_ANY_ID, size + 1).map(toMessage)
 	return toPage(rows, size, (last) => messageCursor.encode(last.id))
+}
+
+/** The most messages one page of `listSince` reads: with `incoming`, the owner's own messages are read and skipped, and nothing indexes `from_me`. */
+export const SINCE_SCAN_ROWS = 1_000
+
+export interface SinceRequest {
+	fromId: number // the lowest id to read
+	sinceMs: EpochMs | null // and of those, only messages stamped at or after this; an id holds only the second
+	incoming: boolean // only messages from others
+	before: MessageId | null
+	limit: number
+}
+
+/**
+ * Messages of every chat from `fromId` on, newest first, on the primary key. A page reads at most `SINCE_SCAN_ROWS` rows: when it stops there, the
+ * cursor is the last id it read, so a short or empty page can still have a next one.
+ */
+export const listSince = (sql: Sql, { fromId, sinceMs, incoming, before, limit }: SinceRequest): Page<MessageRow> => {
+	const size = pageSize(limit)
+	const kept: MessageRow[] = []
+	let read = 0
+	let lowest = 0
+	for (const row of sql.each<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT ?`, fromId, before ?? BEYOND_ANY_ID, SINCE_SCAN_ROWS)) {
+		read++
+		lowest = row.id
+		if ((incoming && row.fromMe === 1) || (sinceMs !== null && row.ts < sinceMs)) continue
+		kept.push(toMessage(row))
+		if (kept.length > size) return toPage(kept, size, (last) => sinceCursor.encode(last.id))
+	}
+	return { items: kept, nextCursor: read === SINCE_SCAN_ROWS ? sinceCursor.encode(lowest as MessageId) : null } // the brand only marks where the number came from
 }

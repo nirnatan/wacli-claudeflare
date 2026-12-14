@@ -15,7 +15,7 @@ const unchecked = (row: Pick<Route, 'method' | 'path' | 'command' | 'params'>) =
 
 const PROBES = [
 	unchecked({ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} }),
-	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query' } }),
+	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query', unread: 'query', incoming: 'query', since: 'query' } }),
 ]
 
 const ok = { ok: true, value: { cancelled: false, state: { kind: 'unpaired' } } } as const
@@ -65,6 +65,10 @@ describe('query values', () => {
 		['kind=group', { kind: 'group' }],
 		['kind=a%20b&limit=007', { kind: 'a b', limit: 7 }],
 		['cursor=', { cursor: '' }],
+		['unread=true', { unread: true }],
+		['incoming=false', { incoming: false }],
+		['since=2026-12-14T09:30:00.000Z', { since: '2026-12-14T09:30:00.000Z' }],
+		['since=2026-12-14T09%3A30%3A00Z', { since: '2026-12-14T09:30:00Z' }],
 	])('decodes %s before the command sees it', async (query, expected) => {
 		const { run, call } = setup()
 		expect((await call(`/acct/probe?${query}`)).status).toBe(200)
@@ -80,6 +84,11 @@ describe('query values', () => {
 		['limit=1.5', 'limit must be a whole number'],
 		['limit=', 'limit must be a whole number'],
 		['limit=1234567', 'limit must be a whole number'],
+		['unread=1', 'unread must be true or false'],
+		['incoming=yes', 'incoming must be true or false'],
+		['since=yesterday', 'since must be an ISO 8601 time in UTC ending in Z'],
+		['since=2026-12-14T09:30:00%2B02:00', 'since must be an ISO 8601 time in UTC ending in Z'],
+		['since=2026-12-14', 'since must be an ISO 8601 time in UTC ending in Z'],
 	])('refuses %s with params, naming the rule, and never reaches the command', async (query, message) => {
 		const { run, call } = setup()
 		const res = await call(`/acct/probe?${query}`)

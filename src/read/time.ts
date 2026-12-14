@@ -7,3 +7,6 @@ export const isoTime = (ms: number): IsoTime => new Date(ms).toISOString()
 
 /** Null for no time, and for a value no date can hold, such as a reaction time a sender made up, so one bad value cannot fail the page. */
 export const isoTimeOrNull = (ms: number | null): IsoTime | null => (ms !== null && Math.abs(ms) <= MAX_DATE_MS ? isoTime(ms) : null)
+
+/** The one spelling a caller may give a time in: the form the views write, UTC with a `Z`, with or without the milliseconds. It has no offset and no `+`, so a URL needs no escape for it, and its digit runs are at most 4 long. */
+export const ISO_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,3})?Z$/

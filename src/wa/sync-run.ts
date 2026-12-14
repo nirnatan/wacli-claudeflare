@@ -20,26 +20,35 @@ export type OpenPhase = 'draining' | 'settling'
  */
 export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget'
 
+/** Bounded work an open run waits for, such as the group query, whose end is neither a map nor buffering. Held from `startedAt` for at most `boundMs`. */
+export interface Hold {
+	readonly name: 'groups'
+	readonly startedAt: number
+	readonly boundMs: number
+}
+
 export interface Signals {
 	now: number
 	startedAt: number
 	activityAt: number // the open, the last map, the last time Baileys was seen buffering, or the flag: whichever is latest
 	buffering: boolean // `ev.isBuffering()`: while Baileys buffers no map arrives, so silence is not idleness
+	holds: readonly Hold[]
 	budgetSpent: boolean
 }
 
 export type Verdict = { done: false; recheckAt: number } | { done: true; stop: RunStop }
 
 /**
- * The done rule. A run is done when the budget is spent; or when Baileys is not buffering and nothing has happened for `quietMs` after the flag, or for
- * `quietWithoutFlagMs` without it; or when `deadlineMs` have passed since it started. Otherwise it says when to look again, one poll later. It needs
- * no timer of its own: the caller sets one for `recheckAt`.
+ * The done rule. A run is done when the budget is spent; or when Baileys is not buffering, no hold is inside its bound, and nothing has happened for
+ * `quietMs` after the flag, or for `quietWithoutFlagMs` without it; or when `deadlineMs` have passed since it started, holds or not. Otherwise it says
+ * when to look again, one poll later. It needs no timer of its own: the caller sets one for `recheckAt`.
  */
-export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, budgetSpent }: Signals, timing: SyncTiming): Verdict {
+export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, holds, budgetSpent }: Signals, timing: SyncTiming): Verdict {
 	if (budgetSpent) return { done: true, stop: 'budget' }
 	const deadline = startedAt + timing.deadlineMs
 	const flagged = phase === 'settling'
-	if (!buffering && now >= activityAt + (flagged ? timing.quietMs : timing.quietWithoutFlagMs)) return { done: true, stop: flagged ? 'drained' : 'quiet' }
+	const held = holds.some((hold) => now < hold.startedAt + hold.boundMs)
+	if (!buffering && !held && now >= activityAt + (flagged ? timing.quietMs : timing.quietWithoutFlagMs)) return { done: true, stop: flagged ? 'drained' : 'quiet' }
 	if (now >= deadline) return { done: true, stop: 'deadline' }
 	return { done: false, recheckAt: Math.min(deadline, now + timing.pollMs) } // every tick also writes what Baileys holds
 }

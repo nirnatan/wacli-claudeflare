@@ -3,11 +3,12 @@ import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import { DisconnectReason, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
+import { GroupFetchStore } from '../src/wa/group-fetch'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ANN, BOB, edit, keyOf, message, receiptUpdate, Status, StubType, T0, upsert } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { captureLogs, flush, JID, seedPaired } from './helpers'
+import { ANSWERED, captureLogs, flush, JID, seedPaired } from './helpers'
 import { inAccount, io, openQueue, settle, startRun, stored } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 import { Sql } from '../src/db/sql'
@@ -631,7 +632,7 @@ describe('the schedule', () => {
 				await settle(3_000)
 				expect(await run).toMatchObject({ ok: true })
 			},
-			{ paired: false },
+			{ paired: false, seed: (sql) => new GroupFetchStore(sql).record(Date.now(), ANSWERED) }, // a first run would ask for the groups
 		))
 
 	it('does not touch the alarm while a run is in flight: the run sets the next one', () =>
@@ -666,6 +667,18 @@ describe('the schedule', () => {
 			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', run: 'ok', lateMs: 1_000 })
 			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 			expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
+		}))
+
+	it('checks the alarm before every command, a read too, so the first request after it went missing puts it back', () =>
+		inAccount('sched-every', async (h) => {
+			const next = h.state().nextSyncAt
+			const getAlarm = vi.spyOn(h.storage, 'getAlarm')
+			await h.storage.deleteAlarm()
+			await h.account.execute('chats.list', {})
+			expect(await h.storage.getAlarm()).toBe(next)
+			getAlarm.mockClear()
+			for (let i = 0; i < 3; i++) await h.account.execute('chats.list', {})
+			expect(getAlarm).toHaveBeenCalledTimes(3)
 		}))
 
 	it('says so in an alarm line when the alarm cannot be set, and sets it on the next request', () =>

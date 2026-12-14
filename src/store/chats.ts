@@ -4,7 +4,7 @@ import type { Sql } from '../db/sql'
 import { chatCursor, pageSize, toPage } from './ids'
 import type { ChatCursor } from './ids'
 import { rowOfFirst, setClause } from './rows'
-import type { ChatId, ChatKind, ChatPatch, ChatRow, Filled, GroupMeta, Page, Resolved } from './types'
+import type { ChatId, ChatKind, ChatName, ChatPatch, ChatRow, Filled, GroupMeta, Page, Resolved } from './types'
 
 const COLUMNS =
 	'id, jid, alt_jid AS altJid, kind, name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt, muted_until AS mutedUntil, group_meta AS groupMeta, updated_at AS updatedAt'
@@ -130,14 +130,26 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 	return getChat(sql, id) // RETURNING counted the same 3 rows read (measured)
 }
 
+/** Whether any group chat lacks a name or its stored details: a scan of the chats until one is found, so a run that asks is one read of every chat when none is. */
+export const hasIncompleteGroup = (sql: Sql): boolean => sql.all("SELECT 1 FROM chats WHERE kind = 'group' AND (name IS NULL OR group_meta IS NULL) LIMIT 1").length > 0
+
+/** Every chat as a search by name reads it: one pass over the table, newest activity first, without the member lists. */
+export const chatNames = (sql: Sql): ChatName[] =>
+	sql
+		.all<Omit<ChatName, 'archived'> & { archived: number }>(
+			`SELECT id, jid, alt_jid AS altJid, kind, COALESCE(name, group_meta ->> '$.subject') AS name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt FROM chats ORDER BY last_message_at DESC, id DESC`,
+		)
+		.map((row) => Object.assign(row, { archived: row.archived === 1 }))
+
 export interface ChatListRequest {
 	kind?: ChatKind
+	unread?: boolean // only chats with a message not yet read; the index is by activity, so the rows are checked one by one
 	after: ChatCursor | null
 	limit: number
 }
 
 /** Newest activity first, then newest row, on `chats_recent`. */
-export const listChats = (sql: Sql, { kind, after, limit }: ChatListRequest): Page<ChatRow> => {
+export const listChats = (sql: Sql, { kind, unread, after, limit }: ChatListRequest): Page<ChatRow> => {
 	const size = pageSize(limit)
 	const where: string[] = []
 	const args: SqlStorageValue[] = []
@@ -149,6 +161,7 @@ export const listChats = (sql: Sql, { kind, after, limit }: ChatListRequest): Pa
 		where.push('kind = ?')
 		args.push(kind)
 	}
+	if (unread) where.push('unread_count > 0')
 	const rows = sql
 		.all<ChatSqlRow>(`SELECT ${COLUMNS} FROM chats ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY last_message_at DESC, id DESC LIMIT ?`, ...args, size + 1)
 		.map(toChat)

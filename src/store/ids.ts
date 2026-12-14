@@ -50,7 +50,7 @@ export const waTimestampMs = (seconds: proto.IWebMessageInfo['messageTimestamp']
 export const messageIdBase = (tsMs: EpochMs): number => Math.min(Math.max(Math.floor(tsMs / 1000) || 0, 0), MAX_SECOND) * SECOND_SLOT // || 0: NaN
 
 // A cursor is the base64url of a tag and the last row's sort key. The tag stops a cursor of one list working on another.
-type Tag = 'c' | 'm' | 's' | 'k'
+type Tag = 'c' | 'm' | 's' | 'k' | 'i'
 
 const encodeCursor = (tag: Tag, ...key: number[]): string => Buffer.from([tag, ...key].join(':')).toString('base64url')
 
@@ -87,6 +87,7 @@ const idCursor = <Id extends number>(tag: Tag) => ({
 export const messageCursor = idCursor<MessageId>('m')
 export const searchCursor = idCursor<MessageId>('s')
 export const contactCursor = idCursor<ContactId>('k')
+export const sinceCursor = idCursor<MessageId>('i')
 
 export const MAX_PAGE_SIZE = 200
 

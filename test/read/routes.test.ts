@@ -153,7 +153,7 @@ describe('POST /chats/lookup', () => {
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({
 			items: [ann()],
-			contact: { pn: ANN, lid: ANN_LID, name: 'Ann Example' },
+			contact: { pn: ANN, lid: ANN_LID, name: 'Ann Example', chat: k.ann },
 			syncedAt: iso(SYNCED_AT),
 		})
 	})
@@ -161,7 +161,7 @@ describe('POST /chats/lookup', () => {
 	it('finds a chat held under a phone number, and the contact named by a verified business name', async () => {
 		const body = await json(await post(ACCOUNT, '/chats/lookup', { phone: '15550003333' }))
 		expect(body.items.map((chat: { id: string }) => chat.id)).toEqual([k.empty])
-		expect(body.contact).toEqual({ pn: CY, lid: null, name: 'Cy Shop' })
+		expect(body.contact).toEqual({ pn: CY, lid: null, name: 'Cy Shop', chat: k.empty })
 	})
 
 	it('answers an unknown number with nothing, not an error', async () => {
@@ -200,6 +200,14 @@ describe('POST /chats/lookup', () => {
 		})
 	})
 
+	it('gives the contact of a number with no chat, whose chat is null', async () => {
+		const account = 'read-lookup-nochat'
+		await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
+			upsertContact(new Sql(state.storage), { jids: ['15550001234@s.whatsapp.net'], pushName: 'Eli' }, 1)
+		})
+		expect(await json(await post(account, '/chats/lookup', { phone: '15550001234' }))).toEqual({ items: [], contact: { pn: '15550001234@s.whatsapp.net', lid: null, name: 'Eli', chat: null }, syncedAt: null })
+	})
+
 	it('finds the chat of a number whose LID mapping row does not parse, as if there were no mapping', async () => {
 		const account = 'read-lookup-bad-mapping'
 		await runInDurableObject(env.ACCOUNT.getByName(account), (_instance, state) => {
@@ -223,11 +231,11 @@ describe('POST /chats/lookup', () => {
 			ensureChat(sql, ['97531246806666@lid'], 1)
 		})
 		const body = await json(await post(account, '/chats/lookup', { phone: '15550006666' }))
-		expect(body.contact).toEqual({ pn: '15550006666@s.whatsapp.net', lid: '97531246806666@lid', name: 'Saved Sam' })
+		expect(body.contact).toEqual({ pn: '15550006666@s.whatsapp.net', lid: '97531246806666@lid', name: 'Saved Sam', chat: body.items[0].id })
 		expect(body.items.map((chat: { name: string }) => chat.name)).toEqual(['Saved Sam'])
 	})
 
-	it.each([[{ phone: 'abc' }], [{ phone: '123' }], [{ phone: 15550001111 }], [{}], [{ phone: '15550001111', extra: 1 }]])('refuses %j', async (body) => {
+	it.each([[{ phone: 'abc' }], [{ phone: '123' }], [{ phone: 15550001111 }], [{}], [{ phone: '15550001111', extra: 1 }], [{ phone: '15550001111', name: 'Ann' }], [{ name: 5 }], [{ name: '' }], [{ name: 'Ann', limit: 0 }]])('refuses %j', async (body) => {
 		const res = await post(ACCOUNT, '/chats/lookup', body)
 		expect(res.status).toBe(400)
 		expect((await json(res)).error.code).toBe('params')
@@ -501,10 +509,10 @@ describe('GET /contacts', () => {
 	it('lists contacts oldest stored first', async () => {
 		expect(await json(await get(ACCOUNT, '/contacts'))).toEqual({
 			items: [
-				{ pn: ANN, lid: ANN_LID, name: 'Ann Example' },
-				{ pn: BOB, lid: null, name: 'Bob P' },
-				{ pn: CY, lid: null, name: 'Cy Shop' },
-				{ pn: null, lid: STRANGER_LID, name: null },
+				{ pn: ANN, lid: ANN_LID, name: 'Ann Example', chat: k.ann },
+				{ pn: BOB, lid: null, name: 'Bob P', chat: k.bob },
+				{ pn: CY, lid: null, name: 'Cy Shop', chat: k.empty },
+				{ pn: null, lid: STRANGER_LID, name: null, chat: null }, // no chat holds this one
 			],
 			nextCursor: null,
 			syncedAt: iso(SYNCED_AT),

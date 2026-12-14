@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ms } from './helpers'
 import { proto } from 'baileys'
-import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
+import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, sinceCursor, waTimestampMs } from '../../src/store/ids'
 import type { ChatId, MessageId } from '../../src/store/types'
 
 const chat = (n: number) => n as ChatId
@@ -96,6 +96,7 @@ describe('cursors', () => {
 		expect(messageCursor.decode(messageCursor.encode(message(5)))).toBe(5)
 		expect(searchCursor.decode(searchCursor.encode(message(5)))).toBe(5)
 		expect(contactCursor.decode(contactCursor.encode(9 as never))).toBe(9)
+		expect(sinceCursor.decode(sinceCursor.encode(message(5)))).toBe(5)
 	})
 
 	it('does not take a cursor of another list', () => {
@@ -103,6 +104,8 @@ describe('cursors', () => {
 		expect(searchCursor.decode(m)).toBeNull()
 		expect(contactCursor.decode(m)).toBeNull()
 		expect(chatCursor.decode(m)).toBeNull()
+		expect(sinceCursor.decode(m)).toBeNull()
+		expect(messageCursor.decode(sinceCursor.encode(message(5)))).toBeNull()
 		expect(messageCursor.decode(chatCursor.encode({ lastMessageAt: 1, id: chat(2) }))).toBeNull()
 	})
 

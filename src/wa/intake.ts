@@ -1,5 +1,7 @@
-import { getAllBinaryNodeChildren, proto } from 'baileys'
+import { DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, proto } from 'baileys'
 import type { BaileysEventMap, BinaryNode, MessageUpsertType } from 'baileys'
+import { extractGroupMetadata } from 'baileys/lib/Socket/groups.js' // not re-exported at the top level
+import * as v from 'valibot'
 import type { Sql } from '../db/sql'
 import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
@@ -113,6 +115,15 @@ export const countUndecrypted = (map: IngestEvents): number => {
 
 const since = (now: number, at: number | null): number | null => (at === null ? null : now - at)
 
+const timedOut = (err: unknown): boolean => v.is(v.object({ output: v.object({ statusCode: v.literal(DisconnectReason.timedOut) }) }), err) // Baileys' `query` rejects so when its own timer wins
+
+/** `groupFetchAllParticipating`'s IQ (`Socket/groups.js` about 23-58), which asks and changes nothing. */
+const participatingQuery = (id: string): BinaryNode => ({
+	tag: 'iq',
+	attrs: { id, to: '@g.us', xmlns: 'w:g2', type: 'get' },
+	content: [{ tag: 'participating', attrs: {}, content: [{ tag: 'participants', attrs: {} }, { tag: 'description', attrs: {} }] }],
+})
+
 const upsertType = (map: IngestEvents): MessageUpsertType | 'other' | undefined => {
 	const type = map['messages.upsert']?.type // Baileys' consolidated maps are plain objects
 	return type === undefined || type === 'append' || type === 'notify' ? type : 'other'
@@ -137,6 +148,7 @@ export class Intake implements SocketHooks {
 	readonly #mapEvents: Partial<Record<MapEventName, number>> = {}
 	readonly #upserts: Partial<Record<MessageUpsertType | 'other', number>> = {}
 	readonly #ib: Partial<Record<IbTag, IbRecord>> = {}
+	#query: string | undefined // the id of the group query in flight
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
 	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void) {
@@ -163,6 +175,7 @@ export class Intake implements SocketHooks {
 				this.beforeEnd()
 			} catch {} // a throw here would reject `end()` before the buffer is destroyed
 			destroy()
+			if (this.#query !== undefined) socket.ws.emit(`TAG:${this.#query}`) // Baileys' `end()` leaves a query in flight waiting, with its timer; an empty answer ends both
 		}
 	}
 
@@ -185,6 +198,29 @@ export class Intake implements SocketHooks {
 
 	open(): void {
 		this.openAt = Date.now()
+	}
+
+	/**
+	 * Asks WhatsApp for every group the account is in and emits the answer as `groups.update`, which the handler above stores (or Baileys' buffer
+	 * holds for the next tick). Returns how many groups it listed, or null with no answer in `timeoutMs`. Not `groupFetchAllParticipating`: that takes
+	 * no timeout, so Baileys' 60 s outlive the run, and it turns a timeout into an empty list of groups.
+	 */
+	async fetchGroups(timeoutMs: number): Promise<number | null> {
+		const id = this.#socket.generateMessageTag()
+		this.#query = id
+		let answer: BinaryNode | undefined
+		try {
+			answer = await this.#socket.query(participatingQuery(id), timeoutMs)
+		} catch (err) {
+			if (!timedOut(err)) throw err
+		} finally {
+			this.#query = undefined
+			if (answer === undefined) this.#socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
+		}
+		if (answer === undefined) return null
+		const groups = getBinaryNodeChildren(getBinaryNodeChild(answer, 'groups'), 'group').map((group) => extractGroupMetadata({ tag: 'result', attrs: {}, content: [group] }))
+		this.#socket.ev.emit('groups.update', groups)
+		return groups.length
 	}
 
 	flag(): void {

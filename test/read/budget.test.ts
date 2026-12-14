@@ -6,13 +6,18 @@ import { commandNamed } from '../../src/commands/registry'
 import type { CommandName } from '../../src/commands/registry'
 import type { CommandContext } from '../../src/commands/define'
 import { ensureChat, updateChat } from '../../src/store/chats'
-import { chatKey, messageKey } from '../../src/store/ids'
+import { chatKey, messageKey, sinceCursor } from '../../src/store/ids'
+import { SINCE_SCAN_ROWS } from '../../src/store/messages'
 import { ensureStoreSchema } from '../../src/store/schema'
-import type { ChatId, GroupMeta } from '../../src/store/types'
+import type { ChatId, GroupMeta, MessageId } from '../../src/store/types'
 import type { Session } from '../../src/wa/session'
 import { bulkMessages } from '../store/helpers'
 
 // PLAN.md, PR 8, "Free tier budget": rows read by each read command on 100,000 messages in 1,000 chats, 1,000 contacts and a group of 256.
+const BASE = 1_735_689_600 // the second of message 0, as bulkMessages writes it
+const since = (afterBase: number): string => new Date((BASE + afterBase) * 1_000).toISOString()
+/** The inbox cursor just under the 400 heavy messages, which are dated after the 100,000 others, so a page starts at the newest of those that spread over 1,000 chats. */
+const belowHeavy = sinceCursor.encode(((BASE + 100_000) * 1_000_000) as MessageId)
 const hash = (i: number) => Math.imul(i, 2654435761) >>> 0
 const pn = (i: number) => `${15550000000 + i}@s.whatsapp.net`
 const GROUP = '120363000000000001@g.us'
@@ -39,6 +44,8 @@ beforeAll(async () => {
 		sql.run("UPDATE messages SET quoted_wa_id = 'B' || (CAST(substr(wa_id, 2) AS INTEGER) - 10) WHERE chat_id = ? AND CAST(substr(wa_id, 2) AS INTEGER) % 50 = 0 AND CAST(substr(wa_id, 2) AS INTEGER) > 0", group)
 		sql.run(`UPDATE messages SET reactions = '[{"key":{"fromMe":false,"participant":"15550000007@s.whatsapp.net","id":"R"},"text":"👍","senderTimestampMs":1}]' WHERE chat_id = ? AND id % 7 = 0`, group)
 		sql.run('UPDATE chats SET last_message_at = (SELECT max(ts) FROM messages WHERE chat_id = chats.id)')
+		sql.run('UPDATE chats SET unread_count = 1 WHERE id % 100 = 3') // 10 chats with something unread
+		sql.run("UPDATE messages SET from_me = 1 WHERE id >= ? AND CAST(substr(wa_id, 2) AS INTEGER) % 10 IN (3, 7)", (BASE + 99_600) * 1_000_000) // 2 of every 10 of the last 400 are the owner's, none in the group
 		const meta: GroupMeta = { subject: 'Big group', description: null, owner: members[0] as string, addressingMode: null, participants: members.map((jid, i) => ({ jid, altJid: null, admin: i === 0 ? 'superadmin' : null })) }
 		updateChat(sql, group, { name: 'Big group', groupMeta: meta }, 2)
 		lastMessage = (sql.all<{ id: number }>('SELECT max(id) AS id FROM messages')[0] as { id: number }).id
@@ -64,8 +71,9 @@ const inObject = <T>(body: (sql: Sql) => Promise<T>): Promise<T> => runInDurable
 const measure = async (sql: Sql, command: CommandName, params: object) => {
 	const context = { sql, mode: 'read-only', session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
 	const before = sql.counts.read
-	const result = (await commandNamed(command).execute(context, params)) as { items?: unknown[] }
-	return { read: sql.counts.read - before, returned: result.items?.length ?? 1, bytes: new TextEncoder().encode(JSON.stringify(result)).byteLength }
+	const result = (await commandNamed(command).execute(context, params)) as { items?: unknown[]; people?: unknown[]; groups?: unknown[] }
+	const returned = result.items?.length ?? (result.people && result.groups ? result.people.length + result.groups.length : 1)
+	return { read: sql.counts.read - before, returned, bytes: new TextEncoder().encode(JSON.stringify(result)).byteLength }
 }
 
 // Each mark is the figure measured on this fixture (2026-12-14, local workerd), so a change that reads more fails here and must say why in
@@ -86,7 +94,15 @@ const MARKS: [label: string, command: CommandName, params: () => object, returne
 	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 148],
 	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 48],
 	['one message', 'messages.get', () => ({ message: messageKey(lastMessage as never) }), 1, 8],
-	['a page of 50 contacts', 'contacts.list', () => ({ limit: 50 }), 50, 51],
+	['a name that one of 1,000 contacts has', 'chats.find', () => ({ name: 'person 998' }), 1, 2_002],
+	['a group by its name', 'chats.find', () => ({ name: 'big group' }), 1, 2_002],
+	['a name that 111 of 1,000 contacts have, 50 of them returned', 'chats.find', () => ({ name: 'person 5', limit: 50 }), 50, 2_002],
+	['the 10 chats with unread messages among 1,002', 'chats.list', () => ({ unread: true, limit: 50 }), 10, 1_033],
+	['the inbox: 50 messages in 50 chats', 'messages.since', () => ({ since: since(99_000), cursor: belowHeavy, limit: 50 }), 50, 338],
+	['the inbox with incoming only, when 2 of 10 of the newest are the owner\'s', 'messages.since', () => ({ since: since(99_000), cursor: belowHeavy, incoming: true, limit: 50 }), 50, 345],
+	['the inbox, 20 by default', 'messages.since', () => ({ since: since(99_000), cursor: belowHeavy }), 20, 140],
+	['the inbox of a window with nothing in it', 'messages.since', () => ({ since: since(500_000_000) }), 0, 2],
+	['a page of 50 contacts, each with its chat', 'contacts.list', () => ({ limit: 50 }), 50, 301], // 51 before the chat id: the chats of the page are one statement, about 5 rows a contact
 ]
 
 describe('rows read on 100,000 messages', () => {
@@ -132,4 +148,52 @@ describe('rows read on 100,000 messages', () => {
 			for (let i = 0; i < 10; i++) await measure(sql, 'messages.list', { chat: chatKey(group), limit: 50 })
 			expect((performance.now() - start) / 10).toBeLessThan(500) // PR 8's Perf check holds the 50 ms mark, on the deployed service
 		}))
+})
+
+describe('the inbox with incoming only, when almost every message is the owner\'s', () => {
+	const own = `read-budget-own-${crypto.randomUUID()}`
+	let incoming: number[]
+
+	beforeAll(async () => {
+		incoming = await runInDurableObject(env.ACCOUNT.getByName(own), (_instance, state) => {
+			const sql = new Sql(state.storage)
+			ensureStoreSchema(sql)
+			const chats = Array.from({ length: 10 }, (_, i) => ensureChat(sql, [pn(i)], 1).row.id)
+			bulkMessages(sql, chats, 100_000, (i) => `words ${i}`)
+			sql.run("UPDATE messages SET from_me = 1 WHERE CAST(substr(wa_id, 2) AS INTEGER) % 9_973 <> 4_321") // 10 of 100,000 came from someone else
+			return sql.all<{ id: number }>('SELECT id FROM messages WHERE from_me = 0 ORDER BY id DESC').map((row) => row.id)
+		})
+	}, 120_000)
+
+	const page = (cursor?: string) => runInDurableObject(env.ACCOUNT.getByName(own), async (_instance, state) => {
+		const sql = new Sql(state.storage)
+		const context = { sql, mode: 'read-only', session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
+		const result = (await commandNamed('messages.since').execute(context, { incoming: true, limit: 20, ...(cursor ? { cursor } : {}) })) as { items: { id: string }[]; nextCursor: string | null }
+		return { read: sql.counts.read, ...result }
+	})
+
+	it(`reads at most ${SINCE_SCAN_ROWS} messages a page, and returns a cursor at the last one read even when it found nothing`, async () => {
+		expect(incoming).toHaveLength(10)
+		const first = await page()
+		expect(first.read).toBeLessThanOrEqual(SINCE_SCAN_ROWS + 10) // and the chat and its names for the one message it found
+		expect(first.nextCursor).not.toBeNull()
+		const empty = await page(sinceCursor.encode((BASE * 1_000_000 + 50_000 * 1_000_000) as MessageId)) // 1,000 messages below this are all the owner's
+		expect(empty).toMatchObject({ items: [], nextCursor: expect.any(String) })
+		expect(empty.read).toBeLessThanOrEqual(SINCE_SCAN_ROWS + 1)
+	})
+
+	it('finds every incoming message exactly once when it pages to the end', async () => {
+		const seen: string[] = []
+		let cursor: string | undefined
+		let pages = 0
+		do {
+			const next = await page(cursor)
+			expect(next.read).toBeLessThanOrEqual(SINCE_SCAN_ROWS + 10)
+			seen.push(...next.items.map((item) => item.id))
+			cursor = next.nextCursor ?? undefined
+			pages++
+		} while (cursor)
+		expect(seen).toEqual(incoming.map((id) => messageKey(id as MessageId)))
+		expect(pages).toBe(101) // 100,000 messages at 1,000 a page, and a last one that reads none: a page that stops at the bound cannot know it read the last
+	})
 })

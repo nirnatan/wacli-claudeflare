@@ -121,6 +121,30 @@ describe('groups', () => {
 			expect(run(sql, { 'groups.update': [{ id: '120363999999999999@g.us', subject: 'Nobody' }] }).unknownChats).toBe(1)
 		}))
 
+	it('stores a whole group, as a fetch of every group emits it, for a chat with no name and no description, and a second time writes nothing', () =>
+		withStore((sql) => {
+			run(sql, upsert(message({ id: 'G', chat: GROUP, participant: BOB, text: 'hello' })))
+			expect(row(sql, GROUP)).toMatchObject({ name: null, groupMeta: null })
+			const whole = [metadata(), metadata({ id: '120363999999999999@g.us', subject: 'Not stored' })]
+			const first = run(sql, { 'groups.update': whole })
+			expect(row(sql, GROUP)).toMatchObject({ name: 'Family', groupMeta: { subject: 'Family', description: 'all of us', owner: ANN, participants: [{ jid: ANN, admin: 'superadmin' }, { jid: BOB_LID_ID, altJid: BOB, admin: 'admin' }, { jid: '15550003333@s.whatsapp.net', altJid: '55566677788899@lid', admin: null }] } })
+			expect(first).toMatchObject({ events: 2, unknownChats: 1, failures: 0 }) // a group the store has no chat for is not created
+			expect(findChat(sql, ['120363999999999999@g.us'])).toBeNull()
+			expect(run(sql, { 'groups.update': whole }).rowsWritten).toBe(0)
+			run(sql, { 'groups.update': [metadata({ participants: [{ id: ANN, admin: 'superadmin' }], desc: undefined })] })
+			expect(row(sql, GROUP)?.groupMeta).toMatchObject({ description: null, participants: [{ jid: ANN }] }) // the answer is the whole group, so what it leaves out is gone
+		}))
+
+	it('sets only the name from an update that carries the subject without the members, as a notification does', () =>
+		withStore((sql) => {
+			run(sql, upsert(message({ id: 'G', chat: GROUP, participant: BOB, text: 'hello' })))
+			run(sql, { 'groups.update': [{ id: GROUP, subject: 'Renamed', desc: 'x' }, { id: GROUP, participants: [{ id: ANN }] }] })
+			expect(row(sql, GROUP)).toMatchObject({ name: 'Renamed', groupMeta: null })
+			run(sql, { 'groups.update': [metadata()] })
+			run(sql, { 'groups.update': [{ id: GROUP, participants: [{ id: BOB }] }] }) // members without a subject replace the members and keep the rest
+			expect(row(sql, GROUP)).toMatchObject({ name: 'Family', groupMeta: { subject: 'Family', description: 'all of us', participants: [{ jid: BOB }] } })
+		}))
+
 	it('applies participant changes to the stored description, and drops one for a group it has no description of', () =>
 		withStore((sql) => {
 			const change = (action: 'add' | 'remove' | 'promote' | 'demote' | 'modify', ...ids: string[]) => ({ 'group-participants.update': { id: GROUP, author: ANN, participants: ids.map((id) => ({ id })), action } })

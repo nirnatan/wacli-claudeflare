@@ -119,6 +119,12 @@ export interface ContactView {
 	pn: string | null // phone-number JID
 	lid: string | null
 	name: string | null // as `Person.name`
+	chat: string | null // chat_<n> of the person's one-to-one chat, the one with the newest activity when there are two; null when there is none
+}
+
+/** A person a search by name found. `matchedName` is the name that matched, present when it is not `name`, the one shown. */
+export interface PersonMatch extends ContactView {
+	matchedName?: string
 }
 
 export interface Listed<T> {
@@ -142,7 +148,12 @@ export interface ChatsLookupResult {
 	items: ChatView[] // the one-to-one chats held under the number or under the LID the contact has for it, newest activity first; empty when there is none
 	contact: ContactView | null
 }
+export interface ChatsFindResult {
+	people: PersonMatch[] // a saved-name match first, then by recent activity; one person is one entry
+	groups: ChatView[] // group chats whose subject matches, newest activity first
+}
 export type MessagesListResult = Listed<MessageView> & { chat: ChatView }
 export type MessagesSearchResult = Listed<SearchHit>
+export type MessagesSinceResult = Listed<MessageInChat>
 export type MessagesGetResult = One<MessageDetail>
 export type ContactsListResult = Listed<ContactView>
