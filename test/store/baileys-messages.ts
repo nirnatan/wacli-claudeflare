@@ -1,16 +1,10 @@
 import { extractMessageContent, getContentType, proto, toNumber } from 'baileys'
-import type { ChatId, MessageKind, NewMessage } from '../../src/store/types'
+import type { ChatId, EpochMs, MessageKind, NewMessage } from '../../src/store/types'
 import { installBufferShim } from '../../src/wa/buffer-shim'
+import { prng } from './helpers'
 
-installBufferShim() // the account installs it; a fixture built outside an account object needs it to encode
+installBufferShim() // local workerd cannot encode a string of 40 characters or more without it, and the service does not install it (AGENTS.md)
 
-/** A small deterministic generator, so a fixture is the same on every run. */
-export const prng = (seed: number) => () => {
-	seed = (seed + 0x6d2b79f5) | 0
-	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-	t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-	return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
 
 const WORDS = 'the of and to in is you that it he was for on are as with his they at be this from have or by one had not but what all were when we there can an your which their said if do will each about how up out them then she many some so these would other into has more her two like him see time could no make than first been its who now people my made over did down only way find use may water long little very after words called just where most know get through back much before go good new write our used me man too any day same right look think also around another came come work three word must because does part even place well such here take why things help put years different away again off went old number great tell men say small every found still between name should home big give air line set own under read last never us left end along while might next sound below saw something thought both few those always looked show large often together asked house don world going want school important until form food keep children feet land side without boy once animals life enough took sometimes four head above kind began almost live page got earth need far hand high year mother light parts country father let night following picture being study second eyes soon times story boys since white days ever paper hard near sentence better best across during today however sure knew try told young sun thing whole hear example heard several change answer room sea against top turned learn point city play toward five using himself usually'.split(' ')
 
@@ -82,13 +76,13 @@ export function shapedMessage(i: number, chatId: ChatId, ts: number): { row: New
 			waId: key.id,
 			fromMe,
 			senderJid: null,
-			ts,
+			ts: ts as EpochMs,
 			kind,
 			text: body,
 			quotedWaId: quoted,
 			mediaMime: typeof typed === 'object' ? (typed?.mimetype ?? null) : null,
 			mediaSize: typeof typed === 'object' && typed?.fileLength !== undefined ? toNumber(typed.fileLength as number) : null,
-			status: fromMe ? 4 : null,
+			status: fromMe ? proto.WebMessageInfo.Status.READ : null,
 			source: 'live',
 			raw: proto.WebMessageInfo.encode(proto.WebMessageInfo.fromObject(info)).finish(),
 		},

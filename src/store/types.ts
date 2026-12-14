@@ -1,3 +1,5 @@
+import type { proto } from 'baileys'
+
 declare const brand: unique symbol
 type Brand<T, Name extends string> = T & { readonly [brand]: Name }
 
@@ -6,7 +8,10 @@ export type ChatId = Brand<number, 'ChatId'>
 export type MessageId = Brand<number, 'MessageId'>
 export type ContactId = Brand<number, 'ContactId'>
 
-export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
+/** A time in milliseconds since the epoch. Baileys gives message times in seconds, so they reach the store only through `waTimestampMs`. */
+export type EpochMs = Brand<number, 'EpochMs'>
+
+export type MessageStatus = proto.WebMessageInfo.Status
 
 export const CHAT_KINDS = ['dm', 'group', 'newsletter', 'broadcast'] as const
 export type ChatKind = (typeof CHAT_KINDS)[number]
@@ -48,17 +53,17 @@ export interface MessageRow {
 	waId: string
 	fromMe: boolean
 	senderJid: string | null
-	ts: number
+	ts: EpochMs
 	kind: MessageKind
 	text: string | null
 	quotedWaId: string | null
 	mediaMime: string | null
 	mediaSize: number | null
 	mediaName: string | null
-	status: number | null
-	reactions: Json | null
-	editedAt: number | null
-	revokedAt: number | null
+	status: MessageStatus | null
+	reactions: proto.IReaction[] | null
+	editedAt: EpochMs | null
+	revokedAt: EpochMs | null
 	source: MessageSource
 }
 
@@ -68,14 +73,14 @@ export interface NewMessage {
 	waId: string
 	fromMe: boolean
 	senderJid?: string | null
-	ts: number
+	ts: EpochMs
 	kind: MessageKind
 	text?: string | null
 	quotedWaId?: string | null
 	mediaMime?: string | null
 	mediaSize?: number | null
 	mediaName?: string | null
-	status?: number | null
+	status?: MessageStatus | null
 	source: MessageSource
 	raw?: Uint8Array | null
 }

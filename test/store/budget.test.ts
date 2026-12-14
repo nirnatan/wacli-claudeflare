@@ -3,7 +3,7 @@ import { FTS_ALLOWANCE } from '../../src/db/sql'
 import { ensureChat, updateChat } from '../../src/store/chats'
 import { upsertContact } from '../../src/store/contacts'
 import { deleteMessages, editMessage, insertMessage, revokeMessage } from '../../src/store/messages'
-import { aChat, rowsOf, text, withStore } from './helpers'
+import { aChat, ms, rowsOf, text, withStore } from './helpers'
 
 // PLAN.md, PR 5, "Budget": rows written, as the cursors count them, without the FTS5 allowance. The pass marks are the plan's.
 const T = 1_765_584_000_000
@@ -68,8 +68,8 @@ describe('rows written', () => {
 			const chat = aChat(sql)
 			insertMessage(sql, text(chat, 'A', T, 'one two three'))
 			insertMessage(sql, text(chat, 'B', T + 1000, 'four five six'))
-			expect(rowsOf(sql, () => editMessage(sql, chat, 'A', { text: 'seven eight', editedAt: T + 5000 })).written).toBe(3) // the row, the old entry deleted, the new one added
-			expect(rowsOf(sql, () => revokeMessage(sql, chat, 'B', T + 6000)).written).toBe(2)
+			expect(rowsOf(sql, () => editMessage(sql, chat, 'A', { text: 'seven eight', editedAt: ms(T + 5000) })).written).toBe(3) // the row, the old entry deleted, the new one added
+			expect(rowsOf(sql, () => revokeMessage(sql, chat, 'B', ms(T + 6000))).written).toBe(2)
 		}))
 
 	it('is the same rows again for a message that arrives twice: none', () =>

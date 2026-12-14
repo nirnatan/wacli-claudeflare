@@ -5,7 +5,7 @@ import { Sql } from '../../src/db/sql'
 import type { RowCounts } from '../../src/db/sql'
 import { ensureChat } from '../../src/store/chats'
 import { ensureStoreSchema } from '../../src/store/schema'
-import type { ChatId, NewMessage } from '../../src/store/types'
+import type { ChatId, EpochMs, NewMessage } from '../../src/store/types'
 
 /** Runs the body inside a fresh account object with the store's tables in place and every statement counted. */
 export const withStore = <T>(body: (sql: Sql, storage: DurableObjectStorage) => T | Promise<T>): Promise<T> =>
@@ -28,16 +28,27 @@ export const PN = '15550001111@s.whatsapp.net'
 /** One chat to put messages in. */
 export const aChat = (sql: Sql, jid = PN): ChatId => ensureChat(sql, [jid], 1).row.id
 
+/** A test's time in milliseconds; the code under test gets times only through `waTimestampMs`. */
+export const ms = (value: number): EpochMs => value as EpochMs
+
 export const text = (chatId: ChatId, waId: string, ts: number, body: string | null, extra: Partial<NewMessage> = {}): NewMessage => ({
 	chatId,
 	waId,
 	fromMe: false,
-	ts,
+	ts: ms(ts),
 	kind: body === null ? 'image' : 'text',
 	text: body,
 	source: 'live',
 	...extra,
 })
+
+/** A small deterministic generator, so a fixture is the same on every run. */
+export const prng = (seed: number) => () => {
+	seed = (seed + 0x6d2b79f5) | 0
+	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+	t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+	return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
 
 const terms = (body: string): string[] => body.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean) // what unicode61 with remove_diacritics makes of a text
 

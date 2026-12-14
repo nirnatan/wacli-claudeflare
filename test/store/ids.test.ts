@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { chatCursor, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT } from '../../src/store/ids'
+import { ms } from './helpers'
+import { proto } from 'baileys'
+import { chatCursor, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
 import type { ChatId, MessageId } from '../../src/store/types'
 
 const chat = (n: number) => n as ChatId
@@ -22,24 +24,35 @@ describe('opaque ids', () => {
 	})
 })
 
+describe('waTimestampMs', () => {
+	it('turns Baileys\' seconds, a number or a Long, into milliseconds', () => {
+		expect(waTimestampMs(1_765_584_000, 0)).toBe(1_765_584_000_000)
+		expect(waTimestampMs(proto.WebMessageInfo.fromObject({ messageTimestamp: '1765584000' }).messageTimestamp, 0)).toBe(1_765_584_000_000)
+	})
+
+	it('uses the receive time when the message carries no time', () => {
+		for (const none of [null, undefined, 0, Number.NaN]) expect(waTimestampMs(none, 1_765_584_000_123)).toBe(1_765_584_000_123)
+	})
+})
+
 describe('message id base', () => {
 	it('is the message second times one million', () => {
-		expect(messageIdBase(1_765_584_000_999)).toBe(1_765_584_000 * SECOND_SLOT)
-		expect(messageIdBase(0)).toBe(0)
+		expect(messageIdBase(ms(1_765_584_000_999))).toBe(1_765_584_000 * SECOND_SLOT)
+		expect(messageIdBase(ms(0))).toBe(0)
 	})
 
 	it('is clamped, so a garbage timestamp still gets an id slot that fits', () => {
-		const last = messageIdBase(Number.MAX_SAFE_INTEGER)
-		expect(messageIdBase(-1)).toBe(0)
-		expect(messageIdBase(Number.NaN)).toBe(0)
-		expect(messageIdBase(Number.POSITIVE_INFINITY)).toBe(last)
+		const last = messageIdBase(ms(Number.MAX_SAFE_INTEGER))
+		expect(messageIdBase(ms(-1))).toBe(0)
+		expect(messageIdBase(ms(Number.NaN))).toBe(0)
+		expect(messageIdBase(ms(Number.POSITIVE_INFINITY))).toBe(last)
 		expect(last + SECOND_SLOT - 1).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER) // the whole last slot is exact
 	})
 
 	it('stays below 2^53 until the year 2255 and keeps time order up to then', () => {
-		const a = messageIdBase(Date.UTC(2254, 11, 31))
-		expect(a).toBeLessThan(messageIdBase(Date.UTC(2255, 5, 1)))
-		expect(messageIdBase(Date.UTC(2254, 11, 31, 0, 0, 1))).toBeGreaterThan(a)
+		const a = messageIdBase(ms(Date.UTC(2254, 11, 31)))
+		expect(a).toBeLessThan(messageIdBase(ms(Date.UTC(2255, 5, 1))))
+		expect(messageIdBase(ms(Date.UTC(2254, 11, 31, 0, 0, 1)))).toBeGreaterThan(a)
 	})
 })
 

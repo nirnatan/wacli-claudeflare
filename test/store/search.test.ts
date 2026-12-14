@@ -3,7 +3,7 @@ import { searchCursor } from '../../src/store/ids'
 import { editMessage, insertMessage } from '../../src/store/messages'
 import { matchQuery, searchMessages } from '../../src/store/search'
 import type { ChatId, MessageId } from '../../src/store/types'
-import { aChat, bulkMessages, expectIndexMatchesText, text, withStore } from './helpers'
+import { aChat, bulkMessages, expectIndexMatchesText, ms, text, withStore } from './helpers'
 
 type Db = Parameters<Parameters<typeof withStore>[0]>[0]
 
@@ -111,7 +111,7 @@ describe('searchMessages', () => {
 		withStore((sql) => {
 			const chat = aChat(sql)
 			insertMessage(sql, text(chat, 'A', 1000, 'alpha beta'))
-			editMessage(sql, chat, 'A', { text: 'gamma', editedAt: 5 })
+			editMessage(sql, chat, 'A', { text: 'gamma', editedAt: ms(5) })
 			expect(find(sql, 'alpha')).toEqual([])
 			expect(find(sql, 'gamma')).toEqual(['gamma'])
 			expectIndexMatchesText(sql)
