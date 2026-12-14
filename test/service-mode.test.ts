@@ -95,13 +95,13 @@ describe('the registry', () => {
 
 describe('the REST routes in read-only mode', () => {
 	it.each([
-		['GET', '/v1/accounts/mode-routes/status', undefined],
-		['POST', '/v1/accounts/mode-routes/pairing', '{"method":"qr"}'],
-		['DELETE', '/v1/accounts/mode-routes/pairing', undefined],
-		['DELETE', '/v1/accounts/mode-routes/session', undefined],
-	])('lets %s %s through, because its command is a session command', async (method, path, body) => {
-		const res = await api(path, { method, body: body === undefined ? undefined : '{"method":"sms"}' })
-		expect(res.status).not.toBe(403)
+		['GET', '/v1/accounts/mode-routes/status', 200, undefined],
+		['DELETE', '/v1/accounts/mode-routes/pairing', 200, undefined],
+		['DELETE', '/v1/accounts/mode-routes/session', 200, undefined],
+		['POST', '/v1/accounts/mode-routes/pairing', 400, '{"method":"sms"}'], // the mode check comes first, so a bad method reaches the schema only if it passed
+	])('lets %s %s through, because its command is a session command', async (method, path, status, body) => {
+		const res = await api(path, { method, body })
+		expect(res.status).toBe(status)
 	})
 })
 

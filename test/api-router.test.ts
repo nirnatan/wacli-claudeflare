@@ -118,7 +118,7 @@ describe('routes that do not exist', () => {
 		['an account name the rule rejects: a leading hyphen', '/-lead/status'],
 	])('answers %s with 404 in the error shape', async (_what, path) => {
 		const { run, call } = setup()
-		const res = await call(path, { method: 'POST', body: '{}' })
+		const res = await call(path)
 		expect(res.status).toBe(404)
 		expect(await res.json()).toEqual(failure('not_found'))
 		expect(run).not.toHaveBeenCalled()
