@@ -1,7 +1,7 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
 import { Connection } from './connection'
-import type { CloseReason, ConnectionEnded, ConnectionEvent, ConnectName } from './connection'
+import type { AttachSocket, CloseReason, ConnectionEnded, ConnectionEvent, ConnectName, SocketHooks } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
 import type { SessionEvent, SessionState } from './session-state'
@@ -63,23 +63,39 @@ interface Pairing {
 const sameInput = (a: StartInput, b: StartInput): boolean =>
 	a.method === 'qr' ? b.method === 'qr' : b.method === 'code' && a.phone === b.phone
 
-export class Session {
+export class Session<H extends SocketHooks = SocketHooks> {
 	readonly #auth: AuthStore
-	readonly #connection: Connection
+	readonly #connection: Connection<H>
 	readonly #report: (report: SessionReport) => void
 	#state: SessionState
 	#pairing: Pairing | undefined
+	#watcher: ((state: SessionState) => void) | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void, attach: AttachSocket<H>) {
 		this.#auth = auth
 		this.#report = report
-		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event))
+		this.#connection = new Connection(auth, createSocket, (event) => this.#onConnection(event), attach)
 		this.#state = auth.loadState()
 		if (this.#state.kind === 'pairing') this.#abandonPairing()
 	}
 
 	get state(): SessionState {
 		return this.#state
+	}
+
+	/** Tells `watcher` after every change of state, so the schedule follows the account: paired, logged out, revoked. Changes while the session loads are not told. */
+	watch(watcher: (state: SessionState) => void): void {
+		this.#watcher = watcher
+	}
+
+	/** Opens the connection a sync run uses, or joins the one in flight, and resolves its intake, or `undefined` when it did not open. The run, not a settle timer, ends it. */
+	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command'>): Promise<H | undefined> {
+		return this.#connect(trigger, true)
+	}
+
+	/** Ends the run's connection, if it is still open: what Baileys holds is written, the socket closed, and the attempt reports `cancelled`. */
+	concludeRun(intake: H): void {
+		this.#connection.conclude(intake, 'the sync ended it')
 	}
 
 	async start(input: StartInput): Promise<StartResult> {
@@ -113,7 +129,7 @@ export class Session {
 
 	async status({ connect }: { connect: boolean }): Promise<StatusResult> {
 		if (connect && this.#state.kind === 'paired') {
-			const connected = await this.#connect('status')
+			const connected = (await this.#connect('status')) !== undefined
 			return { state: this.#state, connected } // read after the connect, which can revoke the session
 		}
 		return this.#snapshot()
@@ -143,7 +159,7 @@ export class Session {
 	}
 
 	async #unlink(force: boolean): Promise<Unlink> {
-		const requested = this.#state.kind === 'paired' && (await this.#connect('logout')) && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
+		const requested = this.#state.kind === 'paired' && (await this.#connect('logout')) !== undefined && (await this.#connection.logout(REMOTE_LOGOUT_WAIT_MS))
 		if (this.#state.kind === 'revoked') return 'confirmed' // WhatsApp closed the session with loggedOut
 		if (requested) return 'requested'
 		if (force) return 'forced'
@@ -166,11 +182,12 @@ export class Session {
 		if (wipe) this.#auth.reset(next, wipe)
 		else this.#auth.saveState(next)
 		this.#state = next
+		this.#watcher?.(next)
 	}
 
-	#connect(openedBy: ConnectName): Promise<boolean> {
+	#connect(openedBy: ConnectName, managed = false): Promise<H | undefined> {
 		const creds = this.#auth.loadCreds()
-		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, openedBy) : Promise.resolve(false)
+		return creds ? this.#connection.connect(creds, CONNECT_WAIT_MS, openedBy, managed) : Promise.resolve(undefined)
 	}
 
 	#openForPairing(pairing: Pairing): void {

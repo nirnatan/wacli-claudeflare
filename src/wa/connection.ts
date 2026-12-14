@@ -8,14 +8,28 @@ import type { CreateSocket, WaSocket } from './socket-options'
 
 export const SETTLE_MS = 30_000
 
-/** What opened a connection. Add a name when a new path opens one. */
-export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake'
+/** What opened a connection. Add a name when a new path opens one. `alarm` and `command` are a sync's triggers. */
+export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake' | 'alarm' | 'command'
 
 /** How WhatsApp closed a socket. `revoked` is a logout WhatsApp forced; `restartRequired` asks for the reconnect that follows a pairing. */
 export type CloseReason = 'revoked' | 'restartRequired' | 'closed'
 
-/** How an attempt ended: a close from WhatsApp, or one of the ways this service ends it. */
+/** How an attempt ended: a close from WhatsApp, or one of the ways this service ends it. A sync run that stops by its own rule ends it `cancelled`. */
 export type ConnectEnding = CloseReason | 'loggedOut' | 'unlinkFailed' | 'failed' | 'timeout' | 'cancelled'
+
+/** What stores what each socket receives: the sync's intake. The connection owns it from the build to the end of the socket. */
+export interface SocketHooks {
+	flag(): void // WhatsApp has sent the whole offline queue (`receivedPendingNotifications`); Baileys may still be processing it
+	beforeEnd(): void // the socket is about to be ended, which destroys Baileys' event buffer without flushing it
+}
+
+export interface SocketContext {
+	creds: AuthenticationCreds
+	openedBy: ConnectName
+}
+
+/** Called once for every socket, right after it is built and before anything else can happen to it. */
+export type AttachSocket<H extends SocketHooks> = (socket: WaSocket, context: SocketContext) => H
 
 export interface ConnectionEnded {
 	type: 'ended'
@@ -33,15 +47,17 @@ export type ConnectionEvent =
 	| { type: 'close'; reason: CloseReason; message: string }
 	| ConnectionEnded
 
-interface Attempt {
+interface Attempt<H> {
 	readonly controller: AbortController // aborted once the attempt ends, by any path, which also cancels the socket build
 	readonly openedBy: ConnectName
 	readonly startedAt: number
 	readonly built: PromiseWithResolvers<void> // rejects when the socket cannot be built
 	readonly opened: PromiseWithResolvers<boolean>
 	socket?: WaSocket
+	intake?: H
 	openMs?: number
 	settleTimer?: ReturnType<typeof setTimeout>
+	managed: boolean // a sync run decides when it ends, so no settle timer
 	ended: boolean
 }
 
@@ -64,27 +80,38 @@ function closeReason(error: unknown): CloseReason {
 	return 'closed'
 }
 
-export class Connection {
+export class Connection<H extends SocketHooks> {
 	readonly #auth: AuthStore
 	readonly #createSocket: CreateSocket
 	readonly #emit: (event: ConnectionEvent) => void
-	#current: Attempt | undefined
+	readonly #attach: AttachSocket<H>
+	#current: Attempt<H> | undefined
 
-	constructor(auth: AuthStore, createSocket: CreateSocket, emit: (event: ConnectionEvent) => void) {
+	constructor(auth: AuthStore, createSocket: CreateSocket, emit: (event: ConnectionEvent) => void, attach: AttachSocket<H>) {
 		this.#auth = auth
 		this.#createSocket = createSocket
 		this.#emit = emit
+		this.#attach = attach
 	}
 
 	open(creds: AuthenticationCreds, openedBy: ConnectName): Promise<void> {
 		return this.#ensure(creds, openedBy).built.promise
 	}
 
-	async connect(creds: AuthenticationCreds, waitMs: number, openedBy: ConnectName): Promise<boolean> {
+	/**
+	 * Opens an attempt, or joins the one in flight, and resolves its intake once it is open, or `undefined` when it did not open. `managed` hands the
+	 * end of it to the caller: a sync run closes it when its rule says so, so no settle timer runs.
+	 */
+	async connect(creds: AuthenticationCreds, waitMs: number, openedBy: ConnectName, managed: boolean): Promise<H | undefined> {
 		const attempt = this.#ensure(creds, openedBy)
+		if (managed) {
+			attempt.managed = true
+			clearTimeout(attempt.settleTimer)
+			attempt.settleTimer = undefined
+		}
 		const connected = await withTimeout(attempt.opened.promise, waitMs, false)
 		if (!connected) this.#finish(attempt, 'timeout', `did not open within ${waitMs} ms`)
-		return connected
+		return connected ? attempt.intake : undefined
 	}
 
 	async logout(waitMs: number): Promise<boolean> {
@@ -105,6 +132,11 @@ export class Connection {
 		return failure === undefined
 	}
 
+	/** Ends the attempt that `intake` belongs to, if it is still the current one. A sync run ends its connection this way. */
+	conclude(intake: H, message: string): void {
+		if (this.#current?.intake === intake) this.#finish(this.#current, 'cancelled', message)
+	}
+
 	/** Ends the current attempt. A failure names why the session gave up on it; without one, the session simply no longer needs it. */
 	end(failure?: SessionError): void {
 		if (!this.#current) return
@@ -112,16 +144,16 @@ export class Connection {
 		this.#finish(this.#current, failure.code === 'timeout' ? 'timeout' : 'failed', failure.message)
 	}
 
-	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt {
+	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt<H> {
 		if (this.#current) return this.#current
-		const attempt: Attempt = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), ended: false }
+		const attempt: Attempt<H> = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), managed: false, ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt
 		this.#build(creds, attempt).then(attempt.built.resolve, attempt.built.reject)
 		return attempt
 	}
 
-	async #build(creds: AuthenticationCreds, attempt: Attempt): Promise<void> {
+	async #build(creds: AuthenticationCreds, attempt: Attempt<H>): Promise<void> {
 		const { signal } = attempt.controller
 		const created = await this.#createSocket({ creds, keys: this.#auth.keys }, signal).catch((err: unknown) => {
 			this.#finish(attempt, 'failed', describeError(err))
@@ -139,21 +171,28 @@ export class Connection {
 		}
 		const { socket } = created
 		attempt.socket = socket
+		try {
+			attempt.intake = this.#attach(socket, { creds, openedBy: attempt.openedBy }) // before anything else can happen to the socket: a connection that receives must store
+		} catch (err) {
+			this.#finish(attempt, 'failed', `could not attach to the socket: ${describeError(err)}`)
+			throw err
+		}
 		socket.ev.on('creds.update', () => {
 			if (!signal.aborted) this.#auth.saveCreds(creds) // Baileys has already merged the update into this shared `creds` object
 		})
 		socket.ev.on('connection.update', (update) => this.#onUpdate(attempt, socket, creds, update))
 	}
 
-	#onUpdate(attempt: Attempt, socket: WaSocket, creds: AuthenticationCreds, update: Partial<ConnectionState>): void {
+	#onUpdate(attempt: Attempt<H>, socket: WaSocket, creds: AuthenticationCreds, update: Partial<ConnectionState>): void {
 		if (attempt.controller.signal.aborted) return
+		if (update.receivedPendingNotifications) attempt.intake?.flag()
 		if (update.qr) this.#emit({ type: 'qr', qr: update.qr, requestPairingCode: (phone) => socket.requestPairingCode(phone) })
 		const jid = creds.me?.id
 		if (update.isNewLogin && jid) this.#emit({ type: 'accepted', jid }) // Baileys saves the linked creds just before this update
 		if (update.connection === 'open') {
 			attempt.openMs = Date.now() - attempt.startedAt
 			attempt.opened.resolve(true)
-			attempt.settleTimer = setTimeout(() => this.#finish(attempt, 'cancelled', 'settle time passed'), SETTLE_MS)
+			if (!attempt.managed) attempt.settleTimer = setTimeout(() => this.#finish(attempt, 'cancelled', 'settle time passed'), SETTLE_MS)
 			this.#emit({ type: 'open' })
 		} else if (update.connection === 'close') {
 			const error = update.lastDisconnect?.error
@@ -165,13 +204,16 @@ export class Connection {
 	}
 
 	/** The one place an attempt ends. Only the first call counts. */
-	#finish(attempt: Attempt, ending: ConnectEnding, message: string): void {
+	#finish(attempt: Attempt<H>, ending: ConnectEnding, message: string): void {
 		if (attempt.ended) return
 		attempt.ended = true
 		attempt.controller.abort()
 		clearTimeout(attempt.settleTimer)
 		attempt.opened.resolve(false)
 		this.#current = undefined // an attempt stays current until it ends
+		try {
+			attempt.intake?.beforeEnd() // a close from WhatsApp emits its update before Baileys destroys the buffer, so what it holds can still be stored
+		} catch {} // the end goes on whatever the hook did
 		if (attempt.socket) endSocket(attempt.socket)
 		const { openedBy, openMs, startedAt } = attempt
 		this.#emit({ type: 'ended', openedBy, ending, ...(openMs === undefined ? {} : { openMs }), durationMs: Date.now() - startedAt, message })

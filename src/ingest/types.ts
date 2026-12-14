@@ -30,3 +30,38 @@ export interface IngestResult {
 	newestMessageAt: number | null // ms, among the messages stored
 	rowsWritten: number // as `Sql` counts them: the cursors' rows plus the FTS5 allowance
 }
+
+export const emptyResult = (): IngestResult => ({
+	events: 0,
+	messagesStored: 0,
+	historyStored: 0,
+	historySkipped: 0,
+	historyStopped: null,
+	skipped: 0,
+	unmatchedUpdates: 0,
+	unknownChats: 0,
+	splitChats: 0,
+	splitContacts: 0,
+	failures: 0,
+	firstFailure: null,
+	newestMessageAt: null,
+	rowsWritten: 0,
+})
+
+/** Two calls' counters as one: the sums, the first stop and failure, the newest time. */
+export const addIngest = (a: IngestResult, b: IngestResult): IngestResult => ({
+	events: a.events + b.events,
+	messagesStored: a.messagesStored + b.messagesStored,
+	historyStored: a.historyStored + b.historyStored,
+	historySkipped: a.historySkipped + b.historySkipped,
+	historyStopped: a.historyStopped ?? b.historyStopped,
+	skipped: a.skipped + b.skipped,
+	unmatchedUpdates: a.unmatchedUpdates + b.unmatchedUpdates,
+	unknownChats: a.unknownChats + b.unknownChats,
+	splitChats: a.splitChats + b.splitChats,
+	splitContacts: a.splitContacts + b.splitContacts,
+	failures: a.failures + b.failures,
+	firstFailure: a.firstFailure ?? b.firstFailure,
+	newestMessageAt: Math.max(a.newestMessageAt ?? 0, b.newestMessageAt ?? 0) || null,
+	rowsWritten: a.rowsWritten + b.rowsWritten,
+})

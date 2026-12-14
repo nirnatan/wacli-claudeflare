@@ -10,11 +10,11 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 
 ## At a glance
 
-**What exists** (built, merged, deployed by Workers Builds):
+**What exists** (built, merged and deployed by Workers Builds, except the last item):
 
 - The message store (PR 5): `chats`, `messages`, `contacts` and the FTS5 index, with typed functions to upsert, read, page and search them, in `src/store/`; `Sql` in `src/db/sql.ts`, which counts every row read and written, and runs every statement `AuthStore` and the store make. Only ingest (PR 6) calls it.
 - A Worker with bearer authentication, `GET /v1/version`, `GET /internal/handshake`, and REST routes for the auth commands (PR 4): `GET /status`, `POST /pairing`, `DELETE /pairing`, `DELETE /session` under `/v1/accounts/:account`. The RPC route is gone.
-- Ingest (PR 6): `ingest(sql, events, options)` in `src/ingest/` writes the event map `ev.process` hands over into the store in one transaction, never throws, and returns the counters the sync reads back. 100 text messages cost 402 to 410 counted rows when they go to 1 to 5 existing chats (see [Ingest](#ingest) and [PR 6](#pr-6-ingest)). `Account` installs the buffer shim, because the edge has workerd's `utf8Write` bug. Nothing calls ingest yet: the sync is its caller.
+- Ingest (PR 6): `ingest(sql, events, options)` in `src/ingest/` writes the event map `ev.process` hands over into the store in one transaction, never throws, and returns the counters the sync reads back. 100 text messages cost 402 to 410 counted rows when they go to 1 to 5 existing chats (see [Ingest](#ingest) and [PR 6](#pr-6-ingest)). `Account` installs the buffer shim, because the edge has workerd's `utf8Write` bug. The sync (PR 7a) is its caller.
 - The `Account` Durable Object: Baileys auth state in SQLite, QR and phone-code pairing, logout, the revoked-session marker; and a server-rendered pairing page at `/ui`.
 - Two replacements of custom code (PR 3b): the pairing page decodes the linked JID with Baileys' `jidDecode`, and `Promise.withResolvers` replaced a local helper. `AGENTS.md` ("Baileys first") lists what stays custom and why.
 - Service mode (`read-only` or `read-send`) as a deploy variable checked inside every command, and one structured log line per command, connection attempt and pairing.
@@ -22,20 +22,23 @@ The project began as a port of the Go CLI wacli. It is not one any more. wacli i
 - CI with typecheck, lint, tests and a 100% coverage gate. Workers Builds deploys `main` and builds a Preview per pull request.
 - No wacli port. PR 3 removed it, with its Go oracle. `src/db/sql.ts` holds `inList`, which builds an `IN` list under a Durable Object statement's 100-value cap, and `test/inlist-guard.test.ts` fails on a hand-built `?` list anywhere in `src/`.
 
-Live on production, 2026-12-13 (**measured**; on the Free plan, **inferred** from decision 6 below): 10 of 10 handshake canaries passed (PR 1); a QR pairing start (`auth.start`) took about 1.4 s and returned a QR; smoke tests of the pairing page and the API passed; `command`, `connect` and `pairing` lines appeared in `wrangler tail`. A pairing start by code failed on the edge's PBKDF2 cap; #12 fixed it, and its self-test passed 3 of 3 on production and on its Preview, with the `Account` object running about 1 s of CPU in one event (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)). The owner paired a real phone on 2026-12-14 (see PR 2 below).
+Live on production, 2026-12-13 (**measured**; on the Free plan, **inferred** from decision 6 below): 10 of 10 handshake canaries passed (PR 1); a QR pairing start (`auth.start`) took about 1.4 s and returned a QR; smoke tests of the pairing page and the API passed; `command`, `connect` and `pairing` lines appeared in `wrangler tail`. A pairing start by code failed on the edge's PBKDF2 cap; #12 fixed it, and its self-test passed 3 of 3 on production and on its Preview, with the `Account` object running about 1 s of CPU in one event (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)). The owner paired a real phone by QR code on 2026-12-14 (see PR 2 below).
 
-Nothing is synced or sent yet, and ingest has no caller. **Inferred:** any connection made today receives what WhatsApp queued, sends delivery receipts for it, and keeps none of it. Do not connect an account whose messages you need before PR 7a. The phone paired on 2026-12-14 was paired with history off, so under the inference in [History on first pairing](#history-on-first-pairing) it has lost its initial history and must be unlinked and paired again before PR 7b if that history is wanted.
+Until PR 7a is deployed, nothing is synced or sent. **Inferred:** any connection made by the deployed version receives what WhatsApp queued, sends delivery receipts for it, and keeps none of it. Do not connect an account whose messages you need before PR 7a is deployed. After it, every connection stores what it receives, the page's "check connection" included. The phone paired on 2026-12-14 was paired with history off, so under the inference in [History on first pairing](#history-on-first-pairing) it has lost its initial history and must be unlinked and paired again before PR 7b if that history is wanted.
+
+- The sync (PR 7a, on branch `feat-sync`, not merged or deployed): `sync_state`, the `sync` command and `POST /sync`, an alarm every `SYNC_INTERVAL_MINUTES`, and one idempotent `ensureScheduled()`. Every socket the service builds stores what it receives through ingest, with the tap installed, and a run flushes Baileys' buffer into ingest before it ends the socket (see [Sync](#sync)). History is still off. **Not proven on a live account**: PR 7a's Live boxes stay open until it is deployed.
 
 **What comes next**, in landing order:
 
-1. PR 7a: the alarm, `sync_state` and the `sync` command, writing through ingest from the first run.
+1. PR 7a: merge, deploy, and its three live checks.
 2. PR 7b: history and the first sync after pairing.
 3. PR 7c: connections for commands that need WhatsApp.
 4. PR 8: the read endpoints.
-5. PR 9: sending text.
-6. PR 10: media download on demand.
+5. PR 8b: an MCP endpoint over the same commands.
+6. PR 9: sending text.
+7. PR 10: media download on demand.
 
-**What is yours to decide**: the 14 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
+**What is yours to decide**: the 17 questions in [Decisions for you](#decisions-for-you), each with a default an agent builds if you do not answer.
 
 ## How claims are labelled
 
@@ -61,6 +64,10 @@ Quoted exactly. Only these are settled.
 8. **Both pairing methods** (earlier). "implement both QR code pairing and a phone number with a code pairing".
 9. **A lessons file** (earlier). "keep meaningful things you learn along the way to a markdown file in the repo so it can be used for later work of agents on this repo". That file is `AGENTS.md`.
 
+10. **The main use** (2026-12-14). "The service is going to be used mainly to connect an AI agent to my personal WhatsApp". So volume is one person's traffic, and correctness matters more than squeezing the write budget.
+11. **An MCP endpoint** (2026-12-14). "add MCP endpoint". See [PR 8b](#pr-8b-mcp-endpoint).
+12. **The pairing method** (2026-12-14). "I paired with QR code". The real pairing of 2026-12-14 was by QR code. Pairing by code has not run with a real phone.
+
 This plan reads decision 8 as: no fallback may drop either method.
 
 ## Decisions for you
@@ -71,7 +78,7 @@ Open. Each row has the default an agent builds if you do not answer.
 |---|---|---|
 | 1 | The endpoint list | The table in [Routes](#routes). |
 | 2 | Service mode as a deploy setting, or a toggle on the page | Deploy setting, as built. A caller holding only the API token cannot switch sending on. |
-| 3 | The sync interval, and where it is set | `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, 15 minutes, shared by every account. |
+| 3 | The sync interval, and where it is set | `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, 15 minutes, shared by every account. **Built in PR 7a.** |
 | 4 | What `sync` returns | The `SyncResult` summary. A second call joins a running sync. Every read carries `syncedAt`. |
 | 5 | History depth on first pairing | Newest first, up to 2,500 messages, and all history writes stop at half the day's budget. The rest only through backfill, later. |
 | 6 | Keep the raw Baileys payload (`raw`) for every message, or only for media, polls and the messages this account sends | For every message, until you decide; ingest has no switch for it. The three uses of `raw` are media download, poll decryption and Baileys' retries of our own sent messages (`getMessage`), so the narrower choice keeps all three. **Measured** (2026-12-14, `test/store/storage.test.ts`, 1,000 messages of the shapes a chat holds, 40% sent by us, no polls): 683 bytes a message with `raw` for all, 569 for media, polls and our own, 287 with none. The narrower choice saves 17%, and only in storage: rows written are the same. A media-only rule (an earlier option, 501 bytes) would break poll decryption and retries, so it is not offered. |
@@ -84,6 +91,8 @@ Open. Each row has the default an agent builds if you do not answer.
 | 13 | No JID, phone number or message text in a URL | Opaque ids in paths; phone numbers and search words in `POST` bodies, because Cloudflare logs every URL path. |
 | 14 | The other design details marked **proposal** (done-rule timings, backoff, connection reuse, page size, the LID rule) | Built as written, then corrected by the live checks. |
 | 15 | What ingest drops or leaves unsettled | Accepted as listed in [What ingest does not settle](#what-ingest-does-not-settle), each with the pull request that settles it. |
+| 16 | Split the one API token into two, before the read routes go live | **Recommendation, not yet your decision.** An **admin token** for pairing, logout and the pairing pages, and an **agent token** for reading and `sync`, and for sending only when the mode allows it. Every incoming message is untrusted text that the agent will read, so a prompt injected through a message must not be able to unlink the device or switch pairing on. Today one token does everything. |
+| 17 | Which chats the agent may send to, and which it may not read, before sending is built | **Recommendation, not yet your decision.** A list of chats the agent may send to (default: none) and a list it may not read (default: none), decided before PR 9 and applied in the commands, not in the model's prompt. |
 
 ## Architecture
 
@@ -167,8 +176,8 @@ Each decrypted message also writes its Signal session (**inferred**, at least 1 
 | Of `ROWS_BUDGET` 70,000 a day | Batched: 100 messages a map to 1 to 10 existing chats | One message per map |
 |---|---|---|
 | Budget rows a text message | 7.02 to 7.20: 6.02 to 6.20 **measured**, plus 1 Signal session row **inferred** | 9: 8 **measured**, plus 1 Signal session row **inferred** |
-| Fixed cost per account at 15 minutes | about 200: 96 `setAlarm()` plus 96 `sync_state` writes (**inferred**) | the same |
-| Text messages a day, (70,000 - 200) / rows a message, receipts not included | about 9,700 to 9,900 (13,400 to 13,900 if shadow rows turn out unbilled and the allowance of 2 is dropped) | about 7,700 (10,000 without the allowance) |
+| Fixed cost per account at 15 minutes | 384: 4 rows a run, the start and the end write of `sync_state` and the alarm, times 96 (**measured**, 2026-12-14, `test/sync-budget.test.ts`; the plan had guessed 200) | the same |
+| Text messages a day, (70,000 - 384) / rows a message, receipts not included | about 9,700 (13,400 to 13,900 if shadow rows turn out unbilled and the allowance of 2 is dropped) | about 7,700 (10,000 without the allowance) |
 | First history sync of 2,500 messages (the proposed cap) | about 16,000: 13,416 measured plus 2,500 Signal rows (**inferred**), and its chats and contacts; all history writes stop at 35,000 | the same |
 | Pairing | about 1,000: 812 pre-keys (`INITIAL_PREKEY_COUNT`, `Defaults/index.js`) and the creds |
 
@@ -376,13 +385,15 @@ PR 7a builds the scheduled and on-demand sync, PR 7b history and the first sync,
 
 ### Lifecycle
 
-1. One idempotent `ensureScheduled()` makes the alarm match the stored state: a paired account has an alarm at `next_sync_at`, any other account none, so an unpaired, pairing or revoked account never connects on its own. It runs after pairing completes, at the end of every run, after `auth.logout`, and in the `Account` constructor inside `ctx.blockConcurrencyWhile`, and writes only when `getAlarm()` differs. An account paired before PR 7a is scheduled by its first request after the deploy (**inferred**).
+1. One idempotent `ensureScheduled()` makes the alarm match the stored state: a paired account has an alarm at `next_sync_at`, any other account none, so an unpaired, pairing or revoked account never connects on its own. It runs after pairing completes, at the end of every run, after `auth.logout`, before every command, and in the `Account` constructor inside `ctx.blockConcurrencyWhile`, one call at a time, and writes only when `getAlarm()` differs. A pending alarm that is already due and is the one `next_sync_at` names is left alone to fire, so a request that arrives between the due time and the delivery (a client polling `GET /status`) cannot postpone the sync. It never sets an alarm at or before now (`alarmAt` moves such a due time to now plus the backoff, for an account with no alarm or one the state does not name), so a fire that cannot record itself cannot fire again at once. Inside `alarm()` `getAlarm()` reads null, and the constructor of an object woken by its alarm reads the pending time (**measured** in the Workers test pool with `runDurableObjectAlarm`, 2026-12-14; the edge is **inferred** to match). An account paired before PR 7a is scheduled by its first request after the deploy (**inferred**).
 2. The alarm runs one sync, which connects, writes as events arrive, disconnects when the done rule holds, and sets the next alarm from its outcome.
 3. The `sync` command runs the same sync on demand. A `sync` call during a running sync joins it (**proposal**).
 4. With PR 7b, the connection that pairing opens becomes the first sync. `SETTLE_MS` and the 30-second settle timer in `src/wa/connection.ts` go away.
 5. A deploy, runtime update or placement move ends a running sync with no shutdown hook (**documented**). The next run records `interrupted` and converges.
 
-A thrown alarm is retried up to 6 times (**documented**), so the handler catches every error, records it, and calls `ensureScheduled()` itself.
+A thrown alarm is retried up to 6 times (**documented**). The handler throws only when the next alarm could not be set: the fired alarm is spent, so that retry is then the only thing that wakes the object. Every other error is the run's, which records it and sets the next alarm.
+
+**Known limit: a failing `alarm()`.** Each of Cloudflare's retries runs `alarm()` again, so each runs a full sync (a connection, up to 60 s, and its rows) before it tries to set the alarm again. After the last retry the account has no alarm until a request reaches the object, and an unattended account may never get one: it stops syncing with no line after the last `alarm` line. The fallback worth planning is one Cron Trigger (Free allows 5) whose `scheduled` handler wakes each paired account with a call that runs `ensureScheduled` and nothing else, so a lost alarm is back within one cron period. It is decided with PR 7a's first Live check, which already names a Cron Trigger as the fallback if alarms do not fire on Free; if alarms do fire, it is decided before a second account is added.
 
 **The interval** (**proposal**): `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc` `vars` and `previews.vars`, default `"15"`, parsed only by `syncIntervalMs(env)` in `src/wa/sync-interval.ts` (an integer from 1 to 1440; otherwise 15, and the sync line carries `intervalFallback: true`).
 
@@ -415,7 +426,7 @@ What Baileys does (**read from source**):
 	  consecutive_failures   INTEGER, default 0
 	  interrupted_runs       INTEGER, default 0; never reset
 	  running_since          INTEGER ms while a run is in flight
-	  running_trigger        TEXT 'alarm' | 'command' | 'pairing' | 'connect'
+	  running_trigger        TEXT 'alarm' | 'command' ('pairing' joins with PR 7b, 'connect' with PR 7c)
 	  next_sync_at           INTEGER ms; null when not paired
 	  newest_message_at      INTEGER ms
 	  budget_day             TEXT, UTC date
@@ -427,51 +438,68 @@ Each outcome (**proposal**):
 |---|---|---|---|
 | `ok` | The done rule, before the deadline | reset to 0 | now + interval |
 | `partial` | Deadline or budget first | unchanged | now + interval, or 00:05 UTC after the budget |
-| `failed` | No socket, no `open` within `CONNECT_WAIT_MS`, or WhatsApp closed first (not logged out) | +1 | now + interval × 2^failures, capped at 6 hours |
+| `failed` | No socket, no `open` within `CONNECT_WAIT_MS`, or WhatsApp closed first (not logged out) | +1 | now + interval × 2^(failures − 1) after the increment, capped at 6 hours: the first failure retries after one interval |
 | `failed`, revoked | A `loggedOut` close; the session moves to `revoked` | unchanged | cleared |
 | `cancelled` | `auth.logout` ended the run | unchanged | cleared |
-| `skipped` | Not paired, pairing, revoked, or budget spent; never connects | unchanged | cleared, or 00:05 UTC for the budget |
-| `interrupted` | `running_since` is set at startup: the run died with the old instance | +1, and `interrupted_runs` +1 | now + interval × 2^failures |
+| `skipped` | Less than `RESERVE_ROWS` of the day's budget left; never connects. A second identical skip writes nothing | unchanged | 00:05 UTC |
+| `interrupted` | `running_since` is set at startup: the run died with the old instance | +1, and `interrupted_runs` +1 | now + interval × 2^(failures − 1), as `failed` |
 
-`sync` on an unpaired, pairing or revoked account fails with `conflict` without connecting. A logout during a run records `cancelled`, and waiting callers get `conflict`. One alarm per object (**documented**): the sync owns it, and later scheduled work shares it through stored due times.
+**Corrected in PR 7a:** the first plan wrote `2^failures`, which read after the increment made the first retry two intervals away. `backoffMs` in `src/wa/sync-state.ts` waits one interval after the first failure and doubles from there.
+
+`sync` on an unpaired, pairing or revoked account fails with `conflict` without connecting and writes no row: the `sync` line (and, for a command, the `command` line) is its only record, so a caller retrying a refusal spends nothing of the budget. A logout during a run records `cancelled`, and waiting callers get `conflict`. One alarm per object (**documented**): the sync owns it, and later scheduled work shares it through stored due times.
 
 ### What `sync` returns
 
-**Proposal:**
+**As built in PR 7a.** The main caller is an AI agent, so the top level holds what it acts on and the diagnostic counters are nested, as on the `sync` line:
 
 	SyncResult
 	  outcome           'ok' | 'partial'
-	  trigger           'alarm' | 'command' | 'pairing' | 'connect'
-	  joined            boolean
-	  startedAt, durationMs
 	  ended             'drained' | 'deadline' | 'budget'
+	  joined            boolean    (this call joined a run already in flight)
 	  messagesStored    number
-	  eventsReceived    number
-	  rowsWritten       number
-	  historyStored     number
-	  historySkipped    number
-	  historyStopped    'cap' | 'budget' | null
-	  skipped           number
-	  unmatchedUpdates  number
-	  unknownChats      number
-	  splitChats        number
-	  splitContacts     number
-	  failures          number
-	  firstFailure      string | null
-	  newestMessageAt   number | null
-	  lastSuccessAt     number | null
+	  newestMessageAt   number | null   (among the messages this run stored)
 	  nextSyncAt        number | null
+	  durationMs        number
+	  counters          IngestResult plus undecrypted: events, messagesStored, historyStored, historySkipped, historyStopped,
+	                    skipped, unmatchedUpdates, unknownChats, splitChats, splitContacts, failures, firstFailure,
+	                    newestMessageAt, rowsWritten (every row the run wrote as `Sql` counts them, before its final
+	                    `sync_state` write), undecrypted (messages that came as a CIPHERTEXT stub)
 
-`failed`, `cancelled` and `skipped` return a command failure after `sync_state` is written: `conflict`, `upstream`, `timeout` or `budget`. `GET /status` reports the stored `sync_state` and the budget, which replaces a separate health command.
+`failed`, `cancelled` and a budget `skipped` return a command failure after `sync_state` is written: `conflict`, `upstream`, `timeout` or `budget`. A refusal because the account is not paired is `conflict` and writes nothing. `GET /status` reports the stored `sync_state`, the budget and `databaseSize`, which replaces a separate health command.
 
 The `sync` command's effect is `fetch`. Every run makes WhatsApp tell senders their messages were delivered to this device (see [Sending and the service mode](#sending-and-the-service-mode)), and read-only mode still syncs, because a read-only service that never syncs has nothing to read.
+
+### Built in PR 7a
+
+What `src/wa/sync*.ts`, `src/wa/intake.ts` and `src/wa/budget.ts` do, and where that differs from the proposals above.
+
+**Every socket stores what it receives** (a change of scope, decided in this pull request). The page's "check connection" (`auth.status { connect: true }`) opens a 30-second connection that receives the queue, acknowledges it and, as built before, dropped it: the very loss this pull request exists to stop. So the `Connection` calls an `attach` hook for every socket it builds, before any other await, and `SyncRunner.attach` installs an `Intake` on it: `tapEmitted(sock.ev)` first, then an `ev.process` handler that runs `ingest` on each map, synchronously, with the tap's map as `options.emitted` and `history: { messages: 0, rows: 0 }` (history is off). The tap's map goes with the intake, and the handler stays until Baileys' `end()` destroys the buffer, which removes it. A sync run adopts the connection in flight (a status check's, say) and takes over its end, which removes that attempt's settle timer. A pairing or logout connection gets an intake too, and stores what it receives. PR 7c's "a connection never receives without storing" is therefore true from PR 7a for every connection the `Connection` class opens (the handshake probe builds its own socket and has no queue).
+
+**Maps are ingested as they arrive, one transaction each.** The decision the plan left open. A cut loses nothing already stored, and a map is never held in memory across a deploy. **Measured** (2026-12-14, `test/sync-budget.test.ts`, Workers test pool, Baileys' own event buffer, counted rows as `Sql` charges them): an empty run costs 4 rows (the start and the end write of `sync_state`, and the alarm), 384 a day at 15 minutes; 100 queued messages in one map to 10 existing chats cost 620 (6.2 a message), and 30 live messages, one to a map, cost 240 (8 a message). The one-per-map figure is what grouping would save: up to 2 rows a message, 1.6 against 6.2 batched. For one personal account, at 8 rows a message the allowance of 70,000 holds about 8,700 live messages a day, and the Signal session row each decrypted message writes (inferred, 1 row) brings it to about 7,700; a busy personal account receives a few hundred to a couple of thousand. So no grouping window is built: it would have put a deploy-sized loss window in front of messages WhatsApp has already acknowledged, to save rows nobody is short of.
+
+**The done rule as built** (`src/wa/sync-run.ts`, `judge`): the plan's rule, with these differences. (1) "Activity" is the latest of the flag, the last map and the last moment a poll saw Baileys buffering; the poll is every 250 ms in every phase once the socket is open. `isBuffering()` is not a signal that work is in flight: after a tick's flush (below), or Baileys' own 100 ms flush while a second buffered function runs, it reads false while that function still works. So after the flag the rule rests on the quiet time, and a buffered function that runs longer than 2 s (an app-state resync waiting on the network) can be cut: the run ends `drained` and what the function emits after the end is lost (`test/sync.test.ts`, "cuts a buffered function"). The pin Live check below would show it: a pin made during a run whose patch has not arrived when the run ends `drained`. (2) The deadline is 60 seconds from the start of the run and includes the connect, which has its own 20 seconds. (3) Quiet is 2 seconds. All three numbers are **guessed** and sit in `SYNC_TIMING`; PR 7a's live checks replace them. (4) The budget ends a run too: after each map `BudgetMeter` charges the rows `Sql` counted, and at `ROWS_BUDGET` the run ends `budget` after the map that passed it is written whole (a map can overshoot by its own size). The run is one `stage` (`connecting`; `draining` or `settling`, each with its intake and its one timer; `done`), and `SyncRunner.#done` is its only exit: it ends the socket, records `sync_state` (or `failed`/`internal` when that write fails), writes the `sync` line, sets the alarm and answers every caller. A test counts timers after every outcome.
+
+**Write what Baileys holds on every tick.** A paired socket buffers from the connect until the flag or 30 s, and Baileys sends each receipt before it emits the message, so the first build left acknowledged messages in memory for up to 30 s: a queued message was not in `messages` 20 s into a run. Each tick that finds Baileys buffering now calls `ev.flush()` (`Intake.writeHeld`), so what was received is written within about one poll. Before the flag it also calls `ev.buffer()`, and Baileys' flush at the flag, which is unconditional, closes that buffer. After the flag it does not: a review found that a tick landing between one buffered function's end and Baileys' 100 ms check, with a second function started before that check, left Baileys' count at 1 with nothing to take it down, so `isBuffering()` stayed true, every run on a quiet account held the socket for the full 60 s and ended `deadline` and `partial`, and `lastSuccessAt` never moved (`test/sync.test.ts`, "a tick that lands between two buffered functions", fails with the `buffer()` put back). **Measured** (2026-12-14, `test/sync-budget.test.ts`): 100 queued messages to 10 chats cost 6.2 rows a message when they arrive within one tick and 8 when each tick writes ten of them as its own map, the one-message-a-map figure the budget already uses. What `flush()` leaves behind: conditional chat updates (mute, archive, pin, mark-read from the app-state sync, created only during an initial sync, `Utils/chat-utils.js` about 856-865) stay in the next buffer until their chat appears in a history set or an upsert, and `destroy()` drops them. A flush mid-run carries them over, so it loses nothing the run would have kept, and the final flush before `end()` does not cover them either: a conditional update whose chat never arrived in that connection is lost. That matters only once history is on (PR 7b).
+
+**Flush, then end.** Ending a socket is `Connection.#finish`, which calls the intake's `beforeEnd` (an `ev.flush()`) before `endSocket`. The ingest handler is not removed there: Baileys' `end()` awaits the WebSocket close before it destroys the buffer, and a message whose receipt resolves in that window is emitted to the handler after the final flush, so the handler stays until `destroy()` removes it. The connection owns the intake: `openForRun` resolves it, and a run ends its socket with `concludeRun(intake)`, which ends that attempt as `cancelled`; only the `sync` line says why the run stopped. The handler is synchronous, so ingest has committed when `flush()` returns. A close from WhatsApp is announced through `connection.update` before Baileys destroys its buffer (`Socket/socket.js` about 472-507), so the same hook stores what the buffer held when WhatsApp closes first. What it cannot save is a message whose decryption was still running, which the buffering check is there to avoid, and a cut by a deploy.
+
+**Other decisions.** `SYNC_INTERVAL_MINUTES` and `ROWS_BUDGET` are read by `syncInterval` and `rowsBudget` (the plan named only the first and put it in `sync-interval.ts`; the budget's reader lives in `budget.ts`), and a bad value falls back to its default and sets `intervalFallback` or `budgetFallback` on the `sync` line. The alarm calls the runner directly and not `Account.execute`, because `sync` is a `fetch` command that read-only mode allows, so the mode check would pass anyway; the run writes the `sync` line, with `lateMs` for an alarm, and a joined call writes none. `alarm` lines record only a failure to set or clear the alarm. An `interrupted` run is recorded in the constructor's `blockConcurrencyWhile`, at warning level, since every merge cuts a run. A run whose own code throws still ends: it records `failed`/`internal`, sets the next alarm and returns a failure. The runner keeps `sync_state` in memory and writes it through; memory moves first, so with every write failing (a full database) the alarm still backs off (**measured** in the Workers test pool with fake timers, not on the edge: 15, 30 and 60 minutes over three fires, with a status request before each, where the first build set it in the past each time). CIPHERTEXT stubs are counted from the maps (`countUndecrypted`) in `undecrypted`, in the result and on the line.
+
+**Known limits.**
+
+- A run can report `drained` and `ok` while Baileys' offline processor still holds nodes it has not handled, and so not acknowledged: the flag means the server finished sending, and processing stops when the socket closes. WhatsApp should redeliver them on the next connection (**inferred**), so `lastSuccessAt` can overstate a drain. The busy-gap and soak checks below settle it.
+- Rows written by the status, logout and pairing sockets are charged to the day's budget in memory, and reach `sync_state` only with the next run's write. A deploy before that run loses them from the count (**inferred** from `BudgetMeter`). The budget check below compares the count with the dashboard.
+- `ROWS_BUDGET` is per account, and the Free plan's 100,000 rows a day are for all accounts together. That is safe with one account. A second account needs the budget split, decided when one is added.
+
+**What the fake cannot show** (`test/fake-whatsapp.ts` says it too): the fake runs Baileys' own event buffer, so consolidated maps, `flush`, `isBuffering` and `end()` dropping the buffer are real, and `receive` records the receipt before the message is emitted. It does not model Baileys' decryption, the offline queue's size and its ten-at-a-time processing, whether the server sends more than the first batch of 100, a rejected phone number, an expired code, or any crypto. Those need the live checks.
 
 ### Commands that need WhatsApp
 
 **Proposal** (PR 7c), for commands with effect `fetch`, `outbound` or `session` that ask for a connection:
 
 - A command reuses the connection of a running sync.
-- Without one, it connects, and that connection runs a sync with trigger `connect`: it writes what arrives and updates `sync_state`. A connection never receives without storing.
+- Without one, it connects, and that connection runs a sync with trigger `connect`: it writes what arrives and updates `sync_state`. A connection never receives without storing. (PR 7a declared `connect` without a use and removed it; PR 7c adds it back with its caller.)
+- A connection shared by a sync and one or more commands needs a hold count, ended when the last holder lets go, not a second `managed` flag beside the one a sync sets.
 - After the last such command the connection lingers until the done rule is met, and at least 2 s after a send, for retry receipts. Then it closes.
 - `auth.status` loses `connect: true`. The page's "check connection" button calls `sync`.
 
@@ -485,7 +513,7 @@ History is asked for once. The settings (`requireFullSync`, `historySyncConfig`)
 
 ### Cost and offline limits
 
-The one measured connection, a 30-second `auth.status` probe, cost about 3.8 GB-s: 365 GB-s a day at a 15-minute interval, against 120 GB-s for a 10-second sync. A pending timer keeps an object billed (**documented**), and Baileys' event buffer sets timers that `end()` clears only in part (`Utils/event-buffer.js` about 34-53 and 141-167). PR 7a measures both.
+The one measured connection, a 30-second `auth.status` probe, cost about 3.8 GB-s: 365 GB-s a day at a 15-minute interval, against 120 GB-s for a 10-second sync. A pending timer keeps an object billed (**documented**), and Baileys' event buffer sets timers that `end()` clears only in part (`Utils/event-buffer.js` about 34-53 and 141-167). PR 7a measures both. **Measured with fake timers** (2026-12-14, `test/sync.test.ts`): after every ending of a run, `vi.getTimerCount()` is 0, Baileys' buffer timers included, because `end()` destroys the buffer; a run's own single timer is cleared where it ends. The billed duration needs the live check.
 
 WhatsApp disconnects linked devices "after 30 days of inactivity" ([About linked devices](https://faq.whatsapp.com/378279804439436/?locale=en_US), fetched 2026-12-13), far beyond any interval. How long it keeps undelivered messages for an offline device is not documented; PR 7a measures it.
 
@@ -564,7 +592,7 @@ There is no archive. Once WhatsApp's CDN has dropped a file, the endpoint return
 
 ## Logging
 
-Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one structured JSON line per command, connection attempt and pairing, written only by `log` in `src/log.ts`, with nothing that identifies a person. PR 7a adds the kinds `sync` and `alarm` and the connection endings `drained`, `deadline` and `budget`; PR 10 adds `media`.
+Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one structured JSON line per command, connection attempt and pairing, written only by `log` in `src/log.ts`, with nothing that identifies a person. PR 7a added the kinds `sync` and `alarm` and the connection endings `drained`, `deadline` and `budget` (`AGENTS.md`, "Logging", has the fields); PR 10 adds `media`.
 
 ## Build and deploy
 
@@ -574,10 +602,11 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## Pull requests in landing order
 
-	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3 ─> PR 3b ─> PR 4 REST ─> PR 5 store ─> PR 6 ingest
-	next:   PR 7a sync ─┬─> PR 7b history
+	built:  PR 1 ─> PR 2 ─> PR 2b ─> PR 2c ─> PR 2d ─> PR 3 ─> PR 3b ─> PR 4 REST ─> PR 5 store ─> PR 6 ingest ─> PR 7a sync (built, not deployed)
+	next:   PR 7a live checks ─┬─> PR 7b history
 	                    └─> PR 7c connections ─┬─> PR 9 send
-	        PR 8 read (code beside PR 7a) ───────┘
+	        PR 8 read (code beside PR 7a) ───────┤
+	        PR 8b MCP endpoint (after PR 8; decisions 16 and 17 first)
 	        PR 10 media after PR 8. The live checks of PRs 8 and 10 wait for PR 7a.
 
 - Baileys before custom code (owner decision 7): check `node_modules/baileys/lib/index.d.ts` before writing a helper, keep custom code only where Baileys has nothing equivalent or it cannot run on `workerd`, and write the reason next to it. A reviewer sends back a helper that duplicates a Baileys export.
@@ -595,7 +624,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 ### PR 2: session and pairing
 
 - [x] Change: Baileys auth state on Durable Object SQLite, QR and phone-code pairing, `auth.status`, `auth.logout`, and a revoked-session marker, tested against a fake socket.
-- [x] Result: you pair a phone and `auth status` reports paired. **Measured on production, 2026-12-14:** the owner paired their phone through `/ui` at 07:48 UTC, and `GET /v1/accounts/default/status` reports `paired`. The method, QR or code, is not recorded: the owner has not said. The pairing went through the page, not a direct API call.
+- [x] Result: you pair a phone and `auth status` reports paired. **Measured on production, 2026-12-14:** the owner paired their phone through `/ui` at 07:48 UTC, and `GET /v1/accounts/default/status` reports `paired`. The method was QR code (owner decision 12). The pairing went through the page, not a direct API call.
 - [x] Live: redeploy. Pass: `auth status` still reports paired and the socket reconnects without a new QR. **Measured on production, 2026-12-14:** a deploy followed at 07:56 UTC and the account stayed paired. "Check connection" on the account page then answered "WhatsApp accepted the stored session.", with a `connect` log line `openedBy: 'status'`, `openMs` 1,511, `ending: 'cancelled'`, `outcome: 'ok'`, no error-level line, and 199 ms of CPU in the `Account` object. The line asked for a secondary number; whether the phone was one is not recorded.
 - [ ] Live: run `auth.logout`. Pass: the phone's linked-devices list no longer shows the device. Record what WhatsApp sends back to the `remove-companion-device` request, so a later change can wait for that answer and report `unlink: 'confirmed'` instead of `'requested'`.
 - [ ] Perf: none. Record `skip: no hot path`.
@@ -605,8 +634,8 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [x] Depends on: PR 2.
 - [x] Change: a server-rendered page at `/ui` with no client JavaScript: sign in with the API token, pair by QR or code, cancel a pairing the phone has not accepted, check the connection, log out. `auth.status` reports a pairing in progress as a tagged union; `auth.start` normalises `phone` to 7 to 15 digits. `AGENTS.md` ("The pairing pages") has the rules.
 - [x] Unit: sign-in and cookies, the CSRF matrix with the headers browsers send, every page state, cancel before and after acceptance, QR decoded back from the SVG, the code flow, escaping, security headers.
-- [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list. **Partly proven on 2026-12-14:** one pairing with a real phone through `/ui`, by one method (not recorded). Open: the second method, whether the page reached "Paired" with no reload, and the logout check, which has not been run.
-- [x] Fix: the code flow failed on production with `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).` `src/wa/pbkdf2-shim.ts` fixes it (#12; "Baileys on workerd" in `AGENTS.md`), and its self-test passed 3 of 3 on production. One real pairing has run (see PR 2), by a method not recorded, so pairing by code with a real phone stays unproven until the owner says which it was or a pairing by code runs.
+- [ ] Live: deploy, open `/ui`, sign in, pair a secondary number by QR and again by code. Pass: the page reaches "Paired" with no manual reload, and "log out this device" removes it from the phone's linked-devices list. **Partly proven on 2026-12-14:** one pairing with a real phone through `/ui`, by QR code. Open: pairing by code, whether the page reached "Paired" with no reload, and the logout check, which has not been run.
+- [x] Fix: the code flow failed on production with `Pbkdf2 failed: iteration counts above 100000 are not supported (requested 131072).` `src/wa/pbkdf2-shim.ts` fixes it (#12; "Baileys on workerd" in `AGENTS.md`), and its self-test passed 3 of 3 on production. One real pairing has run (see PR 2), by QR code, so pairing by code with a real phone stays unproven until one runs.
 
 ### PR 2c: service mode
 
@@ -690,30 +719,34 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ### PR 7a: scheduled and on-demand sync
 
-- [ ] Depends on: PRs 4 and 6. Review-gated.
-- [ ] Files: `src/wa/sync.ts`, `src/wa/sync-state.ts`, `src/wa/sync-interval.ts`, `src/wa/connection.ts`, `src/wa/socket-options.ts`, `src/wa/session.ts`, `src/commands/sync.ts`, `src/commands/registry.ts`, `src/api/routes.ts`, `src/account.ts`, `src/log.ts`, `wrangler.jsonc`, `test/fake-whatsapp.ts`, `test/sync*.test.ts`.
-- [ ] Change: `sync_state`, the `sync` command and `POST /sync`, the alarm handler, `ensureScheduled()`, the done rule for later syncs, the flush before `end()`, the join, the backoff, the budget stop. History stays off. `GET /status` reports `sync_state`. `test/fake-whatsapp.ts` gains `ev.process`, buffering, and helpers to emit the queue flag and deliver events; better, the fake hands Baileys' own `makeEventBuffer` to the session, so the maps the sync tests see are consolidated as on a real socket.
-- [ ] Install the tap, exactly so: right after `makeWASocket` returns, and before the first `await`, call `const emitted = tapEmitted(sock.ev)` once per socket; pass that same map as `options.emitted` to every `ingest` call for that socket; never share it between sockets, and let it go with the socket. It grows by one entry per message the connection receives (about 100 to 150 bytes each, **inferred**), so a sync's map stays small; a first sync with history (PR 7b) may hold tens of thousands, and may clear the entries of a map once ingest has committed it. A sync test must fail when the tap is left out: send a message and its receipt in one flush and assert the stored time.
-- [ ] Count `CIPHERTEXT` stubs (messages Baileys could not decrypt, stored with `messageStubType` CIPHERTEXT while it sends a retry request) on the `sync` line, and monitor that count, not the `dependency` console line ([`AGENTS.md`](AGENTS.md), "The console guard").
-- [ ] Log `failures` and `firstFailure` on the `sync` line, at error level when `failures` is above 0 ([What ingest does not settle](#what-ingest-does-not-settle)).
-- [ ] Live: pin a chat on the phone during a sync and record the unit of the `pinned` that app state delivers; PR 7b compares it with history's.
-- [ ] Decide how maps are grouped before ingest; ingest does not batch across maps. Each `ingest` call is one transaction and costs 2 rows per chat it touches, so one-message maps cost about 9 budget rows a message and 100-message maps 7.0 to 7.2, each with 1 inferred Signal session row ([Free tier budget](#free-tier-budget)). Ingesting each map as it arrives keeps every map atomic on its own and loses at most the map in flight to a deploy. Grouping live maps over a short window (for example 1 to 5 s) and ingesting them as one call saves up to 2 rows a message, but a deploy or eviction inside the window loses every map in it, after WhatsApp counted their messages delivered. A sensible default: ingest the offline catch-up (before `receivedPendingNotifications` and the first flush) map by map, since those maps are already large, and group only the live maps that follow.
-- [ ] Result: with no client attached, a paired account syncs on schedule and stores what arrives. `POST /sync` returns fresh state.
-- [ ] Unit: the interval parser; the done rule (quiet extended by activity, no end while buffering, the deadline); the flush reaching ingest before `end()`; each outcome row and its alarm time; one socket for concurrent `sync` calls and alarms; `conflict` and `budget` without connecting (this pull request adds `budget` to the error codes, see [REST API](#rest-api)); `ended: 'budget'` mid-run with every emitted event written; `interrupted` from a stale `running_since`; `ensureScheduled()` idempotent; the alarm handler never throws.
-- [ ] Live, first: deploy and let one alarm fire. Pass: the `alarm` log line appears within a minute of `next_sync_at`. If no alarm fires on the Free plan, switch to one Cron Trigger that calls `sync` on each account, and record it here.
-- [ ] Live: busy gap. Pair a secondary number, send about 150 messages while it is offline, run one sync. Pass: all 150 stored. If about 100 arrive, record whether the next sync brings the rest.
-- [ ] Live: 24-hour soak at the default interval, with one deploy in the middle and a message sent during the deploy. Pass: every alarm ran, every sync but the one the deploy cut recorded `ok`, the cut one recorded `interrupted`, the message is in the store after the next sync, and `splitChats` and `unmatchedUpdates` stay near 0. **If WhatsApp does not deliver everything it queued, stop.**
-- [ ] Live: leave the account unsynced for at least 24 hours with messages sent. Pass: the next sync stores all of them.
-- [ ] Perf: duration of one sync from the logs after a quiet gap and after the busy gap, and billed GB-s per day from the dashboard. Pass: a quiet-gap sync under 10 s, and so under 120 GB-s a day at 15 minutes. Correct [Cost and offline limits](#cost-and-offline-limits) with the numbers.
-- [ ] Perf: `cpuTimeMs` of the `Account` per sync, after a quiet gap and after the busy gap, from `$workers.cpuTimeMs`. Reference (**measured** 2026-12-14): a 30-second connection used about 3 s of CPU with a queue waiting and 199 ms without ([Free tier budget](#free-tier-budget)). Record the busy-gap figure against the 30 s per-event limit.
-- [ ] Perf: no timer outlives `end()`: billed duration over idle intervals minus logged sync durations × 0.125 GB is about 0.
-- [ ] Budget: dashboard rows written against the day's logged `rowsWritten`. Above a ratio of 1.5, raise the FTS allowance in `Sql`.
+Built on branch `feat-sync` (2026-12-14), not merged or deployed. [Built in PR 7a](#built-in-pr-7a) says what was built and what differs from the proposals. Tick a Live box only after running it as written, with `BASE` the deployed Worker's URL and `API_TOKEN` read from `.prod.vars` (never printed).
+
+- [x] Depends on: PRs 4 and 6. Review-gated: two independent reviews ran on the first build; their findings (messages held for up to 30 s after their receipts, an alarm loop on a full database, a lost alarm, a lost running record, rows spent on refusals, and the structure above) are fixed on this branch.
+- [x] Files (as built): `src/wa/sync.ts`, `sync-state.ts`, `sync-run.ts`, `sync-interval.ts`, `budget.ts`, `intake.ts`, `connection.ts`, `session.ts`, `socket-options.ts`, `src/commands/sync.ts`, `registry.ts`, `auth.ts`, `define.ts`, `src/api/routes.ts`, `router.ts`, `src/http.ts`, `src/db/sql.ts`, `src/account.ts`, `src/log.ts`, `src/ui/views.ts`, `wrangler.jsonc`, `vitest.config.ts`, `test/fake-whatsapp.ts`, `test/sync*.test.ts`.
+- [x] Change: `sync_state`, the `sync` command and `POST /sync`, the alarm handler, `ensureScheduled()`, the done rule for later syncs, the flush before `end()`, the join, the backoff, the budget stop. History stays off. `GET /status` reports `sync_state`. The fake hands Baileys' own `makeEventBuffer` to the session, so the maps the sync tests see are consolidated as on a real socket.
+- [x] Install the tap, exactly so: `Intake` calls `tapEmitted(socket.ev)` first thing in its constructor, which the `Connection` runs right after the socket is built and before its next await; the same map is `options.emitted` for every `ingest` call of that socket and goes with the intake. `test/sync.test.ts` ("is the message's own, not its receipt's, because the sync installs the tap") fails with the tap left out (deliberate break, 2026-12-14).
+- [x] Count `CIPHERTEXT` stubs on the `sync` line and in the result as `undecrypted`.
+- [x] Log `failures` and `firstFailure` on the `sync` line, at error level when `failures` is above 0.
+- [x] Decide how maps are grouped before ingest: each map as it arrives, in its own transaction. **Measured** (2026-12-14, `test/sync-budget.test.ts`): 6.2 rows a message when a gap's queue arrives in one map, 8 when messages arrive one to a map, plus 4 rows a run (384 a day), before the Signal session row; see [Built in PR 7a](#built-in-pr-7a) for why that is enough for one personal account.
+- [ ] Live: pin a chat on the phone during a sync and record the unit of the `pinned` that app state delivers; PR 7b compares it with history's. (`pinned` is stored as it arrives; run `POST /sync`, pin a chat on the phone within the 2 to 60 seconds the connection is open, and read the value from the database once PR 8 can: until then there is no endpoint that shows `pinned_at`.)
+- [x] Unit (1,082 tests in the gate, 100% coverage): the interval and budget parsers; every outcome row of the state table and its alarm time, never at or before now; the done rule (a flag is needed, quiet extended by activity, no end while a poll sees buffering, the deadline, the budget); a message acknowledged while the queue drains stored by the next tick; a buffered function after the flag stored when it emits within the quiet time, and cut when it does not; a tick between two buffered functions not leaving Baileys buffering; what Baileys emits while `end()` awaits the close stored; a request between the due time and the alarm writing nothing and leaving the alarm; `lateMs` of an alarm that wakes a fresh object, also when the constructor moved the due time; the flush reaching ingest before `end()` on every ending; one socket for concurrent `sync` calls and alarms, and a joiner getting a failure; refusals writing no rows, and a repeated budget skip writing none; `ended: 'budget'` mid-run with the whole map written; `interrupted` from a stale running record; `ensureScheduled()` idempotent (0 rows on a repeat), one call at a time, keeping the record of a run that starts during it, and following pairing, logout and revoke; the alarm backing off when the state can never be written, and throwing only when the next alarm cannot be set; a failed schedule repaired by the next request; no timer left after any outcome, a failed tick included; a revoke and a logout during a run; the HTTP route, `Retry-After`, and the status.
+- [ ] Result: with no client attached, a paired account syncs on schedule and stores what arrives. `POST /sync` returns fresh state. **Proven against the fake only** (including through HTTP); the Live boxes prove it against WhatsApp.
+- [ ] Live, first: deploy and let one alarm fire. After the first request to the deployed Worker the object schedules itself 15 minutes ahead. Run `curl -s -H "Authorization: Bearer $API_TOKEN" $BASE/v1/accounts/default/status | jq '.sync | {nextSyncAt, lastOutcome}'`, and read the time with `date -r $(( $(curl -s -H "Authorization: Bearer $API_TOKEN" $BASE/v1/accounts/default/status | jq '.sync.nextSyncAt') / 1000 ))` (macOS; on Linux `date -d @<seconds>`). Then run `npx wrangler tail wacli-claudeflare --format json` until it passes (the shape of a tail line was not checked here; match on the objects with `"kind":"sync"` and `"connect"` inside `logs[].message`). Pass: a `sync` line with `trigger: "alarm"`, `lateMs` under 60,000, `run: "ok"`, `ended: "drained"`, no `alarm` line, and `status` showing `lastOutcome: "ok"` and a later `nextSyncAt`. If no alarm fires within 5 minutes of `nextSyncAt` on the Free plan, switch to one Cron Trigger (`"triggers": { "crons": ["*/15 * * * *"] }` and a `scheduled` handler that calls `runCommand(env, "default", "sync", {})`; Free allows 5 triggers and 10 ms of CPU a run) and record it here.
+- [ ] Live: busy gap. With the paired account idle, wait for an alarm's `sync` line, read `.sync.nextSyncAt` from `/status`, and send about 150 messages to it from another WhatsApp account within the next 10 minutes (a group of a second phone works), so the next alarm has not taken them. Before `nextSyncAt`, run `curl -s -X POST -H "Authorization: Bearer $API_TOKEN" $BASE/v1/accounts/default/sync | jq '{outcome, ended, messagesStored, durationMs, events: .counters.events, undecrypted: .counters.undecrypted, failures: .counters.failures, rowsWritten: .counters.rowsWritten}'`. Pass: `messagesStored` of the runs after the gap adds up to 150 (a second `POST /sync` for the rest is a finding, not a failure: record whether it brings the remaining ones, which also tests the first known limit above), `failures` 0, `undecrypted` at most a few, `ended: "drained"`. Read `cpuTime` of that `Account` event in `wrangler tail` for the CPU figure below.
+- [ ] Live: 24-hour soak at the default interval, with one deploy in the middle and a message sent during the deploy. Start `npx wrangler tail wacli-claudeflare --format json > soak.log` (or read Workers Logs) and send one message from another account while `npx wrangler deploy` (or a merge) runs. After 24 hours: `sync` lines count about 96 plus the manual ones. Every line is `run: "ok"`, except at most one `run: "interrupted"`: the line the first start after the deploy writes for a run the deploy cut. There is none when the deploy landed between runs. The message is stored by the first run after the deploy (`counters.messagesStored` of its line). `counters.splitChats` and `counters.unmatchedUpdates` are near 0. `/status` shows `interruptedRuns` equal to the number of `interrupted` lines. **If WhatsApp does not deliver everything it queued, stop.**
+- [ ] Live: leave the account unsynced for about 23 hours with messages sent. The interval is capped at 1,440 minutes, so the alarm itself would store the messages at 24 hours: the check runs `POST /sync` before it. Set `SYNC_INTERVAL_MINUTES` to `"1440"` in `wrangler.jsonc` (`vars`) and deploy. The alarm set before the deploy still fires within 15 minutes: wait for its `sync` line, note its time, and check that `/status` shows `nextSyncAt` about 24 hours ahead. Then send messages over the next 22 hours, with no `POST /sync` and no "Check connection" on the page, since either connects and stores (`GET /status` does not connect). At about 23 hours after the alarm's run, check that `nextSyncAt` is still ahead and that no `sync` line has been written since, then run `POST /sync`. Pass: `messagesStored` is the number sent since the alarm's run, and `ended: "drained"`. Set it back to `"15"` after.
+- [ ] Perf: duration of one sync from the logs after a quiet gap and after the busy gap, and billed GB-s per day from the dashboard. Pass: a quiet-gap sync under 10 s, and so under 120 GB-s a day at 15 minutes. With the guessed rule a quiet sync lasts at least the 2 s of quiet. Correct [Cost and offline limits](#cost-and-offline-limits) with the numbers.
+- [ ] Perf: `cpuTimeMs` of the `Account` per sync, after a quiet gap and after the busy gap, from `$workers.cpuTimeMs`. Reference (**measured** 2026-12-14): a 30-second connection used about 3 s of CPU with a queue waiting and 199 ms without ([Free tier budget](#free-tier-budget)). Record the busy-gap figure against the 30 s per-event limit. Ingest of 100 messages took 4 to 5 ms locally (PR 6).
+- [ ] Perf: no timer outlives `end()`: billed duration over idle intervals minus logged sync durations × 0.125 GB is about 0. Proven with fake timers only (`vi.getTimerCount()` is 0 after every outcome); the billed duration needs the dashboard.
+- [ ] Budget: dashboard rows written against the day's logged `rowsWritten` (the `budgetRows` field of the last `sync` line of the day). Above a ratio of 1.5, raise the FTS allowance in `Sql`. Measured locally: 4 rows a run, 6.2 or 8 a message.
+- [x] Perf: bundle (**measured**, 2026-12-14, `wrangler deploy --dry-run`): 6490.56 KiB, gzip 1083.74 KiB, against 6415.63 KiB and 1064.06 KiB on `main` before it (ingest, 37.1 KiB and 9.7 KiB gzip of the difference, was not imported until the sync). Of the 64 MiB the plan allows.
 
 ### PR 7b: history and the first sync
 
 - [ ] Depends on: PR 7a. Review-gated.
 - [ ] Files: `src/wa/socket-options.ts`, `src/wa/session.ts`, `src/wa/connection.ts`, `src/wa/sync.ts`, `src/ui/`, `test/sync*.test.ts`.
 - [ ] Change: [History on first pairing](#history-on-first-pairing) and the first-sync done rule. The pairing connection becomes the first sync. `SETTLE_MS` is deleted. `pinned` stored in one unit: compare history's with the app-state unit PR 7a recorded, and convert one side ([What ingest does not settle](#what-ingest-does-not-settle)).
+- [ ] Know first: PR 7a writes what Baileys holds four times a second (`Intake.writeHeld`, [Built in PR 7a](#built-in-pr-7a)), which changes three things for history. (1) During the initial sync Baileys buffers so that live traffic reaches the handler together with or after the history set; the ticks release live messages before the history set, so ingest must accept history for a chat after newer live messages of it. (2) The ticks split one `messaging-history.set` into partial maps, each carrying the `progress` of its last chunk and `isLatest` if any chunk in it had it; Baileys' history cache survives a flush until it passes 10,000 entries, so a message is not handed over twice below that (**read from source**, `Utils/event-buffer.js` about 27-78 and 217-286), but the done rule must not read one map's `progress` or `isLatest` as the end of history. (3) `Intake` creates the history cap per map today (`history: { messages: 0, rows: 0 }` in its handler); with history on, the cap must be held per connection, or each partial map gets the whole cap.
 - [ ] Unit: the first sync does not end on `INITIAL_BOOTSTRAP` complete; it ends after RECENT `complete` or `paused` and the `accountSyncCounter` update, or at its deadline; the history cap and half-budget stop; a completed pairing closes with no 30-second settle.
 - [ ] Live: pair a secondary number. Pass: the first sync stores history up to the cap, `rowsWritten` matches the budget columns, and a second sync adds nothing old.
 - [ ] Perf: peak memory and `cpuTimeMs` of the `Account` during the pairing (812 pre-keys) and the first history sync. If an event fails on CPU, record it and stop for the owner.
@@ -735,6 +768,15 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 - [ ] Unit: each route on fixture rows; `not_found` for an unknown or malformed id (this pull request adds `not_found` to the command error codes, see [REST API](#rest-api)); `chats.lookup` with typed separators and a number stored as `alt_jid`; group details; cursors stable while new rows arrive.
 - [ ] Live: on a Preview with a synced account, call each route. Pass: each returns 200, and no invocation log path holds a run of 7 or more digits.
 - [ ] Perf: p50 of `messages.list` under 50 ms at 100,000 messages, from `$workers.wallTimeMs`.
+
+### PR 8b: MCP endpoint
+
+- [ ] Depends on: PR 8 (the read commands), and PR 7a for anything live. Owner decision 11 ("add MCP endpoint"); the use is decision 10 (an AI agent reading the owner's personal WhatsApp).
+- [ ] Change: a remote MCP server on the same Worker, over the same commands the REST routes run (status, `sync`, list chats, read messages, search; send only once PR 9 lands and only in `read-send` mode), behind bearer authentication, with no new Cloudflare product. It calls `Account.execute` like the REST router, so validation, the service-mode check and the log line apply unchanged, and a tool is a command with a name and a description, not new logic.
+- [ ] **Open, to settle by a spike before the pull request:** whether to speak the protocol by hand or through an SDK. The spike checks the Free plan (the Worker's 10 ms of CPU a request, 50 subrequests) and the bundle size against the 6.25 MiB the Worker is at today, and runs a real MCP client against `wrangler dev`. **Open:** the transport (streamable HTTP, or the older HTTP with server-sent events). Neither is decided here.
+- [ ] Before the read routes and this endpoint go live: decisions 16 and 17 in [Decisions for you](#decisions-for-you) (an agent token apart from the admin token; lists of chats the agent may send to and may not read). Both are recommendations, not decisions. Every incoming message is untrusted text that the agent will read.
+- [ ] Unit: each tool returns what its command returns, a tool call in read-only mode that would send is refused, the token is required, and an agent token cannot reach `auth.start`, `auth.logout` or `auth.cancel` (if decision 16 is taken).
+- [ ] Live: connect an MCP client to a Preview, list chats, search, run `sync`. Pass: each answers, and the logs show one `command` line per call.
 
 ### PR 9: send text
 
@@ -768,7 +810,7 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 ## What stays unproven
 
-- **A real phone completing a pairing by code.** A real phone completed one pairing on 2026-12-14, but the method was not recorded, so this stays open. The self-test proves the key derivation runs on the edge (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)), not that WhatsApp accepts the result. **Proven on 2026-12-14:** a pairing completes with a real phone, the session survives a deploy, and WhatsApp accepts the stored session. **Not run:** logout from the page, and the check that the device leaves the phone's list.
+- **A real phone completing a pairing by code.** A real phone completed one pairing on 2026-12-14, by QR code (owner decision 12), so this stays open. The self-test proves the key derivation runs on the edge (see "Durable Object CPU" in [Free tier budget](#free-tier-budget)), not that WhatsApp accepts the result. **Proven on 2026-12-14:** a pairing by QR code completes with a real phone, the session survives a deploy, and WhatsApp accepts the stored session. **Not run:** logout from the page, and the check that the device leaves the phone's list.
 - **The CPU and memory of a completed pairing and of a first history sync.** A completed pairing generates and uploads 812 pre-keys in one event (`Socket/socket.js` about 414, `Utils/signal.js` about 32). The 10 ms limit does not apply; the documented 30 s is not measured. The real pairing of 2026-12-14 ran this event, and its CPU was not recorded. PR 7b measures both on the edge.
 - **Whether alarms run on the Free plan.** PR 7a's first live check settles it. Fallback: one Cron Trigger calls `sync` on each account.
 - **Whether WhatsApp tolerates this client from Cloudflare's network over weeks**, with 96 short connections a day. PR 1 tested only acceptance.
@@ -792,6 +834,8 @@ Built in PR 2d (owner decision 2) and documented in `AGENTS.md` ("Logging"): one
 
 - **2026-12-14, PR 6.** Building ingest changed one rule of the mapping: unread counts come from the messages it stores, because adding each positive `chats.update` count could not write 0 rows the second time and Baileys' buffer merges the counts lossily. The three notes carried from PR 5's review were settled, `Account` installs the buffer shim, and 100 text messages cost 402 to 410 counted rows for 1 to 5 chats, on the mark and no better.
 - **2026-12-14, PR 6 review.** Two reviews ran ingest against Baileys' real event buffer and found it stored wrong data: message times taken from merged receipts and edits, a failed item's counters and chat changes left behind, a live message dropped as history, PLAYED counted unread. The fixes made the tap in `src/wa/emitted.ts` part of ingest's contract, which PR 7a must install. The budget mark moved from a per-message figure to 4 counted rows a message plus 2 per chat per map, because live traffic arrives about one message to a map: about 7,700 text messages a day at one per map, 9,700 to 9,900 batched. A fix round the same day corrected the batched figure, first given as 9,800: it had left out the Signal session row that the one-per-map figure counts.
+
+- **2026-12-14, PR 7a.** Building the sync changed three things. Every socket the `Connection` builds now stores what it receives, because the page's check connection would otherwise have kept dropping the queue it acknowledges. The first failure retries after one interval, not two. And the grouping question was answered by a measurement: ingesting each map as it arrives costs 8 rows a live message against 6.2 for a gap's queue, and a fixed 4 rows a run. The owner also decided the main use (an AI agent over a personal account), asked for an MCP endpoint, and said the pairing was by QR code; PR 8b and decisions 16 and 17 record the first two.
 
 `research/` describes wacli and stays as background.
 

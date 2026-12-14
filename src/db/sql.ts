@@ -56,6 +56,21 @@ export class Sql {
 		return this.#storage.transactionSync(body)
 	}
 
+	/** The alarm has no cursor, so each change is charged one row, as PLAN.md ("The daily write budget") counts it. */
+	getAlarm(): Promise<number | null> {
+		return this.#storage.getAlarm()
+	}
+
+	async setAlarm(at: number): Promise<void> {
+		await this.#storage.setAlarm(at)
+		this.#written += 1
+	}
+
+	async deleteAlarm(): Promise<void> {
+		await this.#storage.deleteAlarm()
+		this.#written += 1
+	}
+
 	get databaseSize(): number {
 		return this.#storage.sql.databaseSize
 	}

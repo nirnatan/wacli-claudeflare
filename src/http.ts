@@ -9,13 +9,15 @@ export const HTTP_STATUS: Record<ApiErrorCode, number> = {
 	forbidden: 403,
 	not_found: 404,
 	conflict: 409,
+	budget: 429,
 	internal: 500,
 	upstream: 502,
 	timeout: 504,
 }
 
 /** The one error shape of every API response. */
-export const errorResponse = (code: ApiErrorCode, message: string): Response => Response.json({ error: { code, message } }, { status: HTTP_STATUS[code] })
+export const errorResponse = (code: ApiErrorCode, message: string, retryAfterSeconds?: number): Response =>
+	Response.json({ error: { code, message } }, { status: HTTP_STATUS[code], ...(retryAfterSeconds === undefined ? {} : { headers: { 'Retry-After': String(retryAfterSeconds) } }) })
 
 const encoder = new TextEncoder()
 

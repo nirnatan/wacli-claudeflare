@@ -2,6 +2,7 @@ import * as v from 'valibot'
 import { withQrSvg } from '../ui/qr'
 import type { DrawnStatus } from '../ui/qr'
 import type { StatusResult } from '../wa/session'
+import type { SyncStatus } from '../wa/sync'
 import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
 
@@ -29,9 +30,9 @@ export const authCommands = {
 			connect: v.optional(v.boolean('connect must be a boolean'), false),
 			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false), // for the pairing page only: GET /status leaves it out, and API clients draw from the text
 		}),
-		run: async ({ session }, { connect, drawQr }): Promise<StatusResult | DrawnStatus> => {
+		run: async ({ session, sync }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus }> => {
 			const status = await session.status({ connect })
-			return drawQr ? withQrSvg(status) : status
+			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status() } // the schedule, the last run and the day's budget, beside the session
 		},
 	}),
 	'auth.cancel': defineCommand({

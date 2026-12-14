@@ -18,7 +18,7 @@ const PROBES = [
 	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query' } }),
 ]
 
-const ok = { ok: true, value: { state: { kind: 'unpaired' } } } as const
+const ok = { ok: true, value: { cancelled: false, state: { kind: 'unpaired' } } } as const
 
 function setup(execute: Execute = async () => ok, routes: readonly Route[] = [...ROUTES, ...PROBES]) {
 	const run = vi.fn(execute)
@@ -32,7 +32,7 @@ describe('what reaches the command', () => {
 		const { run, call } = setup()
 		const res = await call('/acct/pairing', { method: 'POST', body: '{"method":"code","phone":"+972 50 123 4567"}' })
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ state: { kind: 'unpaired' } })
+		expect(await res.json()).toEqual({ cancelled: false, state: { kind: 'unpaired' } })
 		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.start', { method: 'code', phone: '+972 50 123 4567' })
 	})
 
@@ -287,7 +287,7 @@ describe('routes that do not exist', () => {
 })
 
 describe('errors', () => {
-	const STATUS = { params: 400, forbidden: 403, conflict: 409, internal: 500, upstream: 502, timeout: 504 } as const
+	const STATUS = { params: 400, forbidden: 403, conflict: 409, budget: 429, internal: 500, upstream: 502, timeout: 504 } as const
 
 	it.each(Object.entries(STATUS))('answers a %s failure with status %i in the one error shape', async (code, status) => {
 		const { call } = setup(async () => ({ ok: false, code, error: 'why' }) as CommandFailure)

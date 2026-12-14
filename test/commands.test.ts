@@ -62,7 +62,7 @@ describe('the auth routes on a fresh account', () => {
 	it('reports unpaired', async () => {
 		const res = await status('fresh')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ state: { kind: 'unpaired' } })
+		expect(await res.json()).toEqual({ state: { kind: 'unpaired' }, sync: expect.objectContaining({ lastOutcome: null, nextSyncAt: null, running: null }) }) // the schedule rides along, and an account that is not paired has none
 	})
 
 	it('logs out idempotently', async () => {
@@ -96,7 +96,7 @@ describe('the auth routes on a paired account', () => {
 		const res = await start({ method: 'qr' }, 'paired-start')
 		expect(res.status).toBe(409)
 		expect(await res.json()).toEqual(failure('conflict', 'already paired; run auth.logout first'))
-		expect(await (await status('paired-start')).json()).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 } })
+		expect(await (await status('paired-start')).json()).toEqual({ state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: expect.objectContaining({ nextSyncAt: expect.any(Number) }) })
 	})
 
 	it('cancels nothing and keeps the device', async () => {

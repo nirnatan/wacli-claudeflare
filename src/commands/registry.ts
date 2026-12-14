@@ -1,9 +1,10 @@
 import type * as v from 'valibot'
 import { authCommands } from './auth'
+import { syncCommands } from './sync'
 import { CommandError } from './define'
 import type { Command, CommandFailure } from './define'
 
-const defined = { ...authCommands } satisfies Record<string, Command>
+const defined = { ...authCommands, ...syncCommands } satisfies Record<string, Command>
 
 type Defined = typeof defined
 export type CommandName = keyof Defined

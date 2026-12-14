@@ -1,7 +1,7 @@
-import { EventEmitter } from 'node:events'
-import { DisconnectReason } from 'baileys'
-import type { AuthenticationCreds } from 'baileys'
+import { DisconnectReason, makeEventBuffer } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
+import { silentLogger } from '../src/wa/socket-options'
 import type { CreateSocket, WaSocket } from '../src/wa/socket-options'
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
@@ -10,9 +10,17 @@ export const hang = <T>(): Promise<T> => new Promise<T>(() => {})
 
 export const fail = (message: string) => (): Promise<never> => Promise.reject(new Error(message))
 
-/** Copies what Baileys' socket does that the session relies on; the test plays WhatsApp's side. */
+/**
+ * Copies what Baileys' socket does that the session and the sync rely on; the test plays WhatsApp's side. Its `ev` is Baileys' own event buffer, so
+ * the maps `ev.process` hands over are consolidated as on a real socket: a receipt merges into its message, `flush` releases what is buffered, and
+ * `end()` destroys the buffer without flushing it.
+ *
+ * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
+ * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
+ * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
+ */
 export class FakeSocket implements WaSocket {
-	readonly ev = new EventEmitter()
+	readonly ev = makeEventBuffer(silentLogger)
 	readonly calls: string[] = []
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
@@ -22,6 +30,16 @@ export class FakeSocket implements WaSocket {
 	constructor(creds: AuthenticationCreds) {
 		this.creds = creds
 		this.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => Object.assign(creds, update)) // registered inside makeWASocket, before any caller
+		this.ev.on('connection.update', ({ receivedPendingNotifications }) => {
+			if (!receivedPendingNotifications) return
+			this.ev.buffer() // `Socket/chats.js` about 1050-1073, with history off: buffer again at once, flush on the next macrotask. Registered before the connection's own listener, as Baileys' is
+			setTimeout(() => this.ev.flush(), 0)
+		})
+		const flush = this.ev.flush.bind(this.ev)
+		this.ev.flush = () => {
+			this.calls.push('flush')
+			return flush()
+		}
 	}
 
 	get closed(): boolean {
@@ -32,7 +50,11 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
-		queueMicrotask(() => this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error, date: new Date() } })) // Baileys emits after awaiting the ws close
+		queueMicrotask(() => {
+			this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error, date: new Date() } }) // Baileys emits after awaiting the ws close
+			this.ev.removeAllListeners('connection.update')
+			this.ev.destroy() // drops what is buffered, as Baileys' end() does
+		})
 	}
 
 	async logout(): Promise<void> {
@@ -58,12 +80,47 @@ export class FakeSocket implements WaSocket {
 	}
 
 	open(): void {
-		this.ev.emit('creds.update', { me: { ...this.creds.me, lid: '1@lid' } })
+		this.ev.emit('creds.update', { me: { ...this.creds.me, id: this.creds.me?.id ?? '', lid: '1@lid' } })
 		this.ev.emit('connection.update', { connection: 'open' })
 	}
 
 	close(statusCode: number, message = 'closed by WhatsApp'): void {
 		this.end(boom(statusCode, message))
+	}
+
+	/** A paired device buffers from the connect (`Socket/socket.js` about 821), and holds everything WhatsApp sends until the queue is sent. */
+	startQueue(): void {
+		this.ev.buffer()
+	}
+
+	/** An event WhatsApp's queue delivers: buffered while the buffer is on, so it reaches `ev.process` inside the next consolidated map. */
+	deliver<E extends keyof BaileysEventMap>(event: E, data: BaileysEventMap[E]): void {
+		this.ev.emit(event, data)
+	}
+
+	/** The server has sent the whole queue: `CB:ib,,offline` flushes, then announces `receivedPendingNotifications` (`Socket/socket.js` about 832-840). */
+	queueSent(): void {
+		this.ev.flush()
+		this.ev.emit('connection.update', { receivedPendingNotifications: true })
+	}
+
+	/** A message that arrives while the socket is open: Baileys emits it through a buffered function, which flushes about 100 ms later. */
+	liveMessage<E extends keyof BaileysEventMap>(event: E, data: BaileysEventMap[E]): Promise<void> {
+		return this.ev.createBufferedFunction(async () => void this.ev.emit(event, data))()
+	}
+
+	/** A queued message as `handleMessage` takes it (`Socket/messages-recv.js` about 1410-1433): the receipt goes to WhatsApp first, then the message is emitted through a buffered function. */
+	receive(message: WAMessage): Promise<void> {
+		this.calls.push(`receipt:${message.key.id}`)
+		return this.ev.createBufferedFunction(async () => void this.ev.emit('messages.upsert', { messages: [message], type: 'append' }))()
+	}
+
+	/** Work Baileys runs in a buffered function that emits only after `gate`, as an app-state resync does after its fetch: Baileys buffers the whole time. */
+	bufferedWork<E extends keyof BaileysEventMap>(gate: Promise<void>, event: E, data: BaileysEventMap[E]): Promise<void> {
+		return this.ev.createBufferedFunction(async () => {
+			await gate
+			this.ev.emit(event, data)
+		})()
 	}
 }
 

@@ -20,6 +20,11 @@ import { checkProtobufLongString } from './wa/protobuf-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
+import type { Intake } from './wa/intake'
+import { SyncRunner } from './wa/sync'
+import { syncInterval } from './wa/sync-interval'
+import { SyncStateStore } from './wa/sync-state'
+import { rowsBudget } from './wa/budget'
 import type { CreateSocket } from './wa/socket-options'
 
 const HANDSHAKE_TIMEOUT_MS = 25_000
@@ -28,7 +33,9 @@ export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck; p
 const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
 export class Account extends DurableObject<Env> implements CommandContext {
-	readonly session: Session
+	readonly session: Session<Intake>
+	readonly sync: SyncRunner
+	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 	readonly mode: ServiceMode
 	readonly #account: string // set by getByName, which every caller uses; test/log.test.ts proves it
@@ -40,7 +47,28 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		this.#account = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)
 		ensureStoreSchema(sql)
-		this.session = new Session(new AuthStore(sql), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
+		const write = sessionLog(this.#account)
+		this.session = new Session(
+			new AuthStore(sql),
+			(auth, signal) => this.createSocket(auth, signal),
+			(report) => {
+				write(report)
+				if (report.type === 'ended') this.sync.connectionEnded(report)
+			},
+			(socket, context) => this.sync.attach(socket, context), // every socket stores what it receives, whoever opened it
+		)
+		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
+		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
+		this.ready = ctx.blockConcurrencyWhile(async () => {
+			this.sync.recover() // a run the last instance did not finish
+			await this.sync.ensureScheduled()
+		})
+	}
+
+	/** The scheduled sync; its run writes the `sync` line, with how late the alarm fired. It throws only when the next alarm could not be set: the fired alarm is spent, so only Cloudflare's retry (up to 6 times) wakes the object again. */
+	async alarm(): Promise<void> {
+		await this.sync.run('alarm')
+		if (!(await this.sync.ensureScheduled())) throw new Error('the next alarm could not be set')
 	}
 
 	async handshake(): Promise<HandshakeReport> {
@@ -56,14 +84,17 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
+		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
 			const value: CommandOutput<N> = await commandNamed(name).execute(this, params)
 			result = { ok: true, value }
 		} catch (err) {
-			if (err instanceof CommandError || err instanceof SessionError) result = { ok: false, code: err.code, error: err.message }
-			else {
+			if (err instanceof CommandError || err instanceof SessionError) {
+				const retryAfterSeconds = err instanceof CommandError ? err.retryAfterSeconds : undefined
+				result = { ok: false, code: err.code, error: err.message, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
+			} else {
 				result = { ok: false, code: 'internal', error: 'internal error' }
 				cause = describeError(err)
 			}

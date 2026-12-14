@@ -8,6 +8,7 @@ import type { Account } from '../src/gateway'
 import { Sql } from '../src/db/sql'
 import { realConsole } from '../src/log'
 import { AuthStore } from '../src/wa/auth-store'
+import type { SocketHooks } from '../src/wa/connection'
 import type { FakeSocket, FakeWhatsApp } from './fake-whatsapp'
 
 /** An auth store on a fresh account's counting `Sql`; the body gets that `Sql` too, so there is one counter, as in the account. */
@@ -38,6 +39,9 @@ export function api(path: string, { method = 'GET', body, token = 'test-token', 
 export const failure = (code: string, message: unknown = expect.any(String)) => ({ error: { code, message } })
 
 export const JID = '15550001111:7@s.whatsapp.net'
+
+/** For a session whose test does not look at what its sockets store. */
+export const noHooks = (): SocketHooks => ({ flag() {}, beforeEnd() {} })
 
 export const linkedCreds = (jid = JID): AuthenticationCreds => ({ ...initAuthCreds(), me: { id: jid }, account: { details: new Uint8Array([1]) } })
 
