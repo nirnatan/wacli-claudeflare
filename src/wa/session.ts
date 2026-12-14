@@ -13,7 +13,7 @@ export const CONNECT_WAIT_MS = 20_000
 export const REMOTE_LOGOUT_WAIT_MS = 10_000
 
 export type StartInput = { method: 'qr' } | { method: 'code'; phone: string }
-export type Offer = { method: 'qr'; qr: string; svg?: string } | { method: 'code'; code: string } // svg: only from auth.status with drawQr, absent when too long to draw
+export type Offer = { method: 'qr'; qr: string } | { method: 'code'; code: string }
 export type StartResult = Offer | { method: StartInput['method']; linking: true }
 type PairingState = Extract<SessionState, { kind: 'pairing' }>
 export type PairingStage =

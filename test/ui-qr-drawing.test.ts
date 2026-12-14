@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { encode } from 'uqr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, later, useFake } from './helpers'
+import { api, captureLogs, later, useFake } from './helpers'
 import { decodeQr, inObject, post, readPage, signIn, ui } from './ui-helpers'
 
 vi.mock('uqr', async (original) => {
@@ -31,10 +31,31 @@ describe('where the QR is drawn', () => {
 		expect(draws).not.toHaveBeenCalled()
 	})
 
-	it('the gateway says the QR is too long to draw when the account sent no drawing', async () => {
-		const page = await readPage(await ui('/ui/accounts/ui-qr-gateway-long', { cookie: await signIn() }, pageEnv({ method: 'qr', qr: 'ref-from-whatsapp' })))
+	it('the gateway says the QR is too long to draw when the account sent null for the drawing', async () => {
+		const page = await readPage(await ui('/ui/accounts/ui-qr-gateway-long', { cookie: await signIn() }, pageEnv({ method: 'qr', qr: 'ref-from-whatsapp', svg: null })))
 		expect(page.error).toBe('WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.')
 		expect(draws).not.toHaveBeenCalled()
+	})
+
+	it('the gateway fails loudly, and does not claim the QR is too long, when the account sent no drawing field', async () => {
+		const lines = captureLogs()
+		const res = await ui('/ui/accounts/ui-qr-gateway-missing', { cookie: await signIn() }, pageEnv({ method: 'qr', qr: 'ref-from-whatsapp' }))
+		expect(lines).toEqual([{ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: 'the pairing page was given a QR offer the account did not draw' } }])
+		vi.restoreAllMocks()
+		expect(res.status).toBe(500)
+		expect((await readPage(res)).title).toBe('Something went wrong')
+	})
+
+	it('a refused start re-renders the page with the drawn QR of the pairing in progress', async () => {
+		const name = 'ui-qr-refused-start'
+		await useFake(name, new FakeWhatsApp(), (socket) => later(() => socket.offerQr('ref-refused')))
+		const cookie = await signIn()
+		await post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
+		const res = await post(`/ui/accounts/${name}/start`, cookie, { method: 'code', phone: '1' })
+		expect(res.status).toBe(400)
+		const page = await res.text()
+		expect(decodeQr(page)).toBe('ref-refused')
+		expect(page).not.toContain('too long to draw')
 	})
 
 	it('the account draws each QR once however often the page reloads, again when it rotates, and not for the API', async () => {
