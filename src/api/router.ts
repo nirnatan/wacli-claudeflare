@@ -5,11 +5,10 @@ import { errorResponse } from '../http'
 import { QUERY, ROUTES } from './routes'
 import type { QueryName, Route, Source } from './routes'
 
-/** Runs a command on an account. The gateway supplies the Durable Object call, so a test can supply anything. */
 export type Execute = (account: string, name: CommandName, params: unknown) => Promise<CommandResult<CommandName>>
 
-/** The most body a route that takes one is read for. The largest planned body is a text message: WhatsApp's limit is about 65,000 characters (the owner's figure, not checked), up to 4 bytes each in UTF-8, plus the JSON around it. */
-export const MAX_BODY_BYTES = 4 * 65_536 + 1_024
+export const MAX_BODY_BYTES = 4 * 65_536 + 1_024 // a text message of about 65,000 characters (the owner's figure), 4 bytes each, plus its JSON
+export const MAX_DEPTH = 32 // serializing for the Durable Object call overflowed the stack between 2,048 and 4,096 levels
 
 interface Compiled {
 	readonly route: Route
@@ -37,25 +36,32 @@ function compile(route: Route): Compiled {
 
 const rejected = (message: string): Response => errorResponse('params', message)
 
-/** The body as text, or undefined once it passes `MAX_BODY_BYTES`. It counts the bytes it reads, so a missing or untrue Content-Length changes nothing. */
-async function readBody(request: Request): Promise<string | undefined> {
+async function readBody(request: Request, limit: number): Promise<string | Response> {
 	const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = request.body?.getReader()
 	if (!reader) return ''
-	const decoder = new TextDecoder()
-	let text = ''
+	const chunks: Uint8Array[] = []
 	let size = 0
-	for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-		size += chunk.value.byteLength
-		if (size > MAX_BODY_BYTES) {
+	for (;;) {
+		const chunk = await reader.read().catch(() => undefined) // the client went away mid-upload
+		if (!chunk) return rejected('the body could not be read')
+		if (chunk.done) break
+		size += chunk.value.byteLength // counted, so Content-Length is never trusted
+		if (size > limit) {
 			await reader.cancel()
-			return undefined
+			return rejected(limit === 0 ? 'this route takes no body' : `the body is over ${limit} bytes`)
 		}
-		text += decoder.decode(chunk.value, { stream: true })
+		chunks.push(chunk.value)
 	}
-	return text + decoder.decode()
+	try {
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(await new Blob(chunks).arrayBuffer())
+	} catch {
+		return rejected('the body must be UTF-8')
+	}
 }
 
-/** The raw parameters a route's declared sources supply, or the response that refuses the request. Query values are decoded here, so a command sees one type whether the value came from a URL or a body. */
+const tooDeep = (value: unknown, depth = 1): boolean =>
+	typeof value === 'object' && value !== null && (depth > MAX_DEPTH || Object.values(value).some((child) => tooDeep(child, depth + 1)))
+
 async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKeys }: Compiled, matched: RegExpExecArray): Promise<Record<string, unknown> | Response> {
 	const raw: Record<string, unknown> = {}
 	pathKeys.forEach((key, index) => (raw[key] = matched[index + 1]))
@@ -69,9 +75,8 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 		raw[key] = decoded.output
 	}
 
-	if (bodyKeys.size === 0) return request.body === null ? raw : rejected('this route takes no body') // refused unread
-	const text = await readBody(request)
-	if (text === undefined) return rejected(`the body is over ${MAX_BODY_BYTES} bytes`)
+	const text = await readBody(request, bodyKeys.size === 0 ? 0 : MAX_BODY_BYTES) // workerd gives a bodiless request an empty stream, not null
+	if (text instanceof Response) return text
 	if (text.trim() === '') return raw
 	let body: unknown
 	try {
@@ -80,6 +85,7 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 		return rejected('body must be valid JSON')
 	}
 	if (typeof body !== 'object' || body === null || Array.isArray(body)) return rejected('body must be a JSON object')
+	if (tooDeep(body)) return rejected(`the body nests deeper than ${MAX_DEPTH} levels`)
 	for (const [key, value] of Object.entries(body)) {
 		if (!bodyKeys.has(key)) return rejected(`this route has no body parameter ${JSON.stringify(key)}`)
 		raw[key] = value
@@ -87,7 +93,6 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 	return raw
 }
 
-/** Turns a route table into a handler. A route adds no logic: the router builds the raw parameters from the declared sources, and the command's schema validates them. A throw is the caller's to catch: the gateway does, for every API path. */
 export function createRouter(routes: readonly Route[]) {
 	const compiled = routes.map(compile)
 

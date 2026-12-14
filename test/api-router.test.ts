@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, MAX_BODY_BYTES } from '../src/api/router'
+import { createRouter, MAX_BODY_BYTES, MAX_DEPTH } from '../src/api/router'
 import type { Execute } from '../src/api/router'
 import { ROUTES } from '../src/api/routes'
 import type { Route } from '../src/api/routes'
@@ -116,12 +116,15 @@ describe('a parameter from the wrong source is refused, and never reaches the co
 describe('bodies', () => {
 	/** A body that counts how often it is read, and is never read ahead of the reader. */
 	const counted = (chunk: Uint8Array, limit = Infinity) => {
-		const reads = { count: 0 }
+		const reads = { count: 0, cancelled: false }
 		const body = new ReadableStream<Uint8Array>(
 			{
 				pull(controller) {
 					if (reads.count++ >= limit) controller.close()
 					else controller.enqueue(chunk)
+				},
+				cancel() {
+					reads.cancelled = true
 				},
 			},
 			{ highWaterMark: 0 },
@@ -129,13 +132,58 @@ describe('bodies', () => {
 		return { reads, init: { method: 'POST', body, duplex: 'half' } as RequestInit }
 	}
 
-	it('refuses any body on a route that takes none, without reading it', async () => {
+	const nested = (depth: number) => `{"method":"code","phone":${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}}`
+
+	it('passes on a body nested exactly the bound deep', async () => {
+		const { run, call } = setup()
+		expect((await call('/acct/pairing', { method: 'POST', body: nested(MAX_DEPTH) })).status).toBe(200)
+		expect(run).toHaveBeenCalledOnce()
+	})
+
+	it.each([MAX_DEPTH + 1, 10_000])('refuses a body nested %i deep, before the command', async (depth) => {
+		const { run, call } = setup()
+		const res = await call('/acct/pairing', { method: 'POST', body: nested(depth) })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', `the body nests deeper than ${MAX_DEPTH} levels`))
+		expect(run).not.toHaveBeenCalled()
+	})
+
+	it('refuses a body that is not UTF-8, rather than read it with replacement characters', async () => {
+		const { run, call } = setup()
+		const body = new Uint8Array([...new TextEncoder().encode('{"method":"code","phone":"'), 0xff, 0x22, 0x7d])
+		const res = await call('/acct/pairing', { method: 'POST', body })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'the body must be UTF-8'))
+		expect(run).not.toHaveBeenCalled()
+	})
+
+	it('refuses, and does not throw, when the client goes away mid-upload', async () => {
+		const { run, call } = setup()
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.error(new Error('connection reset'))
+			},
+		})
+		const res = await call('/acct/pairing', { method: 'POST', body, duplex: 'half' } as RequestInit)
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'the body could not be read'))
+		expect(run).not.toHaveBeenCalled()
+	})
+
+	it('releases the stream once the bound is passed', async () => {
+		const { call } = setup()
+		const { reads, init } = counted(new Uint8Array(64 * 1_024))
+		await call('/acct/pairing', init)
+		expect(reads.cancelled).toBe(true)
+	})
+
+	it('refuses any body on a route that takes none, after its first chunk', async () => {
 		const { run, call } = setup()
 		const { reads, init } = counted(new Uint8Array(1_024))
 		const res = await call('/acct/session', { ...init, method: 'DELETE' })
 		expect(res.status).toBe(400)
 		expect(await res.json()).toEqual(failure('params', 'this route takes no body'))
-		expect(reads.count).toBe(0)
+		expect(reads.count).toBe(1)
 		expect(run).not.toHaveBeenCalled()
 	})
 

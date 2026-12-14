@@ -23,7 +23,7 @@ interface ApiInit {
 export function api(path: string, { method = 'GET', body, token = 'test-token', env: apiEnv }: ApiInit = {}): Promise<Response> {
 	const request = new Request<unknown, IncomingRequestCfProperties>(`https://example.test${path}`, {
 		method,
-		body,
+		body: method === 'GET' || method === 'HEAD' ? body : (body ?? ''), // workerd hands the Worker an empty stream, never null, for a client's bodiless DELETE or POST
 		headers: token === null ? {} : { Authorization: `Bearer ${token}` },
 	})
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
