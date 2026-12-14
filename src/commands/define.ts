@@ -4,7 +4,7 @@ import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
 
 export class CommandError extends Error {
-	readonly code: 'params' | 'forbidden' | 'not_found'
+	readonly code: 'params' | 'forbidden'
 
 	constructor(code: CommandError['code'], message: string) {
 		super(message)
@@ -38,12 +38,13 @@ export interface CommandContext {
 	readonly mode: ServiceMode
 }
 
-export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal' | 'budget'
+export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
 
-/** `budget`: the day's write allowance is spent. It names when the caller may retry, which the API sends as `Retry-After`. */
-export type CommandFailure =
-	| { ok: false; code: Exclude<CommandFailureCode, 'budget'>; error: string }
-	| { ok: false; code: 'budget'; error: string; retryAfterSeconds: number }
+export interface CommandFailure {
+	ok: false
+	code: CommandFailureCode
+	error: string
+}
 
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema

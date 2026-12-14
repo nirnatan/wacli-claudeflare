@@ -222,7 +222,7 @@ describe('when the account object fails', () => {
 		const cookie = await signIn()
 		const lines = captureLogs()
 		const res = await ui('/ui/accounts/ui-reset', { cookie }, withAccount(() => Promise.reject(new Error('Durable Object reset because its code was updated'))))
-		expect(lines).toEqual([{ kind: 'page', outcome: 'error', error: { code: 'internal', message: 'Durable Object reset because its code was updated' } }])
+		expect(lines).toEqual([{ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: 'Durable Object reset because its code was updated' } }])
 		expect(lines.methods).toEqual(['error'])
 		vi.restoreAllMocks()
 		expect(res.status).toBe(500)

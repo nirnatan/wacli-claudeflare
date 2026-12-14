@@ -52,6 +52,27 @@ describe('gateway auth', () => {
 	})
 })
 
+describe('an error nothing expected', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	const reset = new Error('stub lost for 972501234567')
+	const withStub = (stub: object): Env => ({ ...env, ACCOUNT: { getByName: () => stub } as unknown as Env['ACCOUNT'] })
+
+	it.each([
+		['a command call', '/v1/accounts/acct/status', { execute: () => Promise.reject(reset) }],
+		['the handshake call', '/internal/handshake', { handshake: () => Promise.reject(reset) }],
+	])('is a 500 in the one error shape, and an unexpected line at error level, when %s rejects', async (_what, path, stub) => {
+		const lines = captureLogs()
+		const res = await gateway.fetch(new Request(`https://example.test${path}`, { headers: { Authorization: 'Bearer test-token' } }), withStub(stub))
+		expect(res.status).toBe(500)
+		expect(await res.json()).toEqual({ error: { code: 'internal', message: 'internal error' } })
+		expect(lines).toEqual([{ kind: 'unexpected', surface: 'api', outcome: 'error', error: { code: 'internal', message: 'stub lost for <digits>' } }])
+		expect(lines.methods).toEqual(['error'])
+	})
+})
+
 describe('gateway without a configured token', () => {
 	it('refuses every request rather than accepting an empty token', async () => {
 		const res = await gateway.fetch(new Request('https://example.test/v1/version', { headers: { Authorization: 'Bearer ' } }), { ...env, API_TOKEN: '' })

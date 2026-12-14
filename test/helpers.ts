@@ -2,7 +2,7 @@ import { env, exports } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import { initAuthCreds } from 'baileys'
 import type { AuthenticationCreds } from 'baileys'
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
 import { AuthStore } from '../src/wa/auth-store'
@@ -28,6 +28,9 @@ export function api(path: string, { method = 'GET', body, token = 'test-token', 
 	})
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
 }
+
+/** The one error shape of every API response. */
+export const failure = (code: string, message: unknown = expect.any(String)) => ({ error: { code, message } })
 
 export const JID = '15550001111:7@s.whatsapp.net'
 

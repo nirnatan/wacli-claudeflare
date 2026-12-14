@@ -1,7 +1,7 @@
 import type { CommandFailureCode } from './commands/define'
 
 /** Every code an API response can carry: a command's failure, or a refusal before any command ran. */
-export type ApiErrorCode = CommandFailureCode | 'unauthorized'
+export type ApiErrorCode = CommandFailureCode | 'unauthorized' | 'not_found'
 
 export const HTTP_STATUS: Record<ApiErrorCode, number> = {
 	params: 400,
@@ -9,15 +9,13 @@ export const HTTP_STATUS: Record<ApiErrorCode, number> = {
 	forbidden: 403,
 	not_found: 404,
 	conflict: 409,
-	budget: 429,
 	internal: 500,
 	upstream: 502,
 	timeout: 504,
 }
 
 /** The one error shape of every API response. */
-export const errorResponse = (code: ApiErrorCode, message: string, headers?: HeadersInit): Response =>
-	Response.json({ error: { code, message } }, { status: HTTP_STATUS[code], headers })
+export const errorResponse = (code: ApiErrorCode, message: string): Response => Response.json({ error: { code, message } }, { status: HTTP_STATUS[code] })
 
 const encoder = new TextEncoder()
 

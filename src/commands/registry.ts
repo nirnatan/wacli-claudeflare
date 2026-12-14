@@ -15,9 +15,9 @@ export type CommandResult<N extends CommandName> = { ok: true; value: CommandOut
 
 const commands: { [N in CommandName]: Command<Defined[N]['params'], CommandOutput<N>> } = defined // the mapped type keeps a name's output tied to that name
 
-export const isCommandName = (name: string): name is CommandName => Object.hasOwn(commands, name)
+const isCommandName = (name: string): name is CommandName => Object.hasOwn(commands, name)
 
 export function commandNamed<N extends CommandName>(name: N): Command<Defined[N]['params'], CommandOutput<N>> {
-	if (!isCommandName(name)) throw new CommandError('params', `there is no command named ${JSON.stringify(name)}`) // RPC does not check the type: a caller can send "constructor"
+	if (!isCommandName(name)) throw new CommandError('params', `there is no command named ${JSON.stringify(name)}`) // RPC does not check the name, and an object still on the previous version after a deploy lacks a new command
 	return commands[name]
 }

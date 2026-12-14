@@ -1,28 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRouter } from '../src/api/router'
+import { createRouter, MAX_BODY_BYTES } from '../src/api/router'
 import type { Execute } from '../src/api/router'
 import { ROUTES } from '../src/api/routes'
 import type { Route } from '../src/api/routes'
 import type { CommandFailure } from '../src/commands/define'
 import { HTTP_STATUS } from '../src/http'
-import { captureLogs } from './helpers'
+import { failure } from './helpers'
 
 afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-// A route that carries a path parameter, which no real route has yet: the status command stands in, with its `connect` taken from the path.
-const WITH_PATH: Route[] = [...ROUTES, { method: 'GET', path: '/probe/:connect', command: 'auth.status', params: { connect: 'path' } }]
+// Routes no real command can have yet, written as plain `Route` values so they skip the compile-time checks of `route`: a path parameter, and every query name.
+const PROBES: Route[] = [
+	{ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} },
+	{ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query' } },
+]
 
 const ok = { ok: true, value: { state: { kind: 'unpaired' } } } as const
 
-function setup(execute: Execute = async () => ok, routes: readonly Route[] = WITH_PATH) {
+function setup(execute: Execute = async () => ok, routes: readonly Route[] = [...ROUTES, ...PROBES]) {
 	const run = vi.fn(execute)
-	const call = (path: string, init: RequestInit = {}) => createRouter(routes).handle(new Request(`https://example.test/v1/accounts${path}`, init), run)
+	const handle = createRouter(routes)
+	const call = (path: string, init: RequestInit = {}) => handle(new Request(`https://example.test/v1/accounts${path}`, init), run)
 	return { run, call }
 }
-
-const failure = (code: string, message: unknown = expect.any(String)) => ({ error: { code, message } })
 
 describe('what reaches the command', () => {
 	it('sends the command of a route the account and only the declared parameters, and returns its result as it is', async () => {
@@ -33,13 +35,7 @@ describe('what reaches the command', () => {
 		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.start', { method: 'code', phone: '+972 50 123 4567' })
 	})
 
-	it('takes a query parameter as the text it is, for the schema of the command to read', async () => {
-		const { run, call } = setup()
-		await call('/acct/session?force=true', { method: 'DELETE' })
-		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.logout', { force: 'true' })
-	})
-
-	it('takes a path parameter from the path', async () => {
+	it('takes a path parameter from the path, as the text it is', async () => {
 		const { run, call } = setup()
 		await call('/acct/probe/yes')
 		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.status', { connect: 'yes' })
@@ -51,10 +47,44 @@ describe('what reaches the command', () => {
 		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.status', {})
 	})
 
-	it('treats an empty or blank body as no parameters', async () => {
+	it('treats a missing, empty or blank body as no parameters', async () => {
 		const { run, call } = setup()
-		for (const body of ['', '  \n']) await call('/acct/pairing', { method: 'POST', body })
-		expect(run.mock.calls.map(([, , params]) => params)).toEqual([{}, {}])
+		for (const body of [undefined, '', '  \n']) await call('/acct/pairing', { method: 'POST', body })
+		expect(run.mock.calls.map(([, , params]) => params)).toEqual([{}, {}, {}])
+	})
+})
+
+describe('query values', () => {
+	it.each([
+		['force=true', { force: true }],
+		['force=false', { force: false }],
+		['limit=25', { limit: 25 }],
+		['limit=0', { limit: 0 }],
+		['cursor=a1b2_c3', { cursor: 'a1b2_c3' }],
+		['kind=group', { kind: 'group' }],
+		['kind=a%20b&limit=007', { kind: 'a b', limit: 7 }],
+		['cursor=', { cursor: '' }],
+	])('decodes %s before the command sees it', async (query, expected) => {
+		const { run, call } = setup()
+		expect((await call(`/acct/probe?${query}`)).status).toBe(200)
+		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.status', expected)
+	})
+
+	it.each([
+		['force=1', 'force must be true or false'],
+		['force=TRUE', 'force must be true or false'],
+		['force=', 'force must be true or false'],
+		['limit=abc', 'limit must be a whole number'],
+		['limit=-1', 'limit must be a whole number'],
+		['limit=1.5', 'limit must be a whole number'],
+		['limit=', 'limit must be a whole number'],
+		['limit=1234567', 'limit must be a whole number'],
+	])('refuses %s with params, naming the rule, and never reaches the command', async (query, message) => {
+		const { run, call } = setup()
+		const res = await call(`/acct/probe?${query}`)
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', message))
+		expect(run).not.toHaveBeenCalled()
 	})
 })
 
@@ -76,13 +106,36 @@ describe('a parameter from the wrong source is refused, and never reaches the co
 		expect(run).not.toHaveBeenCalled()
 	})
 
-	it('refuses any body on a route that takes none', async () => {
+	it('names the unknown query parameter', async () => {
+		const { call } = setup()
+		const res = await call('/acct/status?connect=true')
+		expect(await res.json()).toEqual(failure('params', 'this route has no query parameter "connect"'))
+	})
+})
+
+describe('bodies', () => {
+	/** A body that counts how often it is read, and is never read ahead of the reader. */
+	const counted = (chunk: Uint8Array, limit = Infinity) => {
+		const reads = { count: 0 }
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					if (reads.count++ >= limit) controller.close()
+					else controller.enqueue(chunk)
+				},
+			},
+			{ highWaterMark: 0 },
+		)
+		return { reads, init: { method: 'POST', body, duplex: 'half' } as RequestInit }
+	}
+
+	it('refuses any body on a route that takes none, without reading it', async () => {
 		const { run, call } = setup()
-		for (const [path, method] of [['/acct/pairing', 'DELETE'], ['/acct/session', 'DELETE']] as const) {
-			const res = await call(path, { method, body: '{}' })
-			expect(res.status, `${method} ${path}`).toBe(400)
-			expect(await res.json()).toEqual(failure('params', 'this route takes no body'))
-		}
+		const { reads, init } = counted(new Uint8Array(1_024))
+		const res = await call('/acct/session', { ...init, method: 'DELETE' })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'this route takes no body'))
+		expect(reads.count).toBe(0)
 		expect(run).not.toHaveBeenCalled()
 	})
 
@@ -96,10 +149,54 @@ describe('a parameter from the wrong source is refused, and never reaches the co
 		expect(run).not.toHaveBeenCalled()
 	})
 
-	it('names the unknown query parameter', async () => {
+	const padded = (bytes: number) => `{"method":"qr"}${' '.repeat(bytes - 15)}`
+
+	it('reads a body of exactly the bound', async () => {
+		const { run, call } = setup()
+		expect((await call('/acct/pairing', { method: 'POST', body: padded(MAX_BODY_BYTES) })).status).toBe(200)
+		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.start', { method: 'qr' })
+	})
+
+	it('refuses a body one byte over the bound', async () => {
+		const { run, call } = setup()
+		const res = await call('/acct/pairing', { method: 'POST', body: padded(MAX_BODY_BYTES + 1) })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', `the body is over ${MAX_BODY_BYTES} bytes`))
+		expect(run).not.toHaveBeenCalled()
+	})
+
+	it('counts bytes, not characters', async () => {
 		const { call } = setup()
-		const res = await call('/acct/status?connect=true')
-		expect(await res.json()).toEqual(failure('params', 'this route has no query parameter "connect"'))
+		const euros = '€'.repeat(Math.ceil(MAX_BODY_BYTES / 3)) // fewer characters than the bound, more bytes
+		expect(euros.length).toBeLessThan(MAX_BODY_BYTES)
+		const res = await call('/acct/pairing', { method: 'POST', body: `{"method":"qr","phone":"${euros}"}` })
+		expect(await res.json()).toEqual(failure('params', `the body is over ${MAX_BODY_BYTES} bytes`))
+	})
+
+	it('stops reading a body that never ends, whatever its Content-Length says', async () => {
+		const { run, call } = setup()
+		const { reads, init } = counted(new Uint8Array(64 * 1_024))
+		const res = await call('/acct/pairing', { ...init, headers: { 'Content-Length': '12' } })
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', `the body is over ${MAX_BODY_BYTES} bytes`))
+		expect(reads.count).toBeLessThanOrEqual(Math.ceil(MAX_BODY_BYTES / (64 * 1_024)) + 1)
+		expect(run).not.toHaveBeenCalled()
+	})
+
+	it('reads a body that arrives in pieces, with a character split between two of them', async () => {
+		const { run, call } = setup()
+		const bytes = new TextEncoder().encode('{"method":"code","phone":"€"}')
+		const cut = bytes.indexOf(0xe2) + 1 // inside the three bytes of the euro sign
+		const pieces = [bytes.slice(0, cut), bytes.slice(cut)]
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				const piece = pieces.shift()
+				if (piece) controller.enqueue(piece)
+				else controller.close()
+			},
+		})
+		expect((await call('/acct/pairing', { method: 'POST', body, duplex: 'half' } as RequestInit)).status).toBe(200)
+		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.start', { method: 'code', phone: '€' })
 	})
 })
 
@@ -125,7 +222,7 @@ describe('routes that do not exist', () => {
 	})
 
 	it('answers a path outside /v1/accounts with 404 too', async () => {
-		const res = await createRouter(ROUTES).handle(new Request('https://example.test/v1/other/acct/status'), async () => ok)
+		const res = await createRouter(ROUTES)(new Request('https://example.test/v1/other/acct/status'), async () => ok)
 		expect(res.status).toBe(404)
 		expect(await res.json()).toEqual(failure('not_found'))
 	})
@@ -141,37 +238,16 @@ describe('routes that do not exist', () => {
 })
 
 describe('errors', () => {
-	const STATUS = { params: 400, forbidden: 403, not_found: 404, conflict: 409, internal: 500, upstream: 502, timeout: 504 } as const
+	const STATUS = { params: 400, forbidden: 403, conflict: 409, internal: 500, upstream: 502, timeout: 504 } as const
 
 	it.each(Object.entries(STATUS))('answers a %s failure with status %i in the one error shape', async (code, status) => {
 		const { call } = setup(async () => ({ ok: false, code, error: 'why' }) as CommandFailure)
 		const res = await call('/acct/status')
 		expect(res.status).toBe(status)
-		expect(res.headers.get('Retry-After')).toBeNull()
 		expect(await res.json()).toEqual({ error: { code, message: 'why' } })
 	})
 
-	it('answers a spent budget with 429 and says when to retry', async () => {
-		const { call } = setup(async () => ({ ok: false, code: 'budget', error: 'the write budget of the day is spent', retryAfterSeconds: 3600 }))
-		const res = await call('/acct/status')
-		expect(res.status).toBe(429)
-		expect(res.headers.get('Retry-After')).toBe('3600')
-		expect(await res.json()).toEqual({ error: { code: 'budget', message: 'the write budget of the day is spent' } })
-	})
-
 	it('pins the status of every code', () => {
-		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401, budget: 429 })
-	})
-
-	it('answers a call that throws with 500, hides the cause, and logs it as an error', async () => {
-		const lines = captureLogs()
-		const { call } = setup(async () => {
-			throw new Error('stub lost for 972501234567')
-		})
-		const res = await call('/acct/status')
-		expect(res.status).toBe(500)
-		expect(await res.json()).toEqual(failure('internal', 'internal error'))
-		expect(lines).toEqual([{ kind: 'api', outcome: 'error', error: { code: 'internal', message: 'stub lost for <digits>' } }])
-		expect(lines.methods).toEqual(['error'])
+		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401, not_found: 404 })
 	})
 })

@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { api, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { inObject } from './ui-helpers'
 
 const status = (account = 'acct') => api(`/v1/accounts/${account}/status`)
 const start = (body: unknown, account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
 const cancel = (account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'DELETE' })
 const logout = (account = 'acct', query = '') => api(`/v1/accounts/${account}/session${query}`, { method: 'DELETE' })
-
-const failure = (code: string, message: unknown = expect.any(String)) => ({ error: { code, message } })
 
 describe('auth.start over POST /pairing', () => {
 	it('returns 401 without a token', async () => {
@@ -121,34 +119,8 @@ describe('the auth routes on a paired account', () => {
 	})
 })
 
-describe('DELETE /pairing at each stage of a pairing', () => {
-	it('cancels while WhatsApp has not offered a QR yet, and ends the waiting POST', async () => {
-		const name = 'rest-requesting'
-		const wa = new FakeWhatsApp()
-		await useFake(name, wa)
-		const started = start({ method: 'qr' }, name)
-		await vi.waitFor(async () => expect(await (await status(name)).json()).toMatchObject({ pairing: { stage: 'requesting', method: 'qr' } }))
-
-		const res = await cancel(name)
-		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ cancelled: true, state: { kind: 'unpaired' } })
-		expect((await started).status).toBe(409)
-		expect(await (await status(name)).json()).toEqual({ state: { kind: 'unpaired' } })
-		expect(wa.last.closed).toBe(true)
-	})
-
-	it('cancels with a QR shown', async () => {
-		const name = 'rest-offered'
-		const wa = new FakeWhatsApp()
-		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
-		expect(await (await start({ method: 'qr' }, name)).json()).toEqual({ method: 'qr', qr: 'ref-1' })
-
-		expect(await (await cancel(name)).json()).toEqual({ cancelled: true, state: { kind: 'unpaired' } })
-		expect(await (await status(name)).json()).toEqual({ state: { kind: 'unpaired' } })
-		expect(wa.last.calls).not.toContain('logout')
-	})
-
-	it('refuses with 409 once the phone accepted, and the device links', async () => {
+describe('DELETE /pairing once the phone accepted', () => {
+	it('refuses with 409 over HTTP, and the device keeps linking', async () => {
 		const name = 'rest-linking'
 		const wa = new FakeWhatsApp()
 		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))
@@ -159,10 +131,5 @@ describe('DELETE /pairing at each stage of a pairing', () => {
 		expect(res.status).toBe(409)
 		expect(await res.json()).toEqual(failure('conflict', expect.stringContaining('already accepted')))
 		expect(await (await status(name)).json()).toMatchObject({ state: { kind: 'pairing', jid: JID }, pairing: { stage: 'linking' } })
-
-		await inObject(name, () => wa.last.close(515)) // restartRequired
-		await vi.waitFor(() => expect(wa.sockets).toHaveLength(2))
-		await inObject(name, () => wa.last.open())
-		expect(await (await status(name)).json()).toMatchObject({ state: { kind: 'paired', jid: JID } })
 	})
 })

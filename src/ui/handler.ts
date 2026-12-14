@@ -5,7 +5,7 @@ import { runCommand } from '../commands/run'
 import { readServiceMode } from '../service-mode'
 import type { ServiceModeSetting } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
-import { log, pageLine } from '../log'
+import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
 import type { Markup } from './html'
 import { accountPath } from './paths'
@@ -161,7 +161,7 @@ export async function handleUi(request: Request, env: Env): Promise<Response> {
 	try {
 		response = await respond(request, env)
 	} catch (err) {
-		log(pageLine(describeError(err)))
+		log(unexpectedLine('page', describeError(err)))
 		response = reply(500, noticePage({ title: 'Something went wrong', text: 'The server could not finish this request. Try again in a minute.', signedIn: false }))
 	}
 	for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value)

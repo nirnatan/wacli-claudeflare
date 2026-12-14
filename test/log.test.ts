@@ -5,7 +5,7 @@ import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineCommand } from '../src/commands/define'
 import type { Account } from '../src/gateway'
-import { apiLine, commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pageLine, pairingKeyLine, pairingLine, redact, sessionLog } from '../src/log'
+import { commandLine, connectLine, log, MAX_MESSAGE_LENGTH, pairingKeyLine, pairingLine, redact, sessionLog, unexpectedLine } from '../src/log'
 import type { LogLine } from '../src/log'
 import { SETTLE_MS } from '../src/wa/connection'
 import type { ConnectionEnded } from '../src/wa/connection'
@@ -93,8 +93,6 @@ describe('log', () => {
 		['a bad parameter', commandLine('a', 'auth.start', 1, { code: 'params', message: 'm' }), 'warn'],
 		['a refused command', commandLine('a', 'auth.start', 1, { code: 'forbidden', message: 'm' }), 'warn'],
 		['a conflict', commandLine('a', 'auth.start', 1, { code: 'conflict', message: 'm' }), 'warn'],
-		['an unknown id', commandLine('a', 'chats.get', 1, { code: 'not_found', message: 'm' }), 'warn'],
-		['a spent write budget', commandLine('a', 'messages.send', 1, { code: 'budget', message: 'm' }), 'warn'],
 		['an upstream failure', commandLine('a', 'auth.start', 1, { code: 'upstream', message: 'm' }), 'error'],
 		['a command timeout', commandLine('a', 'auth.start', 1, { code: 'timeout', message: 'm' }), 'error'],
 		['an internal failure', commandLine('a', 'auth.start', 1, { code: 'internal', message: 'm' }), 'error'],
@@ -103,8 +101,8 @@ describe('log', () => {
 		['a pairing WhatsApp ended', pairingLine('a', { type: 'pairing', method: 'code', durationMs: 1, failure: new SessionError('upstream', 'm') }), 'error'],
 		['a linked pairing', pairingLine('a', { type: 'pairing', method: 'code', durationMs: 1 }), 'log'],
 		['a failed connection', connectLine('a', { type: 'ended', openedBy: 'status', ending: 'failed', durationMs: 1, message: 'm' }), 'error'],
-		['a page error', pageLine('m'), 'error'],
-		['an API request that threw', apiLine('m'), 'error'],
+		['an unexpected error in a page', unexpectedLine('page', 'm'), 'error'],
+		['an unexpected error in the API', unexpectedLine('api', 'm'), 'error'],
 		['a pairing key that matched', pairingKeyLine('a', { ok: true, ms: 1, capped: true }), 'log'],
 		['a pairing key that failed', pairingKeyLine('a', { ok: false, ms: 1, capped: true, error: 'm' }), 'error'],
 		['a pairing key check that failed before it ran', pairingKeyLine('a', { ok: false, error: 'm' }), 'error'],
@@ -117,10 +115,10 @@ describe('log', () => {
 	it('redacts every string field, not only the message', () => {
 		const lines = captureLogs()
 		log(commandLine('acct', `x${JID}`, 1, { code: 'params', message: 'phone +972 50 123 4567' }))
-		log(pageLine(`no session for ${JID}`))
+		log(unexpectedLine('page', `no session for ${JID}`))
 		expect(lines).toEqual([
 			{ kind: 'command', name: '<jid>', account: 'acct', outcome: 'error', durationMs: 1, error: { code: 'params', message: 'phone <digits>' } },
-			{ kind: 'page', outcome: 'error', error: { code: 'internal', message: 'no session for <jid>' } },
+			{ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: 'no session for <jid>' } },
 		])
 	})
 
@@ -136,7 +134,7 @@ describe('log', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {
 			throw new Error('console is gone')
 		})
-		expect(() => log(pageLine('m'))).not.toThrow()
+		expect(() => log(unexpectedLine('page', 'm'))).not.toThrow()
 	})
 })
 

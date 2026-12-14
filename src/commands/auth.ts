@@ -1,7 +1,6 @@
 import * as v from 'valibot'
 import type { StartInput } from '../wa/session'
 import { defineCommand } from './define'
-import { flag } from './params'
 
 const phone = v.pipe(
 	v.string('phone must be a string'),
@@ -29,11 +28,11 @@ export const authCommands = {
 	'auth.cancel': defineCommand({
 		effect: 'session',
 		params: v.object({}),
-		run: ({ session }) => Promise.resolve(session.cancel()), // synchronous, so nothing can change between its check and its cancel
+		run: ({ session }) => Promise.resolve(session.cancel()),
 	}),
 	'auth.logout': defineCommand({
 		effect: 'session',
-		params: v.object({ force: flag('force must be true or false') }),
+		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),
 		run: ({ session }, { force }) => session.logout({ force }),
 	}),
 }
