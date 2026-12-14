@@ -12,7 +12,8 @@ import type { ServiceMode } from '../src/service-mode'
 import type { Sql } from '../src/db/sql'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
-import { api } from './helpers'
+import { ALL_SCOPES } from '../src/scopes'
+import { api, asPages } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
 
 const withMode = (mode: unknown): Env => ({ ...env, SERVICE_MODE: mode }) as unknown as Env
@@ -21,7 +22,7 @@ const noSession = undefined as unknown as Session // the commands these tests de
 const noSync = undefined as unknown as SyncPort
 const noSql = undefined as unknown as Sql
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql })
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -107,15 +108,12 @@ describe('the registry', () => {
 	})
 })
 
-describe('the REST routes in read-only mode', () => {
-	it.each([
-		['GET', '/v1/accounts/mode-routes/status', 200, undefined],
-		['DELETE', '/v1/accounts/mode-routes/pairing', 200, undefined],
-		['DELETE', '/v1/accounts/mode-routes/session', 200, undefined],
-		['POST', '/v1/accounts/mode-routes/pairing', 400, '{"method":"sms"}'], // the mode check comes first, so a bad method reaches the schema only if it passed
-	])('lets %s %s through, because its command is a session command', async (method, path, status, body) => {
-		const res = await api(path, { method, body })
-		expect(res.status).toBe(status)
+describe('the session commands in read-only mode', () => {
+	it('lets the status route through, and each of the pages\' commands, because they are session commands', async () => {
+		expect((await api('/v1/accounts/mode-routes/status')).status).toBe(200)
+		expect((await asPages('mode-routes', 'auth.cancel')).status).toBe(200)
+		expect((await asPages('mode-routes', 'auth.logout')).status).toBe(200)
+		expect((await asPages('mode-routes', 'auth.start', { method: 'sms' })).status).toBe(400) // the mode check comes first, so a bad method reaches the schema only if it passed
 	})
 })
 
@@ -128,13 +126,13 @@ describe('the Account object', () => {
 	it('takes read-send from its env, and still runs the session commands', async () => {
 		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-send'), async (_instance, state) => {
 			const account = new Account(state, withMode('read-send'))
-			return { mode: account.mode, status: await account.execute('auth.status', {}) }
+			return { mode: account.mode, status: await account.execute('auth.status', {}, ALL_SCOPES) }
 		})
 		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object) } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {
-		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-names'), (instance: Account) => instance.execute('constructor' as CommandName, {}))
+		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-names'), (instance: Account) => instance.execute('constructor' as CommandName, {}, ALL_SCOPES))
 		expect(result).toEqual({ ok: false, code: 'params', error: 'there is no command named "constructor"' })
 	})
 })
@@ -143,7 +141,7 @@ describe('GET /v1/version', () => {
 	const version = async (raw?: unknown) => (await api('/v1/version', raw === undefined ? {} : { env: withMode(raw) })).json()
 
 	it('shows the pinned mode', async () => {
-		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only' })
+		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' } })
 	})
 
 	it.each([
@@ -151,7 +149,7 @@ describe('GET /v1/version', () => {
 		['', { mode: 'read-only', unrecognizedMode: '' }],
 		['Read-Send', { mode: 'read-only', unrecognizedMode: 'Read-Send' }],
 	])('shows the setting %j as %j', async (raw, shown) => {
-		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', ...shown })
+		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, ...shown })
 	})
 })
 

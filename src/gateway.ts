@@ -4,6 +4,7 @@ import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
+import { bearerScopes, describeAuth, holdsASecret, readAuth } from './auth'
 import { errorResponse, tokenMatches } from './http'
 import { handleUi } from './ui/handler'
 import { describeError } from './wa/errors'
@@ -17,19 +18,27 @@ function bearerToken(request: Request): string {
 	return match?.[1] ?? ''
 }
 
+const UNAUTHORIZED = 'a valid bearer token is required'
+
 async function serveApi(request: Request, env: Env, pathname: string): Promise<Response> {
 	if (!env.API_TOKEN) return errorResponse('internal', 'server misconfigured')
-	if (!(await tokenMatches(bearerToken(request), env.API_TOKEN))) return errorResponse('unauthorized', 'a valid bearer token is required')
+	const bearer = bearerToken(request)
+	const auth = readAuth(env)
 
 	if (request.method === 'GET' && pathname === '/v1/version') {
+		if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED) // either secret, so the owner can read what a misconfiguration is
 		const { mode, unrecognized } = readServiceMode(env)
-		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized })
+		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth) })
 	}
 	if (request.method === 'GET' && pathname === '/internal/handshake') {
+		if (!(await tokenMatches(bearer, env.API_TOKEN))) return errorResponse('unauthorized', UNAUTHORIZED) // the owner's secret only: the agent's token has no use for a diagnostic that opens a connection
 		const result = await env.ACCOUNT.getByName(DEFAULT_ACCOUNT).handshake()
 		return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })
 	}
-	return apiRouter(request, (account, name, params) => runCommand(env, account, name, params))
+	if (auth.mode === 'misconfigured') return errorResponse('internal', 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why') // before the bearer is read, so it says nothing about whether the caller's token was right
+	const scopes = await bearerScopes(env, bearer)
+	if (scopes.length === 0) return errorResponse('unauthorized', UNAUTHORIZED)
+	return apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
 }
 
 export default {
