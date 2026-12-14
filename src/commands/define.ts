@@ -33,6 +33,12 @@ export class CommandError extends Error {
  * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
  * connect. The scheduled sync will use that.
  */
+/**
+ * A command's parameters. Every command builds its object with this, so a missing key is refused in the service's words: valibot's own text
+ * would be `Invalid key: Expected "phone" but received undefined`. Each entry's schema carries its own message for a wrong-typed value.
+ */
+export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => v.object(entries, (issue) => `${String(issue.path?.[0]?.key)} is required`)
+
 export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
 
 const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch', 'local', 'read'])

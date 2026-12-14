@@ -4,7 +4,7 @@ import type { DrawnStatus } from '../ui/qr'
 import type { StatusResult } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { StartInput } from '../wa/session'
-import { defineCommand } from './define'
+import { defineCommand, paramsOf } from './define'
 
 export const phone = v.pipe(
 	v.string('phone must be a string'),
@@ -14,7 +14,7 @@ export const phone = v.pipe(
 
 const startParams = v.variant(
 	'method',
-	[v.object({ method: v.literal('qr') }), v.object({ method: v.literal('code'), phone })],
+	[paramsOf({ method: v.literal('qr') }), paramsOf({ method: v.literal('code'), phone })],
 	'method must be "qr" or "code"',
 ) satisfies v.GenericSchema<unknown, StartInput>
 
@@ -26,7 +26,7 @@ export const authCommands = {
 	}),
 	'auth.status': defineCommand({
 		effect: 'session',
-		params: v.object({
+		params: paramsOf({
 			connect: v.optional(v.boolean('connect must be a boolean'), false),
 			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false), // for the pairing page only: GET /status leaves it out, and API clients draw from the text
 		}),
@@ -37,12 +37,12 @@ export const authCommands = {
 	}),
 	'auth.cancel': defineCommand({
 		effect: 'session',
-		params: v.object({}),
+		params: paramsOf({}),
 		run: ({ session }) => Promise.resolve(session.cancel()),
 	}),
 	'auth.logout': defineCommand({
 		effect: 'session',
-		params: v.object({ force: v.optional(v.boolean('force must be a boolean'), false) }),
+		params: paramsOf({ force: v.optional(v.boolean('force must be a boolean'), false) }),
 		run: ({ session }, { force }) => session.logout({ force }),
 	}),
 }

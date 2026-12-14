@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import type * as v from 'valibot'
+import type { Account } from '../src/account'
+import { commandNamed } from '../src/commands/registry'
+import type { CommandName } from '../src/commands/registry'
+import { captureLogs } from './helpers'
+
+// Every registered command, so a new one is walked too: the compiler refuses this record until it names it.
+const EVERY: Record<CommandName, true> = {
+	'auth.start': true,
+	'auth.status': true,
+	'auth.cancel': true,
+	'auth.logout': true,
+	sync: true,
+	'chats.list': true,
+	'chats.get': true,
+	'chats.lookup': true,
+	'messages.list': true,
+	'messages.search': true,
+	'messages.get': true,
+	'contacts.list': true,
+}
+
+/** Made-up: a 555 number and a phrase, each in a shape no parameter takes. */
+const WRONG: unknown[] = [
+	15550001111,
+	{ note: 'meet at noon, 15550001111' },
+	['15550001111', 'meet at noon'],
+	'call 15550001111 to meet at the old mill at noon '.repeat(40),
+]
+const TRACES = /1555|meet|noon|mill|note|Invalid|undefined|<(jid|digits|secret|code)>/ // valibot's own words, and log's masks, which mark something sensitive put in a line
+
+type ObjectSchema = v.ObjectSchema<v.ObjectEntries, v.ErrorMessage<v.ObjectIssue> | undefined>
+type Schema = ObjectSchema | v.VariantSchema<string, ObjectSchema[], v.ErrorMessage<v.VariantIssue> | undefined>
+
+/** Each object a command takes, with the discriminator of a variant already set to its option's value, and the keys left to fill. */
+function shapesOf(schema: Schema): { base: Record<string, unknown>; keys: string[]; required: string[] }[] {
+	const options = schema.type === 'variant' ? schema.options : [schema]
+	const tag = schema.type === 'variant' ? schema.key : null
+	return options.map((option) => {
+		const keys = Object.keys(option.entries).filter((key) => key !== tag)
+		const base = tag === null ? {} : { [tag]: (option.entries[tag] as v.LiteralSchema<string, undefined>).literal }
+		return { base, keys: tag === null ? keys : [tag, ...keys], required: keys.filter((key) => !option.entries[key]?.type.startsWith('optional')) }
+	})
+}
+
+type Call = [name: CommandName, what: string, params: Record<string, unknown>]
+
+const CALLS = (Object.keys(EVERY) as CommandName[]).flatMap((name) =>
+	shapesOf(commandNamed(name).params as Schema).flatMap(({ base, keys, required }) =>
+		keys
+			.flatMap((key) => WRONG.map((value): Call => [name, `${key} as ${Array.isArray(value) ? 'array' : typeof value}`, { ...base, [key]: value }]))
+			.concat(required.map((key): Call => [name, `${key} missing`, base])),
+	),
+)
+
+afterEach(() => {
+	vi.restoreAllMocks()
+})
+
+describe('what a refused parameter says, for every command', () => {
+	it('walks every parameter of every command, both options of a variant included', () => {
+		expect(new Set(CALLS.map(([name]) => name))).toEqual(new Set(Object.keys(EVERY).filter((name) => !['sync', 'auth.cancel'].includes(name)))) // these two take no parameter
+		expect(CALLS.filter(([name]) => name === 'auth.start').map(([, what]) => what)).toEqual(expect.arrayContaining(['phone as number', 'phone missing', 'method as object']))
+	})
+
+	it.each(CALLS)('%s with %s is refused in the service\'s own words, quoting nothing sent, in the answer and the log line', (name, _what, params) =>
+		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (instance: Account) => {
+			const lines = captureLogs()
+			const result = await instance.execute(name, params)
+			expect(result).toMatchObject({ ok: false, code: expect.stringMatching(/^(params|not_found)$/) }) // a string where an id goes is an id nothing has
+			expect(JSON.stringify(result)).not.toMatch(TRACES)
+			expect(lines.length).toBe(1)
+			expect(JSON.stringify(lines)).not.toMatch(TRACES)
+		}),
+	)
+})
