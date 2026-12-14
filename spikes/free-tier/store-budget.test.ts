@@ -2,18 +2,19 @@ import { it } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { Sql } from '../src/db/sql'
-import { ensureChat, listChats, updateChat } from '../src/store/chats'
-import { upsertContact } from '../src/store/contacts'
-import { editMessage, insertMessage, listMessages, revokeMessage } from '../src/store/messages'
+import { addUnread, ensureChat, fillChatJids, listChats, updateChat } from '../src/store/chats'
+import { fillContactJids, upsertContact } from '../src/store/contacts'
+import { deleteChat, deleteChatMessages, deleteMessages, editMessage, insertMessage, listMessages, revokeMessage } from '../src/store/messages'
 import { ensureStoreSchema } from '../src/store/schema'
 import { searchMessages } from '../src/store/search'
-import type { ChatId } from '../src/store/types'
+import type { ChatId, EpochMs } from '../src/store/types'
 import { shapedMessage } from './store/baileys-messages'
 import { bulkMessages } from './store/helpers'
 
 // The numbers PLAN.md records for PR 5: rows written per case, FTS5 shadow rows, rows read and time on 100,000 messages, bytes per message.
 // Copy to test/spike-store-budget.test.ts, run with --disable-console-intercept, and read the STORE_BUDGET line (README.md has the command).
 const T = 1_765_584_000_000
+const ms = (value: number) => value as EpochMs
 const stub = (label: string) => env.ACCOUNT.getByName(`${label}-${crypto.randomUUID()}`)
 const fresh = <R>(label: string, body: (sql: Sql, storage: DurableObjectStorage) => R) =>
 	runInDurableObject(stub(label), (_instance, state) => {
@@ -40,21 +41,32 @@ it('measures the store', async () => {
 		const chat = ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id
 		m('new chat', () => ensureChat(sql, ['15550002222@s.whatsapp.net'], 1))
 		m('new chat, with both forms', () => ensureChat(sql, ['24680135792468@lid', '15550003333@s.whatsapp.net'], 1))
-		m('text message, existing chat', () => insertMessage(sql, { chatId: chat, waId: 'A', fromMe: false, ts: T, kind: 'text', text: 'hello there how are you', source: 'live' }))
-		m('media message without caption', () => insertMessage(sql, { chatId: chat, waId: 'B', fromMe: false, ts: T + 1000, kind: 'image', source: 'live' }))
-		m('the same message again', () => insertMessage(sql, { chatId: chat, waId: 'A', fromMe: false, ts: T, kind: 'text', text: 'hello there how are you', source: 'live' }))
+		m('text message, existing chat', () => insertMessage(sql, { chatId: chat, waId: 'A', fromMe: false, ts: ms(T), kind: 'text', text: 'hello there how are you', source: 'live' }))
+		m('media message without caption', () => insertMessage(sql, { chatId: chat, waId: 'B', fromMe: false, ts: ms(T + 1000), kind: 'image', source: 'live' }))
+		m('the same message again', () => insertMessage(sql, { chatId: chat, waId: 'A', fromMe: false, ts: ms(T), kind: 'text', text: 'hello there how are you', source: 'live' }))
 		m('chat update moving chats_recent', () => updateChat(sql, chat, { lastMessageAt: T, unreadCount: 1 }, 2))
 		m('the same chat update again', () => updateChat(sql, chat, { lastMessageAt: T, unreadCount: 1 }, 3))
-		m('new contact, both forms', () => upsertContact(sql, { lid: '24680135792468@lid', pn: '15550003333@s.whatsapp.net', pushName: 'Ann' }, 1))
-		m('the same contact again', () => upsertContact(sql, { lid: '24680135792468@lid', pn: '15550003333@s.whatsapp.net', pushName: 'Ann' }, 2))
-		m('edit', () => editMessage(sql, chat, 'A', { text: 'a new text', editedAt: T + 5000 }))
-		m('revoke', () => revokeMessage(sql, chat, 'A', T + 6000))
+		m('new contact, both forms', () => upsertContact(sql, { jids: ['24680135792468@lid', '15550003333@s.whatsapp.net'], pushName: 'Ann' }, 1))
+		m('the same contact again', () => upsertContact(sql, { jids: ['24680135792468@lid', '15550003333@s.whatsapp.net'], pushName: 'Ann' }, 2))
+		m('edit', () => editMessage(sql, chat, 'A', { text: 'a new text', editedAt: ms(T + 5000) }))
+		m('revoke', () => revokeMessage(sql, chat, 'A', ms(T + 6000)))
 		m('100 text messages + one chat update, one transaction', () =>
 			sql.transaction(() => {
-				for (let i = 0; i < 100; i++) insertMessage(sql, { chatId: chat, waId: `N${i}`, fromMe: false, ts: T + 10_000 + i * 1000, kind: 'text', text: `message number ${i} with some words`, source: 'live' })
+				for (let i = 0; i < 100; i++) insertMessage(sql, { chatId: chat, waId: `N${i}`, fromMe: false, ts: ms(T + 10_000 + i * 1000), kind: 'text', text: `message number ${i} with some words`, source: 'live' })
 				updateChat(sql, chat, { lastMessageAt: T + 110_000, unreadCount: 100 }, 4)
 			}),
 		)
+		m('delete one text message', () => deleteMessages(sql, chat, ['N0']))
+		m('delete the chat\'s 100 other messages (99 with text)', () => deleteChatMessages(sql, chat))
+		const other = ensureChat(sql, ['15550004444@s.whatsapp.net'], 1).row.id
+		for (let i = 0; i < 10; i++) insertMessage(sql, { chatId: other, waId: `D${i}`, fromMe: false, ts: ms(T + i * 1000), kind: 'text', text: `message ${i}`, source: 'live' })
+		m('delete a chat of 10 text messages', () => deleteChat(sql, other))
+		m('unread count by a delta', () => addUnread(sql, chat, 1, 5))
+		ensureChat(sql, ['15550005555@s.whatsapp.net'], 1)
+		upsertContact(sql, { jids: ['15550005555@s.whatsapp.net'] }, 1)
+		m('lid-mapping fill, chat', () => fillChatJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 6))
+		m('lid-mapping fill, contact', () => fillContactJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 6))
+		m('lid-mapping fill again', () => [fillChatJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 7), fillContactJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 7)])
 		r['FTS5 allowance charged by Sql in total'] = sql.counts.ftsAllowance
 		return r
 	})
@@ -68,14 +80,14 @@ it('measures the store', async () => {
 			return ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id
 		})
 		const before = await run((_sql, storage) => shadowRows(storage))
-		for (let i = 0; i < 100; i++) await run((sql) => insertMessage(sql, { chatId: chat, waId: `S${i}`, fromMe: false, ts: T + i * 1000, kind: 'text', text: `message number ${i} with some words`, source: 'live' }))
+		for (let i = 0; i < 100; i++) await run((sql) => insertMessage(sql, { chatId: chat, waId: `S${i}`, fromMe: false, ts: ms(T + i * 1000), kind: 'text', text: `message number ${i} with some words`, source: 'live' }))
 		return (await run((_sql, storage) => shadowRows(storage))) - before
 	})()
 	const batch = await fresh('shadow-batch', (sql, storage) => {
 		const chat = ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id
 		const before = shadowRows(storage)
 		sql.transaction(() => {
-			for (let i = 0; i < 100; i++) insertMessage(sql, { chatId: chat, waId: `S${i}`, fromMe: false, ts: T + i * 1000, kind: 'text', text: `message number ${i} with some words`, source: 'live' })
+			for (let i = 0; i < 100; i++) insertMessage(sql, { chatId: chat, waId: `S${i}`, fromMe: false, ts: ms(T + i * 1000), kind: 'text', text: `message number ${i} with some words`, source: 'live' })
 		})
 		return shadowRows(storage) - before
 	})
