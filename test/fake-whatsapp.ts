@@ -98,7 +98,10 @@ export class FakeSocket implements WaSocket {
 		return `fake.${++this.#tag}`
 	}
 
-	/** Baileys' `waitForMessage` inside `query`: the answer to the id, a close or an error of the WebSocket, or the timeout, whichever comes first. */
+	/**
+	 * Baileys' `query`: `waitForMessage` for the id, then `sendNode`. The wait ends at the answer, a close or an error of the WebSocket, or the
+	 * timeout; a timeout of 0 sets no timer, as `promiseTimeout` does. A send that rejects rejects the query and leaves the wait registered.
+	 */
 	query(node: BinaryNode, timeoutMs = 60_000): Promise<BinaryNode | undefined> {
 		node.attrs.id ??= this.generateMessageTag()
 		const id = node.attrs.id
@@ -106,6 +109,17 @@ export class FakeSocket implements WaSocket {
 			this.calls.push('groups')
 			this.groupQueries.push(id)
 		}
+		const answer = this.#waitForMessage(id, timeoutMs)
+		return new Promise((resolve, reject) => {
+			answer.then(resolve, reject)
+			this.sendNode(node).catch(reject)
+		})
+	}
+
+	/** Baileys' `sendNode`, which throws `Connection Closed` when the WebSocket is not open. */
+	sendNode: (node: BinaryNode) => Promise<void> = async () => {}
+
+	#waitForMessage(id: string, timeoutMs: number): Promise<BinaryNode | undefined> {
 		return new Promise((resolve, reject) => {
 			const done = () => {
 				clearTimeout(timer)
@@ -121,10 +135,12 @@ export class FakeSocket implements WaSocket {
 				done()
 				reject(boom(DisconnectReason.connectionClosed, 'Connection Closed'))
 			}
-			const timer = setTimeout(() => {
-				done()
-				reject(boom(DisconnectReason.timedOut, 'Timed Out'))
-			}, timeoutMs)
+			const timer = timeoutMs
+				? setTimeout(() => {
+						done()
+						reject(boom(DisconnectReason.timedOut, 'Timed Out'))
+					}, timeoutMs)
+				: undefined
 			this.ws.on(`TAG:${id}`, onAnswer)
 			this.ws.on('close', onClose)
 			this.ws.on('error', onClose)
@@ -137,9 +153,9 @@ export class FakeSocket implements WaSocket {
 	}
 
 	/** WhatsApp refuses the last group query sent. */
-	refuseGroups(message = 'forbidden'): void {
+	refuseGroups(message = 'forbidden', code = '403'): void {
 		const id = this.groupQueries.at(-1) ?? ''
-		this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id, type: 'error' }, content: [{ tag: 'error', attrs: { code: '403', text: message } }] })
+		this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id, type: 'error' }, content: [{ tag: 'error', attrs: { code, text: message } }] })
 	}
 
 	offerQr(qr: string): void {

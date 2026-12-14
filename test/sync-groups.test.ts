@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sql } from '../src/db/sql'
 import { ensureChat, findChat } from '../src/store/chats'
 import { GROUP_QUERY, GroupFetchStore } from '../src/wa/group-fetch'
-import type { GroupFetchReport } from '../src/wa/group-fetch'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN, BOB, GROUP } from './fixtures/events'
+import { fail } from './fake-whatsapp'
 import { captureLogs, flush } from './helpers'
 import { inAccount, openQueue, settle, startRun } from './sync-helpers'
 import type { Harness } from './sync-helpers'
@@ -41,7 +41,7 @@ const seedUnnamed = (sql: Sql) => {
 }
 
 /** An account whose last attempt was `ageMs` ago and ended so; the seed runs before the object starts. */
-const lastAttempt = (ageMs: number, attempt: Pick<GroupFetchReport, 'why' | 'result'>, unnamed = false) => ({
+const lastAttempt = (ageMs: number, attempt: Parameters<GroupFetchStore['record']>[1], unnamed = false) => ({
 	groupsAskedAt: null,
 	seed: (sql: Sql) => {
 		if (unnamed) seedUnnamed(sql)
@@ -259,18 +259,58 @@ describe('the group query of a run', () => {
 			{ groupsAskedAt: null },
 		))
 
-	it('counts a refused query, records the attempt, and goes on', () =>
+	it.each(['403', '408'])('counts a query refused with code %s as failed, never as a timeout, records the attempt, and goes on', (code) =>
 		inAccount(
-			'groups-refused',
+			`groups-refused-${code}`,
 			async (h) => {
 				const lines = captureLogs()
 				const { run } = await sync(h, async () => {
-					h.wa.last.refuseGroups('forbidden')
+					h.wa.last.refuseGroups('forbidden', code)
 					await flush()
 				})
 				expect(await run).toMatchObject({ ok: true, result: { outcome: 'ok', groupFetch: { why: 'first', result: 'failed', ms: expect.any(Number) } } })
 				expect(lastOf(h)?.retry).toBe('unanswered')
 				expect(JSON.stringify(lines)).not.toContain('forbidden') // the closed fields carry no text
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			{ groupsAskedAt: null },
+		))
+
+	it("ends Baileys' wait for the answer when the send fails, so no timer outlives the run", () =>
+		inAccount(
+			'groups-send-failed',
+			async (h) => {
+				const { run } = await startRun(h)
+				await openQueue(h)
+				h.wa.last.sendNode = fail('Connection Closed')
+				h.wa.last.queueSent()
+				await flush()
+				expect(h.wa.last.calls).toContain('groups')
+				await settle(SYNC_TIMING.quietMs + 1_000)
+				expect(await run).toMatchObject({ ok: true, result: { groupFetch: { why: 'first', result: 'failed' } } })
+				expect(lastOf(h)?.retry).toBe('unanswered')
+				await flush()
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			{ groupsAskedAt: null },
+		))
+
+	it("does not ask when less than the hold's bound is left before the run's deadline, says so, and records no attempt, so the next run asks", () =>
+		inAccount(
+			'groups-no-time',
+			async (h) => {
+				const lines = captureLogs()
+				h.account.sync.timing = { ...SYNC_TIMING, quietWithoutFlagMs: 2 * SYNC_TIMING.deadlineMs } // the flag comes late
+				const { run } = await startRun(h)
+				await openQueue(h)
+				await settle(SYNC_TIMING.deadlineMs - GROUP_QUERY.holdMs + 1_000)
+				h.wa.last.queueSent()
+				await settle(GROUP_QUERY.holdMs)
+				expect(await run).toMatchObject({ ok: true, result: { groupFetch: { why: 'first', result: 'late', ms: 0 } } })
+				expect(h.wa.last.calls).not.toContain('groups')
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ groupFetch: { why: 'first', result: 'late' } })
+				expect(lastOf(h)).toBeNull()
+				await flush()
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			{ groupsAskedAt: null },

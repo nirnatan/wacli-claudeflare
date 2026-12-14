@@ -13,8 +13,13 @@ export type GroupFetchWhy = 'first' | 'stale' | 'unanswered' | 'incomplete'
 
 type Retry = Extract<GroupFetchWhy, 'unanswered' | 'incomplete'>
 
-/** How the query ended. `timeout` is Baileys' own at the run's deadline; `cut` is a run that ended with it still in flight. */
-export type GroupFetchResult = 'ok' | 'failed' | 'timeout' | 'cut'
+/**
+ * How the query ended. `failed` is a refusal or a send that failed, whatever its code; `timeout` is Baileys' own at the run's deadline; `cut` is a
+ * run that ended with it still in flight; `late` is a query never sent, because the flag came with less than `holdMs` left before the deadline.
+ */
+export type GroupFetchResult = 'ok' | 'failed' | 'timeout' | 'cut' | 'late'
+
+export type AskedResult = Exclude<GroupFetchResult, 'late'>
 
 /** What a run says about its group query on the `sync` line and in its result: closed fields, no group, name or member. */
 export interface GroupFetchReport {
@@ -47,7 +52,7 @@ export class GroupFetchStore {
 	}
 
 	/** One row for an attempt. After an answer it reads the chats once: a group still incomplete is asked about once more, unless this answer was that ask. */
-	record(askedAt: number, { why, result }: Pick<GroupFetchReport, 'why' | 'result'>): void {
+	record(askedAt: number, { why, result }: { why: GroupFetchWhy; result: AskedResult }): void {
 		const retry: Retry | null = result !== 'ok' ? 'unanswered' : why !== 'incomplete' && hasIncompleteGroup(this.#sql) ? 'incomplete' : null
 		this.#sql.run('INSERT INTO group_query (id, asked_at, retry) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET asked_at = excluded.asked_at, retry = excluded.retry', askedAt, retry)
 	}

@@ -215,6 +215,7 @@ export class Intake implements SocketHooks {
 			if (!timedOut(err)) throw err
 		} finally {
 			this.#query = undefined
+			if (answer === undefined) this.#socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
 		}
 		if (answer === undefined) return null
 		const groups = getBinaryNodeChildren(getBinaryNodeChild(answer, 'groups'), 'group').map((group) => extractGroupMetadata({ tag: 'result', attrs: {}, content: [group] }))

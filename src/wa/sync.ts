@@ -6,7 +6,7 @@ import type { RowsBudget } from './budget'
 import type { ConnectionEnded, SocketContext } from './connection'
 import { describeError } from './errors'
 import { GROUP_QUERY } from './group-fetch'
-import type { GroupFetchReport, GroupFetchStore, GroupFetchWhy } from './group-fetch'
+import type { AskedResult, GroupFetchReport, GroupFetchStore, GroupFetchWhy } from './group-fetch'
 import { EMPTY_COUNTERS, Intake } from './intake'
 import type { DrainReport, SyncCounters } from './intake'
 import type { Session } from './session'
@@ -70,8 +70,11 @@ export interface SyncDeps {
 	budget: RowsBudget
 }
 
-/** The group query of a run: in flight, or settled with what the run reports. */
-type GroupQuery = { readonly state: 'pending'; readonly why: GroupFetchWhy; readonly startedAt: number } | { readonly state: 'settled'; readonly startedAt: number; readonly report: GroupFetchReport }
+/** The group query of a run: in flight, settled with what the run reports, or not asked for want of time. */
+type GroupQuery =
+	| { readonly state: 'pending'; readonly why: GroupFetchWhy; readonly startedAt: number }
+	| { readonly state: 'settled'; readonly startedAt: number; readonly report: GroupFetchReport & { result: AskedResult } }
+	| { readonly state: 'notAsked'; readonly report: GroupFetchReport & { result: 'late' } }
 
 /** The whole state of a run. Only an open run has a socket, and so an intake and a timer. */
 type Stage = { phase: 'connecting' } | { phase: OpenPhase; intake: Intake; timer: ReturnType<typeof setTimeout> | undefined } | { phase: 'done' }
@@ -342,17 +345,23 @@ export class SyncRunner implements SyncPort {
 	/**
 	 * Once the queue was sent (so what it held about a group is stored first), asks WhatsApp for every group the account is in when `GroupFetchStore`
 	 * says so. The run holds open for the answer up to `GROUP_QUERY.holdMs`; the query itself may run to the run's deadline, and never fails the run.
+	 * With less than the hold left it does not ask: Baileys reads a timeout of 0 as none, and the run would end with the query in flight.
 	 */
 	#askGroups(run: Active, intake: Intake, now: number): void {
 		const why = this.#deps.groups.due(now)
 		if (why === null) return
+		const leftMs = run.startedAt + this.timing.deadlineMs - now
+		if (leftMs < GROUP_QUERY.holdMs) {
+			run.groups = { state: 'notAsked', report: { why, result: 'late', ms: 0 } }
+			return
+		}
 		run.groups = { state: 'pending', why, startedAt: now }
 		run.holds.push({ name: 'groups', startedAt: now, boundMs: GROUP_QUERY.holdMs })
-		void this.#fetchGroups(run, intake, why, now)
+		void this.#fetchGroups(run, intake, why, now, leftMs)
 	}
 
-	async #fetchGroups(run: Active, intake: Intake, why: GroupFetchWhy, startedAt: number): Promise<void> {
-		const answer = await intake.fetchGroups(run.startedAt + this.timing.deadlineMs - startedAt).then(
+	async #fetchGroups(run: Active, intake: Intake, why: GroupFetchWhy, startedAt: number, timeoutMs: number): Promise<void> {
+		const answer = await intake.fetchGroups(timeoutMs).then(
 			(count) => (count === null ? { result: 'timeout' as const } : { result: 'ok' as const, count }),
 			() => ({ result: 'failed' as const }), // a refusal or a closed socket
 		)
@@ -366,7 +375,8 @@ export class SyncRunner implements SyncPort {
 	#settleGroups(run: Active, now: number): GroupFetchReport | undefined {
 		const query = run.groups
 		if (!query) return undefined
-		const report: GroupFetchReport = query.state === 'settled' ? query.report : { why: query.why, result: 'cut', ms: now - query.startedAt }
+		if (query.state === 'notAsked') return query.report // no attempt, so the next run asks
+		const report = query.state === 'settled' ? query.report : { why: query.why, result: 'cut' as const, ms: now - query.startedAt }
 		try {
 			this.#deps.groups.record(query.startedAt, report)
 		} catch {} // the run's own write of `sync_state` reports the database; an unrecorded attempt is asked again
