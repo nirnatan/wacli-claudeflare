@@ -28,6 +28,12 @@ const kept = (reactions: readonly proto.IReaction[]): proto.IReaction[] =>
 /** The message's own time. The buffer gives a message the time of a receipt or an edit merged into it, so the time noted when it was emitted wins. */
 const sentAt = (run: Run, message: WAMessage): EpochMs => waTimestampMs(run.options.emitted.get(message?.key?.id ?? '')?.sentAt || message?.messageTimestamp, run.options.receivedAt) // `?.`: a malformed history entry must reach its own item, which counts it
 
+/** The newest edit's time. The buffer gives an edit the time of a receipt merged after it, so the edit times noted when emitted win. */
+const editedAt = (item: Item, id: string, merged: WAMessage['messageTimestamp']): EpochMs => waTimestampMs(item.run.options.emitted.get(id)?.editedAt || merged, item.now)
+
+/** The highest status emitted for a message. The buffer keeps the last status merged, so READ then DELIVERY_ACK in one flush would read DELIVERY_ACK. */
+const statusOf = (item: Item, id: string, merged: MessageStatus | null | undefined): MessageStatus | null => highest(merged, item.run.options.emitted.get(id)?.status)
+
 const isOurs = (item: Item, receipt: proto.IUserReceipt): boolean => item.run.me.has(jidNormalizedUser(receipt.userJid ?? undefined)) // one of our own devices, not a member of the group
 
 const idOf = (key: WAMessageKey): string => {
@@ -44,9 +50,9 @@ export const storeMessage = (item: Item, message: WAMessage, source: MessageSour
 	const fromMe = Boolean(key.fromMe)
 	const described = describeContent(message.message)
 	const ts = sentAt(item.run, message)
-	const editedAt = message.message?.editedMessage ? waTimestampMs(item.run.options.emitted.get(id)?.editedAt || message.messageTimestamp, item.now) : null // an edit the buffer merged into its message
+	const top = statusOf(item, id, message.status)
 	const receipts = (message.userReceipt ?? []).filter((r) => !isOurs(item, r)) // our own devices' receipts say nothing about a message we sent
-	const status = fromMe ? highest(message.status, ...receipts.map(statusOfReceipt)) : isRead(message.status) ? Status.READ : null // others' messages carry only READ
+	const status = fromMe ? highest(top, ...receipts.map(statusOfReceipt)) : isRead(top) ? Status.READ : null // others' messages carry only READ
 	const row: NewMessage = {
 		chatId: chat.id,
 		waId: id,
@@ -55,7 +61,7 @@ export const storeMessage = (item: Item, message: WAMessage, source: MessageSour
 		ts,
 		...described,
 		status,
-		editedAt,
+		editedAt: message.message?.editedMessage ? editedAt(item, id, message.messageTimestamp) : null, // an edit the buffer merged into its message
 		source,
 		raw: encodeRaw(message),
 	}
@@ -85,15 +91,16 @@ const applyStatus = (item: Item, { chat, stored }: { chat: ChatRow; stored: Mess
 }
 
 export const updateMessage = (item: Item, { key, update }: WAMessageUpdate): Outcome => {
-	const { status, message } = update
+	const { message } = update
+	const status = update.status === null || update.status === undefined ? null : statusOf(item, idOf(key), update.status)
 	const revoked = update.messageStubType === WAMessageStubType.REVOKE
-	if (!revoked && !message?.editedMessage && (status === null || status === undefined)) return 'skipped'
+	if (!revoked && !message?.editedMessage && status === null) return 'skipped'
 	const found = target(item, key)
 	if (!found) return 'unmatched'
 	const { chat, stored } = found
 	if (revoked) revokeMessage(item.sql, chat.id, stored.waId, item.now as EpochMs)
-	if (message?.editedMessage) editMessage(item.sql, chat.id, stored.waId, { text: describeContent(message.editedMessage.message).text, editedAt: waTimestampMs(update.messageTimestamp, item.now) })
-	return status === null || status === undefined ? 'done' : applyStatus(item, found, status)
+	if (message?.editedMessage) editMessage(item.sql, chat.id, stored.waId, { text: describeContent(message.editedMessage.message).text, editedAt: editedAt(item, stored.waId, update.messageTimestamp) })
+	return status === null ? 'done' : applyStatus(item, found, status)
 }
 
 export const receipt = (item: Item, { key, receipt: userReceipt }: MessageUserReceiptUpdate): Outcome => {

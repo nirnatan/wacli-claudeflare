@@ -20,22 +20,23 @@ const tapped = () => {
 }
 
 describe('tapEmitted', () => {
-	it('notes a message\'s own time before the buffer gives it a receipt\'s, the newest edit, and whether it came live', () => {
+	it('notes a message\'s own time before the buffer gives it a receipt\'s, the newest edit, the highest status, and whether it came live', () => {
 		const { ev, emitted, maps } = tapped()
 		ev.buffer()
 		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [message('H', 1), { key: {} }], isLatest: true })
 		ev.emit('messages.upsert', { type: 'notify', messages: [message('H', 9)] })
 		ev.emit('messages.update', [edit('H', 30), edit('H', 20), { key: { remoteJid: '15550001111@s.whatsapp.net', id: 'H' }, update: { status: proto.WebMessageInfo.Status.READ, messageTimestamp: T0 + 40 } }])
+		ev.emit('messages.update', [{ key: { remoteJid: '15550001111@s.whatsapp.net', id: 'H' }, update: { status: proto.WebMessageInfo.Status.DELIVERY_ACK, messageTimestamp: T0 + 41 } }])
 		ev.flush()
-		expect(emitted.get('H')).toEqual({ sentAt: T0 + 1, editedAt: T0 + 30, live: true })
+		expect(emitted.get('H')).toEqual({ sentAt: T0 + 1, editedAt: T0 + 30, status: proto.WebMessageInfo.Status.READ, live: true })
 		expect(emitted.size).toBe(1)
-		expect(maps[0]?.['messaging-history.set']?.messages[0]?.messageTimestamp).toBe(T0 + 40) // what the buffer made of it
+		expect(maps[0]?.['messaging-history.set']?.messages[0]?.messageTimestamp).toBe(T0 + 41) // what the buffer made of it
 	})
 
 	it('notes a message the buffer is not holding, which goes straight through', () => {
 		const { ev, emitted, maps } = tapped()
 		ev.emit('messages.upsert', { type: 'notify', messages: [message('D', 3)] })
-		expect(emitted.get('D')).toEqual({ sentAt: T0 + 3, editedAt: 0, live: true })
+		expect(emitted.get('D')).toEqual({ sentAt: T0 + 3, editedAt: 0, status: null, live: true })
 		expect(maps).toHaveLength(1)
 	})
 
