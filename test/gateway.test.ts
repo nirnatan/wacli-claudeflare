@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import gateway from '../src/gateway'
-import { installBufferShim } from '../src/wa/buffer-shim'
+import { proto } from 'baileys'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, captureLogs, later, useFake } from './helpers'
 import { signIn } from './ui-helpers'
@@ -112,24 +112,22 @@ describe('/internal/handshake', () => {
 			waVersion: [2, 3000, 1],
 			ms: expect.any(Number),
 			pairingKey: { ok: true, ms: expect.any(Number), capped: true },
-			protobufLongString: { ok: false, error: expect.stringContaining('The value of "length" is out of range') }, // the test pool has the bug; the status does not depend on it
+			protobufLongString: { ok: true }, // the account installs the buffer shim, so the probe passes in the pool as it does on the edge
 		})
 		expect(wa.last.closed).toBe(true)
 	})
 
-	it('reports the protobuf probe passing on a runtime that encodes long strings, and logs it at ok', async () => {
-		const restore = installBufferShim() // stands in for an edge without workerd's bug
-		try {
-			const wa = new FakeWhatsApp()
-			await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
-			const lines = captureLogs()
-			const res = await api('/internal/handshake')
-			expect(res.status).toBe(200)
-			expect(await res.json()).toMatchObject({ ok: true, pairingKey: { ok: true }, protobufLongString: { ok: true } })
-			expect(lines.at(-1)).toEqual({ kind: 'protobuf', account: 'default', outcome: 'ok' })
-		} finally {
-			restore()
-		}
+	it('reports the protobuf probe failing, and logs it at error, when the runtime cannot encode a long string', async () => {
+		vi.spyOn(proto.WebMessageInfo, 'encode').mockImplementation(() => {
+			throw new RangeError('The value of "length" is out of range')
+		})
+		const wa = new FakeWhatsApp()
+		await useFake('default', wa, (socket) => later(() => socket.offerQr('ref-1')))
+		const lines = captureLogs()
+		const res = await api('/internal/handshake')
+		expect(res.status).toBe(200) // the probe is a report, not a gate
+		expect(await res.json()).toMatchObject({ ok: true, protobufLongString: { ok: false, error: expect.stringContaining('out of range') } })
+		expect(lines.at(-1)).toMatchObject({ kind: 'protobuf', account: 'default', outcome: 'error' })
 	})
 
 	it('answers 502 with the failing stage when the handshake fails', async () => {

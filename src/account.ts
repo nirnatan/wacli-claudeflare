@@ -12,6 +12,7 @@ import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
 import { AuthStore } from './wa/auth-store'
+import { installBufferShim } from './wa/buffer-shim'
 import { describeError, SessionError } from './wa/errors'
 import { checkPairingKey } from './wa/pairing-key-check'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
@@ -34,6 +35,7 @@ export class Account extends DurableObject<Env> implements CommandContext {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
+		installBufferShim() // before anything can encode a protobuf: ingest's `raw`, and Baileys' own messages. The edge has workerd's bug (probe, 2026-12-14)
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)

@@ -33,11 +33,12 @@ describe('the runtime', () => {
 })
 
 describe('an account object', () => {
-	it('does not install the shim: where it goes waits for the edge\'s answer to the handshake probe', async () => {
+	it('installs the shim before anything can encode, so a long string encodes in the pool as it does on the edge', async () => {
 		removeShim()
-		await runInDurableObject(env.ACCOUNT.getByName(`shim-${crypto.randomUUID()}`), () => {})
-		expect(runtimePrototype.utf8Write).toBe(RUNTIME_UTF8_WRITE)
 		expect(() => encode(message(300))).toThrow('The value of "length" is out of range')
+		await runInDurableObject(env.ACCOUNT.getByName(`shim-${crypto.randomUUID()}`), () => {})
+		expect(runtimePrototype.utf8Write).not.toBe(RUNTIME_UTF8_WRITE)
+		expect(proto.WebMessageInfo.decode(encode(message(300))).message?.conversation).toBe('h'.repeat(300))
 	})
 })
 
