@@ -520,7 +520,7 @@ describe('what is never logged', () => {
 			wa.last.accept(JID)
 			wa.last.close(DisconnectReason.restartRequired)
 		})
-		await vi.waitFor(async () => expect(await (await getStatus(account)).json()).toMatchObject({ state: { kind: 'paired' } }))
+		await vi.waitFor(async () => expect(await (await getStatus(account)).json()).toMatchObject({ state: { kind: 'paired' } }), { timeout: 10_000 }) // one status request took up to 640 ms beside the other test files, and the default gives the whole wait 1 s
 
 		expect(lines.map((line) => line.kind)).toEqual(expect.arrayContaining(['command', 'connect', 'pairing']))
 		expectNoSecret(lines)

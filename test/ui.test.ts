@@ -356,7 +356,7 @@ describe('QR pairing before WhatsApp offers a code', () => {
 		await useFake(name, new FakeWhatsApp())
 		const cookie = await signIn()
 		const started = post(`/ui/accounts/${name}/start`, cookie, { method: 'qr' })
-		await vi.waitFor(async () => expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Pairing`))
+		await vi.waitFor(async () => expect((await readPage(await ui(`/ui/accounts/${name}`, { cookie }))).title).toBe(`${name}: Pairing`), { timeout: 10_000 }) // one request can take most of the default 1 s beside the other test files
 		const waiting = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
 		expect(waiting.refreshes).toBe(true)
 		expect(waiting.text).toContain('Waiting for WhatsApp to offer a QR code.')
@@ -379,7 +379,7 @@ describe('pairing by code', () => {
 		const cookie = await signIn()
 		const started = post(`/ui/accounts/${name}/start`, cookie, { method: 'code', phone: '+972 50-123 4567' })
 
-		await vi.waitFor(async () => expect(await text(await ui(`/ui/accounts/${name}`, { cookie }))).toContain('being requested'))
+		await vi.waitFor(async () => expect(await text(await ui(`/ui/accounts/${name}`, { cookie }))).toContain('being requested'), { timeout: 10_000 })
 		const requesting = await readPage(await ui(`/ui/accounts/${name}`, { cookie }))
 		expect(requesting).toMatchObject({ title: `${name}: Pairing`, refreshes: true })
 		expect(requesting.forms).toContain(cancelForm(name))
