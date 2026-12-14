@@ -17,7 +17,7 @@ export const CY = '15550003333@s.whatsapp.net' // a chat with no message
 export const T = 1_765_584_000_000
 export const SYNCED_AT = T + 60_000
 export const iso = (ms: number): string => new Date(ms).toISOString()
-export const LONG_TEXT = `${'The trip needs a plan before anyone books. '.repeat(10)}Whoever finds the needle first wins. ${'Then we all go home and sleep well. '.repeat(10)}`
+export const LONG_TEXT = `${'The trip needs a plan before anyone books. '.repeat(40)}Whoever finds the needle first wins. ${'Then we all go home and sleep well. '.repeat(40)}` // an essay: longer than a list shows
 
 const LABELS = ['hello', 'reply', 'edited', 'revoked', 'photo', 'quoting', 'orphan', 'ghost', 'ping', 'who', 'drive', 'count', 'long'] as const
 type Label = (typeof LABELS)[number]

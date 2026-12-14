@@ -79,6 +79,7 @@ export interface MessageView {
 	from: Person
 	kind: MessageKind
 	text?: string // the text, or a media message's caption; absent for a revoked message and for media with no caption
+	isExcerpt?: true // the text is longer than a list shows and was cut, marked with an ellipsis at each cut end; messages.get has it whole
 	editedAt?: IsoTime // the text shown is an edit
 	revokedAt?: IsoTime // the sender deleted it for everyone; the text is gone
 	media?: MediaView
@@ -96,10 +97,8 @@ export interface MessageDetail extends MessageInChat {
 	media?: MediaDetail
 }
 
-/** A search hit. `text` is a short excerpt around the first word found when the message is long, and `isExcerpt` says so; `messages.get` has the whole text. */
-export interface SearchHit extends MessageInChat {
-	isExcerpt: boolean
-}
+/** A search hit: a long text is cut around the first word found rather than from its start. */
+export type SearchHit = MessageInChat
 
 export interface ContactView {
 	pn: string | null // phone-number JID

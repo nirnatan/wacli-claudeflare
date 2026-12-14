@@ -3,11 +3,13 @@ import { MAX_PAGE_SIZE, parseChatKey, parseMessageKey } from '../store/ids'
 import type { ChatId, MessageId } from '../store/types'
 import { CommandError } from './define'
 
-export const DEFAULT_LIMIT = 50
 const LIMIT_MESSAGE = `limit must be a whole number from 1 to ${MAX_PAGE_SIZE}`
 
 /** A page size, rejected outside its range rather than clamped, so a caller that asked for 500 learns it got 200. */
-export const limit = v.optional(v.pipe(v.number(LIMIT_MESSAGE), v.integer(LIMIT_MESSAGE), v.minValue(1, LIMIT_MESSAGE), v.maxValue(MAX_PAGE_SIZE, LIMIT_MESSAGE)), DEFAULT_LIMIT)
+const limitOf = (fallback: number) => v.optional(v.pipe(v.number(LIMIT_MESSAGE), v.integer(LIMIT_MESSAGE), v.minValue(1, LIMIT_MESSAGE), v.maxValue(MAX_PAGE_SIZE, LIMIT_MESSAGE)), fallback)
+
+export const limit = limitOf(50)
+export const messageLimit = limitOf(20) // a page of messages holds texts of up to 2,000 characters each
 
 export const cursor = v.optional(v.string('cursor must be a string'))
 

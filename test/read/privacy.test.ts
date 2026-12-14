@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../helpers'
-import { get, LONG_TEXT, post, seedReadAccount } from './fixture'
+import { get, post, seedReadAccount } from './fixture'
 import type { Seeded } from './fixture'
 
 const ACCOUNT = 'read-privacy'
@@ -43,11 +43,6 @@ describe('what a response carries', () => {
 		const body: unknown = await res.json()
 		expect(keysOf(body)).not.toContain('raw')
 		expect(JSON.stringify(body)).not.toContain('"0":7') // the seeded bytes of a raw payload
-	})
-
-	it('gives a conversation page its texts whole, where a search cuts them to an excerpt', async () => {
-		const listed = await (await get(ACCOUNT, `/chats/${k.group}/messages`)).json<{ items: { id: string; text: string }[] }>()
-		expect(listed.items.find((m) => m.id === k.m.long)?.text).toBe(LONG_TEXT) // a conversation page is the conversation: whole texts
 	})
 
 	it.each(failures())('does not quote the input in an error for %s', async (_name, call) => {

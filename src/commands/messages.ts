@@ -4,14 +4,14 @@ import type { MessagesGetResult, MessagesListResult, MessagesSearchResult } from
 import { getChat } from '../store/chats'
 import { messageCursor, searchCursor } from '../store/ids'
 import { getMessage } from '../store/messages'
-import { chatIdOf, cursor, idText, limit, messageIdOf, notFound, positionOf } from './params'
+import { chatIdOf, cursor, idText, messageIdOf, messageLimit, notFound, positionOf } from './params'
 import { defineRead } from './read'
 
 export const MAX_QUERY_LENGTH = 1_000 // characters; a search reads at most 32 words
 
 export const messageCommands = {
 	'messages.list': defineRead({
-		params: v.object({ chat: idText('chat'), cursor, limit }),
+		params: v.object({ chat: idText('chat'), cursor, limit: messageLimit }),
 		run: ({ sql }, params): MessagesListResult => messagePage(sql, getChat(sql, chatIdOf(params.chat)) ?? notFound('chat'), positionOf(params.cursor, messageCursor.decode), params.limit),
 	}),
 	// The words are message content and can be a phone number, so they come in a body, never in a URL (decision 13).
@@ -20,7 +20,7 @@ export const messageCommands = {
 			query: v.pipe(v.string('query must be a string'), v.minLength(1, 'query must not be empty'), v.maxLength(MAX_QUERY_LENGTH, `query must be at most ${MAX_QUERY_LENGTH} characters`)),
 			chat: v.optional(idText('chat')),
 			cursor,
-			limit,
+			limit: messageLimit,
 		}),
 		run: ({ sql }, params): MessagesSearchResult => {
 			const chatId = params.chat === undefined ? null : (getChat(sql, chatIdOf(params.chat)) ?? notFound('chat')).id

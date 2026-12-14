@@ -87,6 +87,14 @@ describe('rows read on 100,000 messages', () => {
 			expect(fifty.read - one.read).toBeLessThanOrEqual(110) // 49 more messages, and the senders and quotes they add: not a lookup for every message
 		}))
 
+	it('pages 20 messages and 20 hits when no limit is given, and 50 chats and contacts', () =>
+		inObject(async (sql) => {
+			expect((await measure(sql, 'messages.list', { chat: chatKey(group) })).returned).toBe(20)
+			expect((await measure(sql, 'messages.search', { query: 'needle' })).returned).toBe(20)
+			expect((await measure(sql, 'chats.list', {})).returned).toBe(50)
+			expect((await measure(sql, 'contacts.list', {})).returned).toBe(50)
+		}))
+
 	it('takes under 50 ms for a page of messages, the mark PR 8 sets for the live check', () =>
 		inObject(async (sql) => {
 			const start = performance.now()

@@ -14,8 +14,7 @@ import type { NameOf } from './names'
 import type { ChatView, MediaDetail, MessageDetail, MessageView, Person, QuotedView, ReactionView, SearchHit } from './types'
 
 export const QUOTE_LENGTH = 300 // characters of a quoted message's text
-export const EXCERPT_LENGTH = 300 // characters of a search hit's text; a longer text is cut around the first word found
-const EXCERPT_LEAD = 80 // characters kept before that word
+export const TEXT_BOUND = 2_000 // characters of a text in a list or a search: about 300 words, so only an essay is cut; messages.get has the whole text
 
 const isHighSurrogate = (text: string, at: number): boolean => {
 	const unit = text.charCodeAt(at)
@@ -31,14 +30,25 @@ const cut = (text: string, start: number, end: number): string => {
 
 export const clip = (text: string, length: number): string => (text.length <= length ? text : `${cut(text, 0, length)}…`)
 
-/** A text of at most `EXCERPT_LENGTH` characters whole; a longer one cut to that length, starting just before the first of the words it holds, and marked with an ellipsis at each cut end. */
-export function excerptOf(text: string | null, words: readonly string[]): { text?: string; isExcerpt: boolean } {
-	if (text === null) return { isExcerpt: false }
-	if (text.length <= EXCERPT_LENGTH) return { text, isExcerpt: false }
+/** Where the first of the words sits in the text, as the middle of that word; null when none is found. */
+function middleOfFirst(text: string, words: readonly string[]): number | null {
 	const lower = text.toLowerCase()
-	const found = lower.length === text.length ? words.flatMap((word) => lower.indexOf(word.toLowerCase())).filter((at) => at >= 0) : [] // indices only line up when lowercasing kept the length
-	const start = found.length === 0 ? 0 : Math.max(Math.min(...found) - EXCERPT_LEAD, 0)
-	const end = Math.min(start + EXCERPT_LENGTH, text.length)
+	if (lower.length !== text.length) return null // the positions only line up when lowercasing kept the length
+	const found = words.map((word) => ({ at: lower.indexOf(word.toLowerCase()), length: word.length })).filter(({ at }) => at >= 0)
+	const first = found.sort((a, b) => a.at - b.at)[0]
+	return first ? first.at + Math.floor(first.length / 2) : null
+}
+
+/**
+ * The one rule for a text in a list: whole up to `TEXT_BOUND` characters; a longer one cut to that bound, from its start in a list and
+ * centred on the first word found in a search, with an ellipsis at each cut end and `isExcerpt` set.
+ */
+export function cutText(text: string | null, words: readonly string[] | null): { text?: string; isExcerpt?: true } {
+	if (text === null) return {}
+	if (text.length <= TEXT_BOUND) return { text }
+	const middle = words === null ? null : middleOfFirst(text, words)
+	const start = middle === null ? 0 : Math.min(Math.max(middle - TEXT_BOUND / 2, 0), text.length - TEXT_BOUND)
+	const end = start + TEXT_BOUND
 	return { text: `${start > 0 ? '…' : ''}${cut(text, start, end)}${end < text.length ? '…' : ''}`, isExcerpt: true }
 }
 
@@ -110,41 +120,44 @@ function quotedView(row: MessageRow, resolved: Resolved): QuotedView | undefined
 	return target ? { id: messageKey(target.id), text: target.text === null ? undefined : clip(target.text, QUOTE_LENGTH), from: personOf(target, resolved) } : { id: null }
 }
 
-const messageView = (row: MessageRow, resolved: Resolved, detail = false): MessageDetail => ({
+/** A list cuts a long text from its start, a search around the words it found; `messages.get` keeps the text whole and adds what a list leaves out. */
+type Shape = { kind: 'list' } | { kind: 'search'; words: readonly string[] } | { kind: 'detail' }
+
+const messageView = (row: MessageRow, resolved: Resolved, shape: Shape): MessageDetail => ({
 	id: messageKey(row.id),
 	chat: chatKey(row.chatId),
 	time: isoTime(row.ts),
 	from: personOf(row, resolved),
 	kind: row.kind,
-	text: given(row.text),
+	...(shape.kind === 'detail' ? { text: given(row.text) } : cutText(row.text, shape.kind === 'search' ? shape.words : null)),
 	editedAt: given(isoTimeOrNull(row.editedAt)),
 	revokedAt: given(isoTimeOrNull(row.revokedAt)),
-	media: mediaOf(row, detail),
+	media: mediaOf(row, shape.kind === 'detail'),
 	quoted: quotedView(row, resolved),
 	reactions: reactionsOf(row, resolved),
 })
 
 /** A message away from its chat's page: it says which chat it is in. */
-function inChat(row: MessageRow, resolved: Resolved, detail = false): MessageDetail {
+function inChat(row: MessageRow, resolved: Resolved, shape: Shape): MessageDetail {
 	const chat = resolved.chats.get(row.chatId)
-	return { ...messageView(row, resolved, detail), chatName: chat ? given(chatNameOf(chat, resolved.names)) : undefined }
+	return { ...messageView(row, resolved, shape), chatName: chat ? given(chatNameOf(chat, resolved.names)) : undefined }
 }
 
 const resolveInChats = (sql: Sql, rows: readonly MessageRow[]): Resolved => resolve(sql, rows, getChats(sql, [...new Set(rows.map((row) => row.chatId))]))
 
-export const messageDetail = (sql: Sql, row: MessageRow): MessageDetail => inChat(row, resolveInChats(sql, [row]), true)
+export const messageDetail = (sql: Sql, row: MessageRow): MessageDetail => inChat(row, resolveInChats(sql, [row]), { kind: 'detail' })
 
 /** A chat's page of messages, newest first, with the chat itself named by the same contact lookup. */
 export function messagePage(sql: Sql, chat: ChatRow, after: MessageId | null, limit: number): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
 	const page = listMessages(sql, { chatId: chat.id, after, limit })
 	const resolved = resolve(sql, page.items, [chat])
-	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => messageView(row, resolved)), nextCursor: page.nextCursor }
+	return { chat: chatView(chat, resolved.names), items: page.items.map((row) => messageView(row, resolved, { kind: 'list' })), nextCursor: page.nextCursor }
 }
 
-/** Hits whose text is cut to an excerpt around the first of the query's words when it is long. */
+/** Hits whose long text is cut around the first of the query's words. */
 export function searchPage(sql: Sql, request: SearchRequest): { items: SearchHit[]; nextCursor: string | null } {
 	const page = searchMessages(sql, request)
 	const resolved = resolveInChats(sql, page.items)
-	const words = wordsOf(request.query)
-	return { items: page.items.map((row) => ({ ...inChat(row, resolved), ...excerptOf(row.text, words) })), nextCursor: page.nextCursor }
+	const shape: Shape = { kind: 'search', words: wordsOf(request.query) }
+	return { items: page.items.map((row) => inChat(row, resolved, shape)), nextCursor: page.nextCursor }
 }

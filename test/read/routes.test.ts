@@ -5,6 +5,7 @@ import { Sql } from '../../src/db/sql'
 import { ensureChat, updateChat } from '../../src/store/chats'
 import { upsertContact } from '../../src/store/contacts'
 import { insertMessage } from '../../src/store/messages'
+import { TEXT_BOUND } from '../../src/read/messages'
 import { parseChatKey } from '../../src/store/ids'
 import type { ChatId, EpochMs } from '../../src/store/types'
 import { ANN, ANN_LID, BOB, GROUP } from '../fixtures/events'
@@ -239,6 +240,13 @@ describe('GET /chats/:chat/messages', () => {
 		])
 	})
 
+	it('cuts an essay from its start, flags it, and keeps every ordinary text whole', async () => {
+		const body = await json(await get(ACCOUNT, `/chats/${k.group}/messages`))
+		const long = body.items.find((m: { id: string }) => m.id === k.m.long)
+		expect(long).toMatchObject({ text: `${LONG_TEXT.slice(0, TEXT_BOUND)}…`, isExcerpt: true })
+		expect(body.items.filter((m: { isExcerpt?: boolean }) => m.isExcerpt).map((m: { id: string }) => m.id)).toEqual([k.m.long])
+	})
+
 	it('names the senders of a group, and what a reply quotes', async () => {
 		const body = await json(await get(ACCOUNT, `/chats/${k.group}/messages`))
 		const bySender = Object.fromEntries(body.items.map((m: { id: string; from: unknown }) => [m.id, m.from]))
@@ -296,7 +304,8 @@ describe('POST /messages/search', () => {
 	it('finds messages newest first, each with its chat', async () => {
 		const body = await search({ query: 'picnic' })
 		expect(body.items.map((m: { id: string }) => m.id)).toEqual([k.m.quoting, k.m.reply, k.m.hello])
-		expect(body.items[1]).toMatchObject({ chat: k.ann, chatName: 'Ann Example', isExcerpt: false, from: { me: true }, text: 'sounds great, see you at the picnic' })
+		expect(body.items[1]).toMatchObject({ chat: k.ann, chatName: 'Ann Example', from: { me: true }, text: 'sounds great, see you at the picnic' })
+		expect(body.items[1]).not.toHaveProperty('isExcerpt')
 		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 	})
 
@@ -315,9 +324,10 @@ describe('POST /messages/search', () => {
 		const [hit] = (await search({ query: 'needle' })).items
 		expect(hit).toMatchObject({ id: k.m.long, isExcerpt: true, chatName: 'Trip planning', from: { name: 'Bob P' } })
 		expect(hit.text).toMatch(/^….*needle.*…$/s)
-		expect(hit.text.length).toBeLessThanOrEqual(302)
+		expect(hit.text.length).toBe(TEXT_BOUND + 2)
 		const whole = await json(await get(ACCOUNT, `/messages/${k.m.long}`))
 		expect(whole.item.text).toBe(LONG_TEXT)
+		expect(whole.item).not.toHaveProperty('isExcerpt')
 	})
 
 	it('reads words and never FTS5 syntax', async () => {
