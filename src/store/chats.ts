@@ -91,6 +91,13 @@ export const fillChatJids = (sql: Sql, mapping: { lid: string; pn: string }, now
 	return found ? fillAlt(sql, found, candidates, now) : null
 }
 
+/** The unread count a patch asks for, floored at 0; a count that is not a whole number is refused, since it would store as NULL or a fraction. */
+const unreadOf = (asked: ChatPatch['unreadCount'], stored: number): number | undefined => {
+	const count = typeof asked === 'function' ? asked(stored) : asked
+	if (count !== undefined && !Number.isSafeInteger(count)) throw new RangeError('an unread count is a whole number')
+	return count === undefined ? undefined : Math.max(count, 0)
+}
+
 const json = (value: GroupMeta | null): string | null => (value === null ? null : JSON.stringify(value))
 
 /** Writes only the columns that differ, so a repeat of the same update writes no rows. `lastMessageAt` only rises. */
@@ -100,7 +107,7 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 	const set = setClause([
 		['name', patch.name, current.name],
 		['last_message_at', patch.lastMessageAt !== undefined && patch.lastMessageAt > current.lastMessageAt ? patch.lastMessageAt : undefined, current.lastMessageAt],
-		['unread_count', patch.unreadCount, current.unreadCount],
+		['unread_count', unreadOf(patch.unreadCount, current.unreadCount), current.unreadCount],
 		['archived', patch.archived === undefined ? undefined : Number(patch.archived), Number(current.archived)],
 		['pinned_at', patch.pinnedAt, current.pinnedAt],
 		['muted_until', patch.mutedUntil, current.mutedUntil],
@@ -109,12 +116,6 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 	if (set === null) return current
 	sql.run(`UPDATE chats SET ${set.sql}, updated_at = ? WHERE id = ?`, ...set.args, now, id)
 	return getChat(sql, id) // RETURNING counted the same 3 rows read (measured)
-}
-
-/** Adds `delta` to the unread count, floored at 0, in one statement that reads nothing first. True when the count changed. */
-export const addUnread = (sql: Sql, id: ChatId, delta: number, now: number): boolean => {
-	if (!Number.isSafeInteger(delta)) throw new RangeError('an unread delta is a whole number')
-	return sql.run('UPDATE chats SET unread_count = max(unread_count + ?1, 0), updated_at = ?2 WHERE id = ?3 AND unread_count != max(unread_count + ?1, 0)', delta, now, id) > 0
 }
 
 export interface ChatListRequest {

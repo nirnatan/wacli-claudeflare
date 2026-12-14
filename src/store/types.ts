@@ -44,8 +44,11 @@ export interface ChatRow {
 	updatedAt: number
 }
 
-/** What a caller may change on a chat. `lastMessageAt` only ever rises; the rest are set as given. */
-export type ChatPatch = Partial<Pick<ChatRow, 'name' | 'lastMessageAt' | 'unreadCount' | 'archived' | 'pinnedAt' | 'mutedUntil' | 'groupMeta'>>
+/**
+ * What a caller may change on a chat. `lastMessageAt` only ever rises; the rest are set as given. `unreadCount` may be a function of the stored
+ * count, so a delta is one statement and no extra read, and a replay of the same delta is a caller's to prevent.
+ */
+export type ChatPatch = Partial<Pick<ChatRow, 'name' | 'lastMessageAt' | 'archived' | 'pinnedAt' | 'mutedUntil' | 'groupMeta'>> & { unreadCount?: number | ((stored: number) => number) }
 
 export interface MessageRow {
 	id: MessageId

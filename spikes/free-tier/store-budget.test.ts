@@ -2,7 +2,7 @@ import { it } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { Sql } from '../src/db/sql'
-import { addUnread, ensureChat, fillChatJids, listChats, updateChat } from '../src/store/chats'
+import { ensureChat, fillChatJids, listChats, updateChat } from '../src/store/chats'
 import { fillContactJids, upsertContact } from '../src/store/contacts'
 import { deleteChat, deleteChatMessages, deleteMessages, editMessage, insertMessage, listMessages, revokeMessage } from '../src/store/messages'
 import { ensureStoreSchema } from '../src/store/schema'
@@ -61,7 +61,7 @@ it('measures the store', async () => {
 		const other = ensureChat(sql, ['15550004444@s.whatsapp.net'], 1).row.id
 		for (let i = 0; i < 10; i++) insertMessage(sql, { chatId: other, waId: `D${i}`, fromMe: false, ts: ms(T + i * 1000), kind: 'text', text: `message ${i}`, source: 'live' })
 		m('delete a chat of 10 text messages', () => deleteChat(sql, other))
-		m('unread count by a delta', () => addUnread(sql, chat, 1, 5))
+		m('unread count by a delta', () => updateChat(sql, chat, { unreadCount: (n) => n + 1 }, 5))
 		ensureChat(sql, ['15550005555@s.whatsapp.net'], 1)
 		upsertContact(sql, { jids: ['15550005555@s.whatsapp.net'] }, 1)
 		m('lid-mapping fill, chat', () => fillChatJids(sql, { lid: '11223344556677@lid', pn: '15550005555@s.whatsapp.net' }, 6))

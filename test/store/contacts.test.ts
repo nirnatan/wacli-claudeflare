@@ -145,6 +145,29 @@ describe('the one identity rule', () => {
 		}))
 })
 
+describe('a search over two JIDs of one form', () => {
+	it('matches the second LID or phone number as findChat does, and a new row still takes the first of each', () =>
+		withStore((sql) => {
+			const stored = upsertContact(sql, { jids: [LID2, PN2] }, 1).row
+			const chat = ensureChat(sql, [LID2, PN2], 1).row
+			for (const jids of [[LID, LID2], [PN, PN2], [LID, PN, LID2], [PN, LID, PN2]]) {
+				expect(findContact(sql, jids)?.row.id).toBe(stored.id)
+				expect(findChat(sql, jids)?.row.id).toBe(chat.id) // the two searches agree
+			}
+			expect(upsertContact(sql, { jids: [LID, LID2], pushName: 'Ann' }, 2)).toMatchObject({ created: false, row: { id: stored.id, lid: LID2, pn: PN2, pushName: 'Ann' } })
+			expect(upsertContact(sql, { jids: [LID, PN], pushName: 'Bob' }, 3)).toMatchObject({ created: true, row: { lid: LID, pn: PN } })
+			expect(sql.all('SELECT count(*) AS n FROM contacts')).toEqual([{ n: 2 }])
+		}))
+
+	it('reports a split when the two forms of one kind belong to two rows, the first JID deciding', () =>
+		withStore((sql) => {
+			const a = upsertContact(sql, { jids: [LID] }, 1).row
+			const b = upsertContact(sql, { jids: [LID2] }, 1).row
+			expect(findContact(sql, [LID2, LID])).toMatchObject({ split: true, row: { id: b.id } })
+			expect(findContact(sql, [LID, LID2])).toMatchObject({ split: true, row: { id: a.id } })
+		}))
+})
+
 describe('listContacts', () => {
 	it('lists the oldest first and every contact once across pages, with more contacts than a page', () =>
 		withStore((sql) => {

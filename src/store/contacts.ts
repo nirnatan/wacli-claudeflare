@@ -1,4 +1,5 @@
 import { isLidUser, isPnUser } from 'baileys'
+import { inList } from '../db/sql'
 import type { Sql } from '../db/sql'
 import { normalizeJids } from './chats'
 import { contactCursor, pageSize, toPage } from './ids'
@@ -21,16 +22,20 @@ interface ContactSqlRow {
 
 const toContact = (row: ContactSqlRow): ContactRow => ({ ...row, id: row.id as ContactId })
 
-/** The JIDs in the caller's order, and the first of each form, as the `lid` and `pn` columns hold them. */
+/** The JIDs in the caller's order, split by form. A new row takes the first of each form; a search matches every one, as `findChat` does. */
 const formsOf = (jids: ContactInput['jids']) => {
 	const ordered = normalizeJids(jids)
-	return { ordered, lid: ordered.find((jid) => isLidUser(jid)) ?? null, pn: ordered.find((jid) => isPnUser(jid)) ?? null }
+	const lids = ordered.filter((jid) => isLidUser(jid))
+	const pns = ordered.filter((jid) => isPnUser(jid))
+	return { ordered, lids, pns, lid: lids[0] ?? null, pn: pns[0] ?? null }
 }
 
 type Found = { row: ContactRow; split: boolean }
 
-const find = (sql: Sql, { ordered, lid, pn }: ReturnType<typeof formsOf>): Found | null => {
-	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE lid = ? OR pn = ?`, lid, pn).map(toContact) // a null bind matches nothing
+const find = (sql: Sql, { ordered, lids, pns }: ReturnType<typeof formsOf>): Found | null => {
+	const byLid = inList('lid', lids)
+	const byPn = inList('pn', pns)
+	const rows = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE ${byLid.sql} OR ${byPn.sql}`, ...byLid.args, ...byPn.args).map(toContact)
 	const row = rowOfFirst(ordered, rows, (r, jid) => r.lid === jid || r.pn === jid)
 	return row ? { row, split: rows.length > 1 } : null
 }

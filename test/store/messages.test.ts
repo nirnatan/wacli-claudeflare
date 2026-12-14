@@ -137,7 +137,7 @@ describe('insertMessage', () => {
 		withStore((sql) => {
 			const chat = aChat(sql)
 			const seconds = proto.WebMessageInfo.fromObject({ messageTimestamp: '1765584000' }).messageTimestamp // a Long, as Baileys decodes it
-			const { id } = insertMessage(sql, { chatId: chat, waId: 'W', fromMe: false, ts: waTimestampMs(seconds, 5), kind: 'text', text: 'on time', source: 'live' })
+			const { id } = insertMessage(sql, { chatId: chat, waId: 'W', fromMe: false, ts: waTimestampMs(seconds, T), kind: 'text', text: 'on time', source: 'live' })
 			expect(id).toBe(1_765_584_000 * SECOND_SLOT)
 			expect(getMessage(sql, id)?.ts).toBe(T)
 		}))
