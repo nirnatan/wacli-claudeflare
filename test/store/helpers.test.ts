@@ -16,7 +16,7 @@ describe('expectIndexMatchesText', () => {
 		withStore((sql) => {
 			const chat = aChat(sql)
 			const { id } = insertMessage(sql, text(chat, 'A', 1000, 'one two'))
-			sql.fts("INSERT INTO messages_fts (messages_fts, rowid, text, chat_id) VALUES ('delete', ?, 'one two', ?)", id, String(chat))
+			sql.fts('DELETE FROM messages_fts WHERE rowid = ?', id)
 			expect(() => expectIndexMatchesText(sql)).toThrow('to deeply equal')
 		}))
 

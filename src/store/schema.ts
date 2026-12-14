@@ -43,8 +43,8 @@ const STATEMENTS = [
 	)`,
 	'CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat_id)',
 	`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-		text, chat_id, content='messages', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
-	)`, // chat_id is indexed as a word, so a search in one chat reads only that chat's matches
+		text, chat_id, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2'
+	)`, // chat_id is indexed as a word, so a search in one chat reads only that chat's matches; contentless, so an entry is deleted by rowid alone
 	`CREATE TABLE IF NOT EXISTS contacts (
 		id INTEGER PRIMARY KEY,
 		lid TEXT UNIQUE,

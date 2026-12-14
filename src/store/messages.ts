@@ -112,9 +112,9 @@ export interface MessageChange {
 	changed: boolean
 }
 
-/** Removes the FTS5 entries of the rows `where` picks by the values the index holds, which are the columns' own; call it before the rows change. */
+/** Removes the index entries of the rows `where` picks; it reads their ids, so it runs before they are deleted. */
 const unindex = (sql: Sql, where: string, ...bindings: SqlStorageValue[]): void =>
-	sql.fts(`INSERT INTO messages_fts (messages_fts, rowid, text, chat_id) SELECT 'delete', id, text, chat_id FROM messages WHERE ${where} AND text IS NOT NULL`, ...bindings)
+	sql.fts(`DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ${where} AND text IS NOT NULL)`, ...bindings)
 
 /** Replaces a message's text and moves its FTS5 entry. Null when the message is not stored. */
 export const editMessage = (sql: Sql, chatId: ChatId, waId: string, edit: { text: string | null; editedAt: number }): MessageChange | null => {

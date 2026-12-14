@@ -41,8 +41,9 @@ export const text = (chatId: ChatId, waId: string, ts: number, body: string | nu
 
 const terms = (body: string): string[] => body.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean) // what unicode61 with remove_diacritics makes of a text
 
-/** Throws unless the FTS5 index holds exactly the words of every message's `text` and its chat's id, one entry per word and message, and nothing else. */
+/** Throws unless FTS5's integrity check passes and the index holds exactly the words of every message's `text` and its chat's id, and nothing else. */
 export const expectIndexMatchesText = (sql: Sql): void => {
+	sql.run("INSERT INTO messages_fts (messages_fts, rank) VALUES ('integrity-check', 1)")
 	sql.run("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_vocab USING fts5vocab('messages_fts', 'instance')")
 	const expected = sql
 		.all<{ id: number; chatId: number; text: string | null }>('SELECT id, chat_id AS chatId, text FROM messages WHERE text IS NOT NULL')
