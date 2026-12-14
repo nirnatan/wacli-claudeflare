@@ -69,8 +69,8 @@ export const upsertGroup = (item: Item, group: GroupMetadata): Outcome => {
 	return 'done'
 }
 
-/** A `groups.update` that carries the subject and the participants is the whole group, as `groupFetchAllParticipating` emits it; a notification's carries one or the other. */
-const isWhole = (group: Partial<GroupMetadata>): group is GroupMetadata => group.id !== undefined && group.subject !== undefined && group.participants !== undefined
+/** A `groups.update` with the subject and the participants is the whole group, as the sync's group query emits it. */
+const isWhole = (group: Partial<GroupMetadata>): group is GroupMetadata => group.id !== undefined && group.subject !== undefined && group.participants !== undefined // rests on Baileys sending member changes as `group-participants.update`: a subject notification never carries participants
 
 const merged = (group: Partial<GroupMetadata>, meta: GroupMeta): GroupMeta => ({
 	subject: group.subject ?? meta.subject,
@@ -80,10 +80,7 @@ const merged = (group: Partial<GroupMetadata>, meta: GroupMeta): GroupMeta => ({
 	participants: group.participants ? group.participants.map(participantOf) : meta.participants,
 })
 
-/**
- * `groups.update` carries only what changed. Without a stored description of the group it sets only the name, since a half description would claim
- * no participants; a whole group (a fetch of every group the account is in) sets the description too, and an unknown chat is not created by it.
- */
+/** Without stored details a partial update sets only the name, since half the details would claim no participants. An unknown chat is not created. */
 export const updateGroup = (item: Item, group: Partial<GroupMetadata>): Outcome => {
 	const row = item.find([chatId(group)])
 	if (row === null) return 'unknownChat'
