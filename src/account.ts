@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Sql } from './db/sql'
+import { ensureStoreSchema } from './store/schema'
 import { CommandError } from './commands/define'
 import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
@@ -33,7 +34,9 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		super(ctx, env)
 		this.mode = readServiceMode(env).mode
 		this.#account = ctx.id.name ?? 'unnamed'
-		this.session = new Session(new AuthStore(new Sql(ctx.storage)), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
+		const sql = new Sql(ctx.storage)
+		ensureStoreSchema(sql)
+		this.session = new Session(new AuthStore(sql), (auth, signal) => this.createSocket(auth, signal), sessionLog(this.#account))
 	}
 
 	async handshake(): Promise<HandshakeReport> {

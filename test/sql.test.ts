@@ -93,6 +93,13 @@ describe('Sql', () => {
 			expect(FTS_ALLOWANCE).toBe(2)
 		}))
 
+	it('charges the allowance for every entry a bulk FTS5 write makes', () =>
+		withCounted((sql) => {
+			sql.run('CREATE VIRTUAL TABLE f USING fts5(text)')
+			sql.fts('INSERT INTO f (rowid, text) SELECT value, ? FROM json_each(?)', 'hello', JSON.stringify([1, 2, 3, 4]))
+			expect(sql.counts.ftsAllowance).toBe(4 * FTS_ALLOWANCE)
+		}))
+
 	it('rolls a transaction back when the body throws, and returns what the body returns', () =>
 		withCounted((sql) => {
 			sql.run('CREATE TABLE t (id INTEGER PRIMARY KEY)')

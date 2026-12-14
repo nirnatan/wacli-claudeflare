@@ -47,10 +47,9 @@ export class Sql {
 		return this.#written - before
 	}
 
-	/** A write to an FTS5 table, charged the shadow-row allowance. */
+	/** A write to an FTS5 table, charged the shadow-row allowance for each index entry it wrote (a bulk `INSERT … SELECT` writes many). */
 	fts(query: string, ...bindings: SqlStorageValue[]): void {
-		this.run(query, ...bindings)
-		this.#ftsAllowance += FTS_ALLOWANCE
+		this.#ftsAllowance += FTS_ALLOWANCE * this.run(query, ...bindings)
 	}
 
 	transaction<T>(body: () => T): T {

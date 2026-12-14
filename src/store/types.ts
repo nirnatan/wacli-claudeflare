@@ -1,0 +1,107 @@
+declare const brand: unique symbol
+type Brand<T, Name extends string> = T & { readonly [brand]: Name }
+
+/** Row ids are distinct types, so a chat id cannot be passed where a message id goes. */
+export type ChatId = Brand<number, 'ChatId'>
+export type MessageId = Brand<number, 'MessageId'>
+export type ContactId = Brand<number, 'ContactId'>
+
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
+
+export const CHAT_KINDS = ['dm', 'group', 'newsletter', 'broadcast'] as const
+export type ChatKind = (typeof CHAT_KINDS)[number]
+
+export const MESSAGE_KINDS = ['text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'contact', 'poll', 'other'] as const
+export type MessageKind = (typeof MESSAGE_KINDS)[number]
+
+export type MessageSource = 'live' | 'history'
+
+export interface GroupMeta {
+	subject: string
+	description: string | null
+	owner: string | null
+	addressingMode: string | null
+	participants: { jid: string; altJid: string | null; admin: 'admin' | 'superadmin' | null }[]
+}
+
+export interface ChatRow {
+	id: ChatId
+	jid: string // the form first seen; never changes
+	altJid: string | null // the other form of a one-to-one chat, once known
+	kind: ChatKind
+	name: string | null
+	lastMessageAt: number
+	unreadCount: number
+	archived: boolean
+	pinnedAt: number | null
+	mutedUntil: number | null
+	groupMeta: GroupMeta | null
+	updatedAt: number
+}
+
+/** What a caller may change on a chat. `lastMessageAt` only ever rises; the rest are set as given. */
+export type ChatPatch = Partial<Pick<ChatRow, 'name' | 'lastMessageAt' | 'unreadCount' | 'archived' | 'pinnedAt' | 'mutedUntil' | 'groupMeta'>>
+
+export interface MessageRow {
+	id: MessageId
+	chatId: ChatId
+	waId: string
+	fromMe: boolean
+	senderJid: string | null
+	ts: number
+	kind: MessageKind
+	text: string | null
+	quotedWaId: string | null
+	mediaMime: string | null
+	mediaSize: number | null
+	mediaName: string | null
+	status: number | null
+	reactions: Json | null
+	editedAt: number | null
+	revokedAt: number | null
+	source: MessageSource
+}
+
+/** `raw` is not part of `MessageRow`: lists never read it. */
+export interface NewMessage {
+	chatId: ChatId
+	waId: string
+	fromMe: boolean
+	senderJid?: string | null
+	ts: number
+	kind: MessageKind
+	text?: string | null
+	quotedWaId?: string | null
+	mediaMime?: string | null
+	mediaSize?: number | null
+	mediaName?: string | null
+	status?: number | null
+	source: MessageSource
+	raw?: Uint8Array | null
+}
+
+export interface ContactRow {
+	id: ContactId
+	lid: string | null
+	pn: string | null
+	savedName: string | null
+	pushName: string | null
+	verifiedName: string | null
+	updatedAt: number
+}
+
+/** What a caller knows about a contact. A field left out is not touched; a name given as null clears it. */
+export type ContactInput = Partial<Pick<ContactRow, 'lid' | 'pn' | 'savedName' | 'pushName' | 'verifiedName'>>
+
+/** A page of a list; `nextCursor` is null on the last page. */
+export interface Page<T> {
+	items: T[]
+	nextCursor: string | null
+}
+
+/** `split` is true when the JIDs given matched two rows, which are never merged: the first match wins and nothing is filled. */
+export interface Resolved<T> {
+	row: T
+	created: boolean
+	split: boolean
+}
