@@ -8,6 +8,7 @@ import { deleteChat, deleteChatMessages, deleteMessages, editMessage, insertMess
 import { ensureStoreSchema } from '../src/store/schema'
 import { searchMessages } from '../src/store/search'
 import type { ChatId, EpochMs } from '../src/store/types'
+import { ingest } from '../src/ingest/ingest'
 import { shapedMessage } from './store/baileys-messages'
 import { bulkMessages } from './store/helpers'
 
@@ -121,21 +122,17 @@ it('measures the store', async () => {
 		return r
 	})
 
-	// Storage: 1,000 messages of the shapes a chat holds, with and without the encoded payload.
-	const bytes = (withRaw: boolean) =>
+	// Storage: 1,000 messages of the shapes a chat holds, through ingest, with and without the encoded payload.
+	const bytes = (raw: 'all' | 'none') =>
 		fresh('storage', (sql) => {
-			const chat = ensureChat(sql, ['15550001111@s.whatsapp.net'], 1).row.id
+			const maps = (from: number) => Array.from({ length: 100 }, (_, i) => shapedMessage(from + i, T + (from + i) * 1000))
+			ingest(sql, { 'messages.upsert': { type: 'notify', messages: maps(0) } }, { receivedAt: T + 2_000_000, me: [], history: { messages: 0, rows: 0 }, raw })
 			const empty = sql.databaseSize
-			sql.transaction(() => {
-				for (let i = 0; i < 1000; i++) {
-					const { row } = shapedMessage(i, chat, T + i * 1000)
-					insertMessage(sql, withRaw ? row : { ...row, raw: null })
-				}
-			})
-			return { bytesPerMessage: (sql.databaseSize - empty) / 1000, rawPayloadBytes: sql.all<{ n: number }>('SELECT coalesce(sum(length(raw)), 0) / 1000.0 AS n FROM messages')[0]?.n }
+			for (let from = 100; from < 1000; from += 100) ingest(sql, { 'messages.upsert': { type: 'notify', messages: maps(from) } }, { receivedAt: T + 2_000_000, me: [], history: { messages: 0, rows: 0 }, raw })
+			return { bytesPerMessage: (sql.databaseSize - empty) / 900, rawPayloadBytes: sql.all<{ n: number }>('SELECT coalesce(sum(length(raw)), 0) / 1000.0 AS n FROM messages')[0]?.n }
 		})
-	const lean = await bytes(false)
-	const full = await bytes(true)
+	const lean = await bytes('none')
+	const full = await bytes('all')
 	out.storage = { withoutRaw: lean.bytesPerMessage, withRaw: full.bytesPerMessage, rawPayload: full.rawPayloadBytes, daysTo1GBAt10000PerDay: { withoutRaw: 1024 ** 3 / lean.bytesPerMessage / 10_000, withRaw: 1024 ** 3 / full.bytesPerMessage / 10_000 } }
 
 	console.log('STORE_BUDGET', JSON.stringify(out, null, 1))
