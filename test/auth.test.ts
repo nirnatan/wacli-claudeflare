@@ -142,7 +142,7 @@ describe('readAuth', () => {
 
 	it.each([
 		['unset', undefined, { mode: 'shared' }],
-		['empty, as .dev.vars.example leaves it', '', { mode: 'shared' }],
+		['empty', '', { mode: 'shared' }],
 		['not text', 7, { mode: 'shared' }],
 		['the same as API_TOKEN', API, { mode: 'misconfigured', problem: 'same-as-api-token' }],
 		['one character short', a.slice(1), { mode: 'misconfigured', problem: 'too-short' }],
@@ -178,18 +178,18 @@ describe('readAuth', () => {
 describe('the scopes a bearer carries', () => {
 	// (deploy, bearer) -> scopes: the whole migration rule. Titled by kind, so no test token reaches a report.
 	it.each([
-		['shared', UNSET, 'the API token', API, AGENT_SCOPES],
-		['shared', UNSET, 'the agent token', AGENT_TEST_TOKEN, []],
-		['shared', UNSET, 'no token', '', []],
-		['shared', UNSET, 'a wrong token', 'nope', []],
-		['split', SPLIT_ENV, 'the agent token', AGENT_TEST_TOKEN, AGENT_SCOPES],
-		['split', SPLIT_ENV, 'the API token', API, []],
-		['split', SPLIT_ENV, 'no token', '', []],
-		['split', SPLIT_ENV, 'a wrong token', 'nope', []],
-		['misconfigured (same)', SAME, 'the API token', API, []],
-		['misconfigured (short)', TOO_SHORT, 'the API token', API, []],
-		['misconfigured (short)', TOO_SHORT, 'the short agent token', SHORT, []],
-	] as const)('in a %s deploy, %s carries the expected scopes', async (_mode, deploy, _bearer, bearer, scopes) => {
+		['shared', 'the API token', UNSET, API, AGENT_SCOPES],
+		['shared', 'the agent token', UNSET, AGENT_TEST_TOKEN, []],
+		['shared', 'no token', UNSET, '', []],
+		['shared', 'a wrong token', UNSET, 'nope', []],
+		['split', 'the agent token', SPLIT_ENV, AGENT_TEST_TOKEN, AGENT_SCOPES],
+		['split', 'the API token', SPLIT_ENV, API, []],
+		['split', 'no token', SPLIT_ENV, '', []],
+		['split', 'a wrong token', SPLIT_ENV, 'nope', []],
+		['misconfigured (same)', 'the API token', SAME, API, []],
+		['misconfigured (short)', 'the API token', TOO_SHORT, API, []],
+		['misconfigured (short)', 'the short agent token', TOO_SHORT, SHORT, []],
+	] as const)('in a %s deploy, %s carries the expected scopes', async (_mode, _bearer, deploy, bearer, scopes) => {
 		expect(await bearerScopes(deploy, bearer)).toEqual(scopes)
 	})
 
