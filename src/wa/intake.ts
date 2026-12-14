@@ -104,8 +104,13 @@ export class Intake implements SocketHooks {
 		})
 	}
 
-	get buffering(): boolean {
-		return this.#socket.ev.isBuffering()
+	/** Writes what Baileys holds, whose receipts are already sent, and buffers again so `isBuffering()` still tells a decrypt in progress. Returns whether it was buffering. */
+	writeHeld(): boolean {
+		const { ev } = this.#socket
+		if (!ev.isBuffering()) return false
+		ev.flush()
+		ev.buffer()
+		return true
 	}
 
 	flag(): void {

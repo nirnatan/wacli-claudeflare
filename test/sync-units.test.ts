@@ -200,18 +200,19 @@ describe('the done rule', () => {
 	const T = SYNC_TIMING
 	const at = (phase: RunPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, budgetSpent: false, ...over }, T)
 
-	it('is never done before the flag, however quiet', () => {
-		expect(at('draining', { now: 10_000 + 30_000 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
-		expect(at('connecting', {})).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
+	it('is never done before the flag, however quiet, and looks again one poll later in every phase', () => {
+		expect(at('draining', { now: 10_000 + 30_000 })).toEqual({ done: false, recheckAt: 10_000 + 30_000 + T.pollMs })
+		expect(at('connecting', {})).toEqual({ done: false, recheckAt: 10_000 + T.pollMs })
 	})
 
 	it('is done when the flag arrived, Baileys is not buffering, and the quiet time has passed', () => {
 		expect(at('settling', { now: 10_000 + T.quietMs })).toEqual({ done: true, stop: 'drained' })
-		expect(at('settling', { now: 10_000 + T.quietMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs })
+		expect(at('settling', { now: 10_000 + T.quietMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs - 1 + T.pollMs })
 	})
 
 	it('counts the quiet time from the last activity', () => {
-		expect(at('settling', { now: 14_000, activityAt: 13_000 })).toEqual({ done: false, recheckAt: 13_000 + T.quietMs })
+		expect(at('settling', { now: 14_000, activityAt: 13_000 })).toEqual({ done: false, recheckAt: 14_000 + T.pollMs })
+		expect(at('settling', { now: 13_000 + T.quietMs, activityAt: 13_000 })).toEqual({ done: true, stop: 'drained' })
 	})
 
 	it('is not done while Baileys buffers, and looks again soon', () => {
@@ -226,7 +227,7 @@ describe('the done rule', () => {
 
 	it('prefers draining to the deadline when both hold, and never waits past the deadline for quiet', () => {
 		expect(at('settling', { now: 10_000 + T.deadlineMs, activityAt: 10_000 })).toEqual({ done: true, stop: 'drained' })
-		expect(at('settling', { now: 10_000 + T.deadlineMs - 500, activityAt: 10_000 + T.deadlineMs - 500 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs - 500 + T.pollMs }) // the quiet time would end after the deadline, so it polls
+		expect(at('settling', { now: 10_000 + T.deadlineMs - 100, activityAt: 10_000 + T.deadlineMs - 100 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
 	})
 
 	it('stops for the budget first of all', () => {

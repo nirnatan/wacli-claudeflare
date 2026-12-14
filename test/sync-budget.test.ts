@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { message, upsert } from './fixtures/events'
 import { flush } from './helpers'
+import { SYNC_TIMING } from '../src/wa/sync-run'
 import { inAccount, openQueue, settle, startRun } from './sync-helpers'
 
 beforeEach(() => {
@@ -60,5 +61,38 @@ describe('what a realistic run costs in rows (PLAN.md, "Free tier budget")', () 
 			expect(fixed).toBe(4) // the run's start and end writes of sync_state, and the alarm: 96 runs a day at 15 minutes is 384 rows
 			expect(total - fixed).toBe(620 + 240)
 			expect(result.rowsWritten).toBe(total - 2) // the count in the result stops before the final write of sync_state and the alarm
+		}))
+	it('costs nothing more when the queue arrives within a tick, and at most the one-message-a-map figure when each tick writes its own map', () =>
+		inAccount('budget-ticks', async (h) => {
+			const rows = () => h.account.sync.status().budget.rows
+			const run = async (deliver: (round: number) => Promise<void>) => {
+				const before = rows()
+				const started = await startRun(h)
+				await openQueue(h)
+				await deliver(0)
+				h.wa.last.queueSent()
+				await settle(3_000)
+				const report = await started.run
+				if (!report.ok) throw new Error('the run failed')
+				return rows() - before
+			}
+			const tenEach = (round: number) => CHATS.map((chat, i) => message({ id: `R${round}-${i}`, chat, at: round * 10 + i, text: `message ${round}-${i}` }))
+			const fixed = await run(async () => {})
+			await run(async () => {
+				await Promise.all(tenEach(0).map((m) => h.wa.last.receive(m)))
+			}) // creates the ten chats
+			const oneTick = await run(async () => {
+				for (let round = 1; round <= 10; round++) for (const m of tenEach(round)) void h.wa.last.receive(m)
+				await flush()
+			})
+			const tenTicks = await run(async () => {
+				for (let round = 11; round <= 20; round++) {
+					for (const m of tenEach(round)) void h.wa.last.receive(m)
+					await flush()
+					await settle(SYNC_TIMING.pollMs)
+				}
+			})
+			expect((oneTick - fixed) / 100).toBe(6.2) // one map: 4 a message, 2 of allowance, 2 a chat once
+			expect((tenTicks - fixed) / 100).toBe(8) // ten maps, each touching every chat once: what one message to a map costs
 		}))
 })

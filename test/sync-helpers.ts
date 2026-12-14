@@ -53,6 +53,9 @@ export async function openQueue(h: Harness): Promise<void> {
 	await flush()
 }
 
-export const stored = (sql: Sql, id: string, chat = ANN) => getMessageByKey(sql, findChat(sql, [chat])!.row.id, id)
+export const stored = (sql: Sql, id: string, chat = ANN) => {
+	const found = findChat(sql, [chat])
+	return found ? getMessageByKey(sql, found.row.id, id) : null
+}
 
 export const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms)

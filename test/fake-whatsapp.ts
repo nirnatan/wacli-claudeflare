@@ -1,5 +1,5 @@
 import { DisconnectReason, makeEventBuffer } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { silentLogger } from '../src/wa/socket-options'
 import type { CreateSocket, WaSocket } from '../src/wa/socket-options'
@@ -15,9 +15,9 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * the maps `ev.process` hands over are consolidated as on a real socket: a receipt merges into its message, `flush` releases what is buffered, and
  * `end()` destroys the buffer without flushing it.
  *
- * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption and the
- * receipts it sends before it emits a message, the offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any
- * crypto. It runs none of Baileys' socket code; `receiveQueue` and `liveMessage` imitate the two paths a message takes.
+ * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
+ * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
+ * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
  */
 export class FakeSocket implements WaSocket {
 	readonly ev = makeEventBuffer(silentLogger)
@@ -107,6 +107,20 @@ export class FakeSocket implements WaSocket {
 	/** A message that arrives while the socket is open: Baileys emits it through a buffered function, which flushes about 100 ms later. */
 	liveMessage<E extends keyof BaileysEventMap>(event: E, data: BaileysEventMap[E]): Promise<void> {
 		return this.ev.createBufferedFunction(async () => void this.ev.emit(event, data))()
+	}
+
+	/** A queued message as `handleMessage` takes it (`Socket/messages-recv.js` about 1410-1433): the receipt goes to WhatsApp first, then the message is emitted through a buffered function. */
+	receive(message: WAMessage): Promise<void> {
+		this.calls.push(`receipt:${message.key.id}`)
+		return this.ev.createBufferedFunction(async () => void this.ev.emit('messages.upsert', { messages: [message], type: 'append' }))()
+	}
+
+	/** Work Baileys runs in a buffered function that emits only after `gate`, as an app-state resync does after its fetch: Baileys buffers the whole time. */
+	bufferedWork<E extends keyof BaileysEventMap>(gate: Promise<void>, event: E, data: BaileysEventMap[E]): Promise<void> {
+		return this.ev.createBufferedFunction(async () => {
+			await gate
+			this.ev.emit(event, data)
+		})()
 	}
 }
 

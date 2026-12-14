@@ -63,6 +63,37 @@ describe('a run that drains', () => {
 			expect(stored(h.sql, 'LATE')?.text).toBe('late')
 		}))
 
+	it('stores a message it has already acknowledged by the next tick, while the queue is still draining', () =>
+		inAccount('sync-draining', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			const socket = h.wa.last
+			void socket.receive(message({ id: 'EARLY', text: 'acknowledged before the flag' }))
+			await flush()
+			expect(socket.calls).toContain('receipt:EARLY')
+			expect(stored(h.sql, 'EARLY')).toBeNull() // WhatsApp counts it delivered, and Baileys still holds it: a deploy now would lose it
+			await settle(SYNC_TIMING.pollMs)
+			expect(stored(h.sql, 'EARLY')?.text).toBe('acknowledged before the flag')
+			socket.queueSent()
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+		}))
+
+	it('waits for a buffered function that is still working after the flag, and stores what it emits', () =>
+		inAccount('sync-buffered-work', async (h) => {
+			const { run } = await startRun(h)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(10)
+			const gate = Promise.withResolvers<void>()
+			void h.wa.last.bufferedWork(gate.promise, 'messages.upsert', append(message({ id: 'GATED', text: 'emitted after the gate' })))
+			await settle(3_000)
+			gate.resolve()
+			await settle(3_000)
+			expect(await run).toMatchObject({ ok: true, result: { ended: 'drained' } })
+			expect(stored(h.sql, 'GATED')?.text).toBe('emitted after the gate')
+		}))
+
 	it('does not end while Baileys is buffering, however long it takes', () =>
 		inAccount('sync-buffering', async (h) => {
 			const { run } = await startRun(h)

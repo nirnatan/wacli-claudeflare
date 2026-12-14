@@ -2,7 +2,7 @@
 export interface SyncTiming {
 	quietMs: number // no map and no buffering for this long, after the queue was sent
 	deadlineMs: number // from the start of the run
-	pollMs: number // how often to look at `isBuffering()`, which has no event
+	pollMs: number // how often to write what Baileys holds and look at `isBuffering()`, which has no event
 }
 
 export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, deadlineMs: 60_000, pollMs: 250 }
@@ -38,16 +38,12 @@ export type Verdict = { done: false; recheckAt: number } | { done: true; stop: R
 
 /**
  * The done rule. A run is done when the budget is spent; or when the flag has arrived, Baileys is not buffering, and nothing has happened for `quietMs`;
- * or when `deadlineMs` have passed since it started. Otherwise it says when to look again. It needs no timer of its own: the caller sets one for `recheckAt`.
+ * or when `deadlineMs` have passed since it started. Otherwise it says when to look again, one poll later. It needs no timer of its own: the caller sets one for `recheckAt`.
  */
 export function judge(phase: RunPhase, { now, startedAt, activityAt, buffering, budgetSpent }: Signals, timing: SyncTiming): Verdict {
 	if (budgetSpent) return { done: true, stop: 'budget' }
 	const deadline = startedAt + timing.deadlineMs
-	if (phase === 'settling' && !buffering) {
-		const quietAt = activityAt + timing.quietMs
-		if (now >= quietAt) return { done: true, stop: 'drained' }
-		if (quietAt < deadline) return { done: false, recheckAt: quietAt }
-	}
+	if (phase === 'settling' && !buffering && now >= activityAt + timing.quietMs) return { done: true, stop: 'drained' }
 	if (now >= deadline) return { done: true, stop: 'deadline' }
-	return { done: false, recheckAt: phase === 'settling' ? Math.min(deadline, now + timing.pollMs) : deadline }
+	return { done: false, recheckAt: Math.min(deadline, now + timing.pollMs) } // every tick also writes what Baileys holds
 }

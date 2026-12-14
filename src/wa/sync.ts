@@ -178,6 +178,7 @@ export class SyncRunner implements SyncPort {
 	readonly #meter: BudgetMeter
 	#active: Active | undefined
 	#intake: Intake | undefined // the current socket's; every socket gets one, whoever opened it
+	#looking = false
 
 	constructor(deps: SyncDeps) {
 		this.#deps = deps
@@ -333,12 +334,15 @@ export class SyncRunner implements SyncPort {
 	/** Looks at the signals and either ends the run or sets the one timer that looks again. Called on every map, on the flag, and by that timer. */
 	#evaluate(): void {
 		const run = this.#active
-		if (!run) return // a socket nobody is syncing on, a status check's for one, still stores what it receives
+		if (!run || this.#looking) return // a socket nobody is syncing on still stores what it receives; a map that a look writes is seen by that look
+		this.#looking = true
 		try {
 			this.#look(run)
 		} catch (err) {
 			const message = describeError(err) // a timer that threw would leave the socket open and the object billed
 			this.#end(run, { kind: 'failed', code: 'internal', message }, { ending: 'failed', message })
+		} finally {
+			this.#looking = false
 		}
 	}
 
@@ -349,7 +353,7 @@ export class SyncRunner implements SyncPort {
 		run.timer = undefined
 		const now = Date.now()
 		if (intake.flagAt !== null) run.phase = advance(run.phase, 'flag')
-		const buffering = intake.buffering
+		const buffering = intake.writeHeld()
 		if (buffering) intake.activityAt = now
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) {
