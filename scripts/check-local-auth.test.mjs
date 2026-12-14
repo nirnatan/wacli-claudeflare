@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { argsFor, CASES, envFileFor, mismatches } from './check-local-auth.mjs'
 
@@ -33,3 +38,32 @@ test('names every difference, and none when the runtime agrees', () => {
 test('covers each way the owner can set the secret', () => {
   assert.deepEqual(CASES.map(({ expect }) => expect.mode), ['shared', 'shared', 'split', 'misconfigured'])
 })
+
+test('stops the process groups it started and removes their secrets on Ctrl-C', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'check-local-auth-test-'))
+  const driver = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { startGroup, stopOnSignals } from ${JSON.stringify(new URL('./check-local-auth.mjs', import.meta.url).href)}
+    stopOnSignals()
+    const child = startGroup('sh', ['-c', 'sleep 30 & wait'], ${JSON.stringify(scratch)})
+    console.log(child.pid)
+    setInterval(() => {}, 1000)
+  `], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const [line] = await once(driver.stdout, 'data')
+  const group = Number(String(line).trim())
+  assert.ok(alive(group))
+  driver.kill('SIGINT')
+  const [code] = await once(driver, 'exit')
+  assert.equal(code, 130)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(alive(group), false)
+  assert.equal(existsSync(scratch), false)
+})
+
+function alive(group) {
+  try {
+    process.kill(-group, 0)
+    return true
+  } catch {
+    return false
+  }
+}

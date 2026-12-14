@@ -38,6 +38,36 @@ export const mismatches = (expected, observed) =>
     .filter(([key, value]) => observed[key] !== value)
     .map(([key, value]) => `${key}: expected ${value}, got ${observed[key]}`)
 
+const running = new Map() // child pid to its scratch directory: what a signal must stop and remove
+
+/** Stops every process group this script started and removes its secrets. A group already gone is skipped. */
+export function stopAll() {
+  for (const [pid, scratch] of running) {
+    try {
+      process.kill(-pid, 'SIGTERM') // the group wrangler started, workerd included
+    } catch {}
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  running.clear()
+}
+
+/** Ctrl-C or a kill would otherwise skip the `finally` that stops a case, and leave wrangler on its ports. */
+export function stopOnSignals() {
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(signal, () => {
+      stopAll()
+      process.exit(code)
+    })
+  }
+}
+
+/** Spawns `command` in a process group of its own, which `stopAll` ends; its secrets live in `scratch`. */
+export function startGroup(command, args, scratch) {
+  const child = spawn(command, args, { cwd: ROOT, detached: true, stdio: 'ignore' })
+  if (child.pid !== undefined) running.set(child.pid, scratch)
+  return child
+}
+
 const freshTokens = () => ({ api: randomBytes(24).toString('hex'), agent: randomBytes(24).toString('hex') })
 
 const get = async (url, token) => {
@@ -71,20 +101,18 @@ async function runCase(testCase, port) {
   const tokens = freshTokens()
   const envFile = join(scratch, 'secrets.env')
   writeFileSync(envFile, envFileFor(testCase, tokens), { mode: 0o600 })
-  const child = spawn('npx', argsFor(testCase, { port, envFile, persistTo: join(scratch, 'state'), tokens }), { cwd: ROOT, detached: true, stdio: 'ignore' })
+  const child = startGroup('npx', argsFor(testCase, { port, envFile, persistTo: join(scratch, 'state'), tokens }), scratch)
   try {
     const base = `http://127.0.0.1:${port}`
     await ready(base, child)
     return await observe(base, tokens)
   } finally {
-    try {
-      if (child.pid !== undefined) process.kill(-child.pid, 'SIGTERM') // the group wrangler started, workerd included
-    } catch {}
-    rmSync(scratch, { recursive: true, force: true })
+    stopAll()
   }
 }
 
 async function main() {
+  stopOnSignals()
   let failed = 0
   for (const [index, testCase] of CASES.entries()) {
     const observed = await runCase(testCase, FIRST_PORT + index)
