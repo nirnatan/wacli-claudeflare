@@ -1,7 +1,7 @@
 import { proto } from 'baileys'
 import { inList } from '../db/sql'
 import type { Sql } from '../db/sql'
-import { messageCursor, messageIdBase, pageSize, SECOND_SLOT, toPage } from './ids'
+import { messageCursor, messageIdBase, pageSize, SECOND_SLOT, sinceCursor, toPage } from './ids'
 import type { ChatId, EpochMs, MessageId, MessageKind, MessageRow, MessageSource, MessageStatus, NewMessage, Page } from './types'
 
 const COLUMNS = ['id', 'chat_id AS chatId', 'wa_id AS waId', 'from_me AS fromMe', 'sender_jid AS senderJid', 'ts', 'kind', 'text', 'quoted_wa_id AS quotedWaId', 'media_mime AS mediaMime', 'media_size AS mediaSize', 'media_name AS mediaName', 'status', 'reactions', 'edited_at AS editedAt', 'revoked_at AS revokedAt', 'source']
@@ -226,4 +226,18 @@ export const listMessages = (sql: Sql, { chatId, after, limit }: MessageListRequ
 	const size = pageSize(limit)
 	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, chatId, after ?? BEYOND_ANY_ID, size + 1).map(toMessage)
 	return toPage(rows, size, (last) => messageCursor.encode(last.id))
+}
+
+export interface SinceRequest {
+	fromId: number // the first id to read: `messageIdFrom` of the time
+	incoming: boolean // only messages from others
+	after: MessageId | null
+	limit: number
+}
+
+/** Messages of every chat from an id on, newest first, on the primary key: a page reads its `limit` + 1 rows, and more only for the own messages `incoming` skips. */
+export const listSince = (sql: Sql, { fromId, incoming, after, limit }: SinceRequest): Page<MessageRow> => {
+	const size = pageSize(limit)
+	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE id >= ? AND id < ?${incoming ? ' AND from_me = 0' : ''} ORDER BY id DESC LIMIT ?`, fromId, after ?? BEYOND_ANY_ID, size + 1).map(toMessage)
+	return toPage(rows, size, (last) => sinceCursor.encode(last.id))
 }

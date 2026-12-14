@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ms } from './helpers'
 import { proto } from 'baileys'
-import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
+import { chatCursor, FUTURE_MARGIN_MS, chatKey, contactCursor, messageCursor, messageIdBase, messageIdFrom, messageKey, parseChatKey, parseMessageKey, searchCursor, SECOND_SLOT, sinceCursor, waTimestampMs } from '../../src/store/ids'
 import type { ChatId, MessageId } from '../../src/store/types'
 
 const chat = (n: number) => n as ChatId
@@ -87,6 +87,22 @@ describe('message id base', () => {
 	})
 })
 
+describe('message id from a time', () => {
+	it('is the slot of the first whole second at or after the time, since WhatsApp stamps whole seconds', () => {
+		const second = 1_765_584_000
+		expect(messageIdFrom(second * 1000)).toBe(second * SECOND_SLOT) // a message at that very second is in
+		expect(messageIdFrom(second * 1000 - 1)).toBe(second * SECOND_SLOT)
+		expect(messageIdFrom(second * 1000 + 1)).toBe((second + 1) * SECOND_SLOT) // one millisecond later it is out
+		expect(messageIdFrom(second * 1000 + 999)).toBe((second + 1) * SECOND_SLOT)
+	})
+
+	it('is clamped like the base, so any time a caller can write still gives an id that fits', () => {
+		expect(messageIdFrom(-5_000)).toBe(0)
+		expect(messageIdFrom(Number.NaN)).toBe(0)
+		expect(messageIdFrom(8.64e15)).toBe(messageIdBase(ms(Number.MAX_SAFE_INTEGER)))
+	})
+})
+
 describe('cursors', () => {
 	it('round-trips each kind and keeps the tag text out of the way of a client', () => {
 		const c = chatCursor.encode({ lastMessageAt: 1_765_584_000_000, id: chat(7) })
@@ -96,6 +112,7 @@ describe('cursors', () => {
 		expect(messageCursor.decode(messageCursor.encode(message(5)))).toBe(5)
 		expect(searchCursor.decode(searchCursor.encode(message(5)))).toBe(5)
 		expect(contactCursor.decode(contactCursor.encode(9 as never))).toBe(9)
+		expect(sinceCursor.decode(sinceCursor.encode(message(5)))).toBe(5)
 	})
 
 	it('does not take a cursor of another list', () => {
@@ -103,6 +120,8 @@ describe('cursors', () => {
 		expect(searchCursor.decode(m)).toBeNull()
 		expect(contactCursor.decode(m)).toBeNull()
 		expect(chatCursor.decode(m)).toBeNull()
+		expect(sinceCursor.decode(m)).toBeNull()
+		expect(messageCursor.decode(sinceCursor.encode(message(5)))).toBeNull()
 		expect(messageCursor.decode(chatCursor.encode({ lastMessageAt: 1, id: chat(2) }))).toBeNull()
 	})
 

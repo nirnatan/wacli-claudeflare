@@ -1,4 +1,5 @@
 import * as v from 'valibot'
+import { ISO_TIME } from '../read/time'
 import type { CommandName, CommandParamKey } from '../commands/registry'
 
 export const QUERY = {
@@ -6,6 +7,9 @@ export const QUERY = {
 	limit: v.pipe(v.string(), v.regex(/^[0-9]{1,6}$/, 'limit must be a whole number'), v.transform(Number)),
 	kind: v.string(),
 	force: v.pipe(v.picklist(['true', 'false'], 'force must be true or false'), v.transform((text) => text === 'true')),
+	unread: v.pipe(v.picklist(['true', 'false'], 'unread must be true or false'), v.transform((text) => text === 'true')),
+	incoming: v.pipe(v.picklist(['true', 'false'], 'incoming must be true or false'), v.transform((text) => text === 'true')),
+	since: v.pipe(v.string(), v.regex(ISO_TIME, 'since must be an ISO 8601 time in UTC ending in Z')), // a time, whose digit runs are at most 4 long: not private, and no run of 7 digits for a log to hold
 } satisfies Record<string, v.GenericSchema<string, unknown>>
 
 export type QueryName = keyof typeof QUERY
@@ -55,11 +59,12 @@ export const ROUTES: readonly Route[] = [
 	route({ method: 'DELETE', path: '/pairing', command: 'auth.cancel', params: {} }),
 	route({ method: 'DELETE', path: '/session', command: 'auth.logout', params: { force: 'query' } }),
 	route({ method: 'POST', path: '/sync', command: 'sync', params: {} }),
-	route({ method: 'GET', path: '/chats', command: 'chats.list', params: { kind: 'query', cursor: 'query', limit: 'query' } }),
-	route({ method: 'POST', path: '/chats/lookup', command: 'chats.lookup', params: { phone: 'body' } }),
+	route({ method: 'GET', path: '/chats', command: 'chats.list', params: { kind: 'query', unread: 'query', cursor: 'query', limit: 'query' } }),
+	route({ method: 'POST', path: '/chats/lookup', command: 'chats.lookup', params: { phone: 'body', name: 'body', limit: 'body' } }),
 	route({ method: 'GET', path: '/chats/:chat', command: 'chats.get', params: {} }),
 	route({ method: 'GET', path: '/chats/:chat/messages', command: 'messages.list', params: { cursor: 'query', limit: 'query' } }),
 	route({ method: 'POST', path: '/messages/search', command: 'messages.search', params: { query: 'body', chat: 'body', cursor: 'body', limit: 'body' } }),
+	route({ method: 'GET', path: '/messages', command: 'messages.since', params: { since: 'query', incoming: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'GET', path: '/messages/:message', command: 'messages.get', params: {} }),
 	route({ method: 'GET', path: '/contacts', command: 'contacts.list', params: { cursor: 'query', limit: 'query' } }),
 ]

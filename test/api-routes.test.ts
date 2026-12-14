@@ -47,8 +47,8 @@ describe('the route types', () => {
 		expectTypeOf<PathKeys<'/chats/:chat/messages'>>().toEqualTypeOf<'chat'>()
 		expectTypeOf<PathKeys<'/chats/:chat/messages/:message'>>().toEqualTypeOf<'chat' | 'message'>()
 		expectTypeOf<UrlName>().toEqualTypeOf<QueryName | 'chat' | 'message'>()
-		expectTypeOf<QueryName>().toEqualTypeOf<'cursor' | 'limit' | 'kind' | 'force'>()
-		expect(Object.keys(QUERY)).toEqual(['cursor', 'limit', 'kind', 'force'])
+		expectTypeOf<QueryName>().toEqualTypeOf<'cursor' | 'limit' | 'kind' | 'force' | 'unread' | 'incoming' | 'since'>()
+		expect(Object.keys(QUERY)).toEqual(['cursor', 'limit', 'kind', 'force', 'unread', 'incoming', 'since'])
 	})
 
 	it('refuse, at compile time, what the table must never hold', () => {

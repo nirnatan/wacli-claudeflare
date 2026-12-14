@@ -3,15 +3,17 @@ import type { proto } from 'baileys'
 import type { Sql } from '../db/sql'
 import { getChats } from '../store/chats'
 import { chatKey, messageKey } from '../store/ids'
-import { getMessagesByWaIds, listMessages } from '../store/messages'
+import { getMessagesByWaIds, listMessages, listSince } from '../store/messages'
+import type { SinceRequest } from '../store/messages'
 import { queryWords, searchMessages } from '../store/search'
 import type { SearchRequest } from '../store/search'
 import type { ChatId, ChatRow, MessageId, MessageRow } from '../store/types'
 import { chatJids, chatNameOf, chatView } from './chats'
 import { namesOf } from './names'
+import { fold, TOKEN } from './words'
 import { isoTime, isoTimeOrNull } from './time'
 import type { NameOf } from './names'
-import type { ChatView, MediaDetail, MessageDetail, MessageView, Person, QuotedView, ReactionCount, ReactionView, SearchHit } from './types'
+import type { ChatView, MediaDetail, MessageDetail, MessageInChat, MessageView, Person, QuotedView, ReactionCount, ReactionView, SearchHit } from './types'
 
 export const QUOTE_LENGTH = 300 // characters of a quoted message's text
 export const TEXT_BOUND = 2_000 // characters of a text in a list or a search: about 300 words, so only an essay is cut; messages.get has the whole text
@@ -29,11 +31,6 @@ const cut = (text: string, start: number, end: number): string => {
 }
 
 export const clip = (text: string, length: number): string => (text.length <= length ? text : `${cut(text, 0, length)}…`)
-
-const TOKEN = /[\p{L}\p{N}\p{Co}\p{M}]+/gu // a word as FTS5's unicode61 tokenizer reads it: a combining mark belongs to its letter
-
-/** A word as `remove_diacritics 2` compares it: lower case, and a Latin letter without its accents; other scripts keep their marks, as the index does. */
-const fold = (word: string): string => word.replace(/\p{Script=Latin}[\u0300-\u036f]*/gu, (letter) => letter.normalize('NFD').replace(/[\u0300-\u036f]/g, '')).toLowerCase()
 
 /** The middle of the first word in the text that the index would match to one of the words, in the text's own positions; null when none is. */
 function middleOfFirst(text: string, words: readonly string[]): number | null {
@@ -182,4 +179,11 @@ export function searchPage(sql: Sql, request: SearchRequest): { items: SearchHit
 	const resolved = resolveInChats(sql, page.items, false)
 	const words = wordsOf(request.query)
 	return { items: page.items.map((row) => ({ ...listView(row, resolved, words), chatName: chatNameIn(row, resolved) })), nextCursor: page.nextCursor }
+}
+
+/** Messages of every chat from a time on, newest first, each with the chat it is in: the names of the chats and senders come from one lookup for the page. */
+export function sincePage(sql: Sql, request: SinceRequest): { items: MessageInChat[]; nextCursor: string | null } {
+	const page = listSince(sql, request)
+	const resolved = resolveInChats(sql, page.items, false)
+	return { items: page.items.map((row) => ({ ...listView(row, resolved, null), chatName: chatNameIn(row, resolved) })), nextCursor: page.nextCursor }
 }

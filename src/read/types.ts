@@ -119,6 +119,7 @@ export interface ContactView {
 	pn: string | null // phone-number JID
 	lid: string | null
 	name: string | null // as `Person.name`
+	chat: string | null // chat_<n> of the person's one-to-one chat, the one with the newest activity when there are two; null when there is none
 }
 
 export interface Listed<T> {
@@ -139,10 +140,12 @@ export interface Synced {
 export type ChatsListResult = Listed<ChatView>
 export type ChatsGetResult = One<ChatDetail>
 export interface ChatsLookupResult {
-	items: ChatView[] // the one-to-one chats held under the number or under the LID the contact has for it, newest activity first; empty when there is none
-	contact: ContactView | null
+	items: ChatView[] // for a number: the one-to-one chats held under it or under the LID the contact has for it. For a name: the chats whose name, or whose person's name, matches. Newest activity first; empty when there is none
+	contact: ContactView | null // for a number: the person, or null. Null for a name
+	contacts: ContactView[] // for a name: the people who match, with or without a chat, the newest chat first; one person is one entry. Empty for a number
 }
 export type MessagesListResult = Listed<MessageView> & { chat: ChatView }
 export type MessagesSearchResult = Listed<SearchHit>
+export type MessagesSinceResult = Listed<MessageInChat>
 export type MessagesGetResult = One<MessageDetail>
 export type ContactsListResult = Listed<ContactView>

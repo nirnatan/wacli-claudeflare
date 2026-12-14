@@ -50,6 +50,9 @@ export const findContacts = (sql: Sql, jids: ContactInput['jids']): ContactRow[]
 	return forms.lids.length + forms.pns.length === 0 ? [] : matching(sql, forms)
 }
 
+/** Every contact for a search by name, in one pass over the table. */
+export const allContacts = (sql: Sql): ContactRow[] => sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts`).map(toContact)
+
 export const getContact = (sql: Sql, id: ContactId): ContactRow | null => {
 	const row = sql.all<ContactSqlRow>(`SELECT ${COLUMNS} FROM contacts WHERE id = ?`, id)[0]
 	return row ? toContact(row) : null

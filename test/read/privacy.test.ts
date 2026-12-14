@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../helpers'
-import { get, post, seedReadAccount } from './fixture'
+import { get, post, seedReadAccount, T } from './fixture'
 import type { Seeded } from './fixture'
 
 const ACCOUNT = 'read-privacy'
@@ -22,6 +22,9 @@ const requests = (): [string, () => Promise<Response>][] => [
 	['POST /messages/search (excerpt)', () => post(ACCOUNT, '/messages/search', { query: 'needle' })],
 	['GET /messages/:message', () => get(ACCOUNT, `/messages/${k.m.hello}`)],
 	['GET /contacts', () => get(ACCOUNT, '/contacts')],
+	['POST /chats/lookup (name)', () => post(ACCOUNT, '/chats/lookup', { name: 'Ann Example' })],
+	['GET /messages?since=', () => get(ACCOUNT, `/messages?since=${new Date(T).toISOString()}&incoming=true`)],
+	['GET /chats?unread=true', () => get(ACCOUNT, '/chats?unread=true')],
 ]
 
 const failures = (): [string, () => Promise<Response>][] => [
@@ -33,9 +36,15 @@ const failures = (): [string, () => Promise<Response>][] => [
 	['a bad limit', () => get(ACCOUNT, '/chats?limit=SECRET')],
 	['a body key that is a JID', () => post(ACCOUNT, '/chats/lookup', { phone: '15550001111', 'SECRET15550001111@s.whatsapp.net': 1 })],
 	['a query name that is a phrase', () => get(ACCOUNT, '/chats?SECRET%20meet%20at%20noon=1')],
+	['a name and a phone together', () => post(ACCOUNT, '/chats/lookup', { name: 'SECRET', phone: '15550001111' })],
+	['a name of the wrong type', () => post(ACCOUNT, '/chats/lookup', { name: { SECRET: 1 } })],
+	['a name in the URL', () => post(ACCOUNT, '/chats/lookup?name=SECRET', { name: 'SECRET' })],
+	['a bad since', () => get(ACCOUNT, '/messages?since=SECRET')],
+	['a foreign cursor in the inbox', () => get(ACCOUNT, `/messages?since=${new Date(T).toISOString()}&cursor=SECRETCURSOR`)],
+	['a bad unread', () => get(ACCOUNT, '/chats?unread=SECRET')],
 ]
 
-const ROUTER_REFUSALS = new Set(['a bad limit', 'a body key that is a JID', 'a query name that is a phrase']) // refused before any command runs
+const ROUTER_REFUSALS = new Set(['a bad limit', 'a body key that is a JID', 'a query name that is a phrase', 'a name in the URL', 'a bad since', 'a bad unread']) // refused before any command runs
 
 const keysOf = (value: unknown): string[] =>
 	typeof value !== 'object' || value === null ? [] : Object.entries(value).flatMap(([key, child]) => [key].concat(keysOf(child)))
@@ -68,7 +77,7 @@ describe('what the logs carry', () => {
 		expect(dump).not.toMatch(/@(s\.whatsapp\.net|lid|g\.us)/)
 		expect(dump).not.toMatch(/\d{7,}/)
 		expect(dump).not.toMatch(/picnic|plates|needle|driving|Ann|Bob|Annie|Trip|SECRET/)
-		expect(written.map((line) => line.name)).toEqual(expect.arrayContaining(['chats.list', 'chats.get', 'chats.lookup', 'messages.list', 'messages.search', 'messages.get', 'contacts.list']))
+		expect(written.map((line) => line.name)).toEqual(expect.arrayContaining(['chats.list', 'chats.get', 'chats.lookup', 'messages.list', 'messages.search', 'messages.get', 'messages.since', 'contacts.list']))
 		vi.restoreAllMocks()
 	})
 

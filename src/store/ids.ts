@@ -49,8 +49,11 @@ export const waTimestampMs = (seconds: proto.IWebMessageInfo['messageTimestamp']
 /** The first id of the message's second, clamped to the seconds an id can hold, so a garbage timestamp still gets one. */
 export const messageIdBase = (tsMs: EpochMs): number => Math.min(Math.max(Math.floor(tsMs / 1000) || 0, 0), MAX_SECOND) * SECOND_SLOT // || 0: NaN
 
+/** The first id a message stamped at or after `sinceMs` can have: the next whole second's slot, because WhatsApp stamps whole seconds and a message at 09:30:00 is not at or after 09:30:00.500. */
+export const messageIdFrom = (sinceMs: number): number => Math.min(Math.max(Math.ceil(sinceMs / 1000) || 0, 0), MAX_SECOND) * SECOND_SLOT
+
 // A cursor is the base64url of a tag and the last row's sort key. The tag stops a cursor of one list working on another.
-type Tag = 'c' | 'm' | 's' | 'k'
+type Tag = 'c' | 'm' | 's' | 'k' | 'i'
 
 const encodeCursor = (tag: Tag, ...key: number[]): string => Buffer.from([tag, ...key].join(':')).toString('base64url')
 
@@ -87,6 +90,7 @@ const idCursor = <Id extends number>(tag: Tag) => ({
 export const messageCursor = idCursor<MessageId>('m')
 export const searchCursor = idCursor<MessageId>('s')
 export const contactCursor = idCursor<ContactId>('k')
+export const sinceCursor = idCursor<MessageId>('i')
 
 export const MAX_PAGE_SIZE = 200
 

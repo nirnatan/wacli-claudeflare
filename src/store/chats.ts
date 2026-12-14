@@ -133,14 +133,26 @@ export const updateChat = (sql: Sql, id: ChatId, patch: ChatPatch, now: number):
 /** Whether any group chat lacks a name or its stored details: a scan of the chats until one is found, so a run that asks is one read of every chat when none is. */
 export const hasIncompleteGroup = (sql: Sql): boolean => sql.all("SELECT 1 FROM chats WHERE kind = 'group' AND (name IS NULL OR group_meta IS NULL) LIMIT 1").length > 0
 
+/**
+ * Every chat for a search by name, in one pass over the table, with no member list: a group's name is the chat's own or else the subject of its stored
+ * details, so `groupMeta` is null here and the whole of the table's rows are the read.
+ */
+export const allChats = (sql: Sql): ChatRow[] =>
+	sql
+		.all<ChatSqlRow>(
+			`SELECT id, jid, alt_jid AS altJid, kind, COALESCE(name, group_meta ->> '$.subject') AS name, last_message_at AS lastMessageAt, unread_count AS unreadCount, archived, pinned_at AS pinnedAt, muted_until AS mutedUntil, NULL AS groupMeta, updated_at AS updatedAt FROM chats`,
+		)
+		.map(toChat)
+
 export interface ChatListRequest {
 	kind?: ChatKind
+	unread?: boolean // only chats with a message not yet read; the index is by activity, so the rows are checked one by one
 	after: ChatCursor | null
 	limit: number
 }
 
 /** Newest activity first, then newest row, on `chats_recent`. */
-export const listChats = (sql: Sql, { kind, after, limit }: ChatListRequest): Page<ChatRow> => {
+export const listChats = (sql: Sql, { kind, unread, after, limit }: ChatListRequest): Page<ChatRow> => {
 	const size = pageSize(limit)
 	const where: string[] = []
 	const args: SqlStorageValue[] = []
@@ -152,6 +164,7 @@ export const listChats = (sql: Sql, { kind, after, limit }: ChatListRequest): Pa
 		where.push('kind = ?')
 		args.push(kind)
 	}
+	if (unread) where.push('unread_count > 0')
 	const rows = sql
 		.all<ChatSqlRow>(`SELECT ${COLUMNS} FROM chats ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY last_message_at DESC, id DESC LIMIT ?`, ...args, size + 1)
 		.map(toChat)

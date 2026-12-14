@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { commandNamed } from '../../src/commands/registry'
 
-const READS = ['chats.list', 'chats.get', 'chats.lookup', 'messages.list', 'messages.search', 'messages.get', 'contacts.list'] as const
+const READS = ['chats.list', 'chats.get', 'chats.lookup', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list'] as const
 
 describe('the descriptions an agent chooses a read command by', () => {
 	it.each(READS)('%s says what it returns, how fresh it is and how to refresh it, that ids are reused, and stays short', (name) => {
