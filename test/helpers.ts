@@ -41,7 +41,7 @@ export const failure = (code: string, message: unknown = expect.any(String)) => 
 export const JID = '15550001111:7@s.whatsapp.net'
 
 /** For a session whose test does not look at what its sockets store. */
-export const noHooks = (): SocketHooks => ({ flag() {}, beforeEnd() {} })
+export const noHooks = (): SocketHooks => ({ open() {}, flag() {}, beforeEnd() {} })
 
 export const linkedCreds = (jid = JID): AuthenticationCreds => ({ ...initAuthCreds(), me: { id: jid }, account: { details: new Uint8Array([1]) } })
 

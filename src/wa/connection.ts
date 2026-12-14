@@ -19,6 +19,7 @@ export type ConnectEnding = CloseReason | 'loggedOut' | 'unlinkFailed' | 'failed
 
 /** What stores what each socket receives: the sync's intake. The connection owns it from the build to the end of the socket. */
 export interface SocketHooks {
+	open(): void // the socket opened
 	flag(): void // WhatsApp has sent the whole offline queue (`receivedPendingNotifications`); Baileys may still be processing it
 	beforeEnd(): void // the socket is about to be ended, which destroys Baileys' event buffer without flushing it
 }
@@ -191,6 +192,7 @@ export class Connection<H extends SocketHooks> {
 		if (update.isNewLogin && jid) this.#emit({ type: 'accepted', jid }) // Baileys saves the linked creds just before this update
 		if (update.connection === 'open') {
 			attempt.openMs = Date.now() - attempt.startedAt
+			attempt.intake?.open()
 			attempt.opened.resolve(true)
 			if (!attempt.managed) attempt.settleTimer = setTimeout(() => this.#finish(attempt, 'cancelled', 'settle time passed'), SETTLE_MS)
 			this.#emit({ type: 'open' })
