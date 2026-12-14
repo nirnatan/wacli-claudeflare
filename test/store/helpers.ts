@@ -1,8 +1,11 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
+import { expect } from 'vitest'
 import { Sql } from '../../src/db/sql'
 import type { RowCounts } from '../../src/db/sql'
+import { ensureChat } from '../../src/store/chats'
 import { ensureStoreSchema } from '../../src/store/schema'
+import type { ChatId, NewMessage } from '../../src/store/types'
 
 /** Runs the body inside a fresh account object with the store's tables in place and every statement counted. */
 export const withStore = <T>(body: (sql: Sql, storage: DurableObjectStorage) => T | Promise<T>): Promise<T> =>
@@ -18,4 +21,59 @@ export const rowsOf = <T>(sql: Sql, body: () => T): { value: T; read: number; wr
 	const value = body()
 	const after = sql.counts
 	return { value, read: after.read - before.read, written: after.written - before.written, allowance: after.ftsAllowance - before.ftsAllowance }
+}
+
+export const PN = '15550001111@s.whatsapp.net'
+
+/** One chat to put messages in. */
+export const aChat = (sql: Sql, jid = PN): ChatId => ensureChat(sql, [jid], 1).row.id
+
+export const text = (chatId: ChatId, waId: string, ts: number, body: string | null, extra: Partial<NewMessage> = {}): NewMessage => ({
+	chatId,
+	waId,
+	fromMe: false,
+	ts,
+	kind: body === null ? 'image' : 'text',
+	text: body,
+	source: 'live',
+	...extra,
+})
+
+const terms = (body: string): string[] => body.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean) // what unicode61 with remove_diacritics makes of a text
+
+/** Throws unless the FTS5 index holds exactly the words of every message's `text` and its chat's id, one entry per word and message, and nothing else. */
+export const expectIndexMatchesText = (sql: Sql): void => {
+	sql.run("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_vocab USING fts5vocab('messages_fts', 'instance')")
+	const expected = sql
+		.all<{ id: number; chatId: number; text: string | null }>('SELECT id, chat_id AS chatId, text FROM messages WHERE text IS NOT NULL')
+		.flatMap((m) => terms(m.text ?? '').concat(`\0${m.chatId}`).map((term) => (term.startsWith('\0') ? `chat_id ${term.slice(1)} ${m.id}` : `text ${term} ${m.id}`)))
+		.sort()
+	const indexed = sql
+		.all<{ term: string; doc: number; col: string }>('SELECT term, doc, col FROM messages_fts_vocab')
+		.map((e) => `${e.col} ${e.term} ${e.doc}`)
+		.sort()
+	expect(indexed).toEqual(expected)
+}
+
+export const idsOf = (rows: readonly { id: number }[]): number[] => rows.map((r) => r.id)
+
+/**
+ * Message rows made in bulk with plain SQL, as a fixture: message `i` is in chat `chatOf(i)`, at second `i` after 2025-01-01, and has the
+ * text `wordOf(i)`. Ids follow the store's rule (second × 1,000,000) and every text is indexed, as insertMessage would.
+ */
+export const bulkMessages = (sql: Sql, chatOf: readonly ChatId[] | ((i: number) => ChatId), count: number, wordOf: (i: number) => string | null): void => {
+	const base = 1_735_689_600
+	const chat = typeof chatOf === 'function' ? chatOf : (i: number) => chatOf[i % chatOf.length] as ChatId
+	for (let from = 0; from < count; from += 5_000) {
+		const rows = Array.from({ length: Math.min(5_000, count - from) }, (_, k) => {
+			const i = from + k
+			return [(base + i) * 1_000_000, chat(i), `B${i}`, (base + i) * 1000, wordOf(i)]
+		})
+		sql.run(
+			`INSERT INTO messages (id, chat_id, wa_id, from_me, ts, kind, text, source)
+			SELECT value ->> 0, value ->> 1, value ->> 2, 0, value ->> 3, 'text', value ->> 4, 'live' FROM json_each(?)`,
+			JSON.stringify(rows),
+		)
+	}
+	sql.fts('INSERT INTO messages_fts (rowid, text, chat_id) SELECT id, text, chat_id FROM messages WHERE text IS NOT NULL AND id >= ?', base * 1_000_000)
 }
