@@ -299,6 +299,91 @@ describe('logout of a linked device', () => {
 		}))
 })
 
+describe('cancel', () => {
+	const stages: [string, 'qr' | 'code', (harness: Harness) => unknown][] = [
+		['before WhatsApp offers anything', 'qr', ({ session }) => outcome(session.start({ method: 'qr' }))],
+		['with a QR shown', 'qr', (harness) => startQr(harness)],
+		['while WhatsApp has not yet offered a way to pair by code', 'code', ({ session }) => outcome(session.start({ method: 'code', phone: PHONE }))],
+	]
+	it.each(stages)('ends a pairing the phone has not accepted %s, without sending an unlink', (_stage, method, begin) =>
+		withSession(async (harness) => {
+			const { session, auth, wa, reports } = harness
+			await begin(harness)
+			await flush()
+
+			expect(session.cancel()).toEqual({ cancelled: true, state: { kind: 'unpaired' } })
+			await flush()
+			expect(await session.status({ connect: false })).toEqual({ state: { kind: 'unpaired' } })
+			expect(auth.loadCreds()).toBeNull()
+			expect(wa.last.closed).toBe(true)
+			expect(wa.last.calls).not.toContain('logout')
+			expect(reports).toEqual([
+				{ type: 'pairing', method, durationMs: expect.any(Number), failure: expect.objectContaining({ code: 'conflict', message: 'pairing cancelled' }) },
+				expect.objectContaining({ type: 'ended', ending: 'cancelled' }),
+			])
+		}))
+
+	it('rejects the start call that was waiting for the offer', () =>
+		withSession(async ({ session }) => {
+			const started = outcome(session.start({ method: 'qr' }))
+			await flush()
+			session.cancel()
+			await flush()
+			expect(started.error).toMatchObject({ code: 'conflict', message: 'pairing cancelled' })
+		}))
+
+	it('is one synchronous step, so nothing can happen between its check and its cancel', () =>
+		withSession(async (harness) => {
+			await startQr(harness)
+			expect(harness.session.cancel()).not.toBeInstanceOf(Promise)
+		}))
+
+	it('refuses once the phone accepted, keeps the credentials, and lets the link finish', () =>
+		withSession(async (harness) => {
+			const { session, auth, wa } = harness
+			await startQr(harness)
+			wa.last.accept(JID)
+
+			expect(() => session.cancel()).toThrow(expect.objectContaining({ code: 'conflict', message: expect.stringContaining('already accepted') }))
+			expect(session.state).toMatchObject({ kind: 'pairing', jid: JID })
+			expect(auth.loadCreds()?.me?.id).toBe(JID)
+			expect(wa.last.closed).toBe(false)
+
+			wa.last.close(DisconnectReason.restartRequired)
+			await flush()
+			wa.last.open()
+			expect(session.state).toMatchObject({ kind: 'paired', jid: JID })
+		}))
+
+	it('does nothing when nothing is pairing, and says so', () =>
+		withSession(async ({ session, wa }) => {
+			expect(session.cancel()).toEqual({ cancelled: false, state: { kind: 'unpaired' } })
+			expect(wa.sockets).toHaveLength(0)
+		}))
+
+	it('leaves a paired device alone', () =>
+		withSession(
+			async ({ session, auth, wa }) => {
+				expect(session.cancel()).toEqual({ cancelled: false, state: { kind: 'paired', jid: JID, pairedAt: 1 } })
+				expect(auth.loadCreds()?.me?.id).toBe(JID)
+				expect(wa.sockets).toHaveLength(0)
+			},
+			asPaired,
+		))
+
+	it('lets a new pairing start straight after, unaffected by the cancelled one', () =>
+		withSession(async (harness) => {
+			const { session, wa } = harness
+			await startQr(harness)
+			session.cancel()
+			const second = session.start({ method: 'qr' })
+			await flush()
+			wa.last.offerQr('QR-B')
+			expect(await second).toEqual({ method: 'qr', qr: 'QR-B' })
+			expect(wa.last.closed).toBe(false)
+		}))
+})
+
 describe('a stale pairing', () => {
 	it('cannot end a newer pairing when its code request fails late', () =>
 		withSession(async ({ session, auth, wa }) => {

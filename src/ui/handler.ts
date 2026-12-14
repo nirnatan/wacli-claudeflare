@@ -1,12 +1,12 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailure } from '../commands/define'
-import type { CommandName, CommandOutput, CommandResult } from '../commands/registry'
+import type { CommandName, CommandOutput } from '../commands/registry'
+import { runCommand } from '../commands/run'
 import { readServiceMode } from '../service-mode'
 import type { ServiceModeSetting } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, pageLine } from '../log'
 import { describeError } from '../wa/errors'
-import type { StatusResult } from '../wa/session'
 import type { Markup } from './html'
 import { accountPath } from './paths'
 import type { AccountAction } from './paths'
@@ -45,9 +45,6 @@ function redirect(location: string, cookie?: string): Response {
 	return new Response(null, { status: 303, headers })
 }
 
-const runCommand = <N extends CommandName>(env: Env, account: string, name: N, params: unknown): Promise<CommandResult<N>> =>
-	env.ACCOUNT.getByName(account).execute(name, params) as Promise<CommandResult<N>> // the RPC stub's type drops execute's type parameter
-
 const commandFailed = (account: string, { code, error }: CommandFailure): Response => reply(HTTP_STATUS[code], failurePage(account, code, error))
 
 function onCommand<N extends CommandName>(
@@ -62,12 +59,9 @@ function onCommand<N extends CommandName>(
 	}
 }
 
-// Only a pairing the phone has not accepted is cancelled, so a stale page cannot log out a device that just linked.
-async function cancelPairing({ env, account }: Context, status: StatusResult): Promise<Response> {
-	if (!('pairing' in status) || status.pairing.stage === 'linking') return redirect(accountPath(account))
-	const ended = await runCommand(env, account, 'auth.logout', {})
-	return ended.ok ? redirect(accountPath(account)) : commandFailed(account, ended)
-}
+// The phone accepted while the page was open: the account page shows where the pairing is now.
+const cancelFailed = ({ account }: Context, failure: CommandFailure): Response =>
+	failure.code === 'conflict' ? redirect(accountPath(account)) : commandFailed(account, failure)
 
 async function startFailed(context: Context, failure: CommandFailure): Promise<Response> {
 	if (failure.code !== 'params') return commandFailed(context.account, failure)
@@ -120,7 +114,7 @@ const ROUTES: Route[] = [
 		method: 'POST',
 		pattern: accountPattern('cancel'),
 		access: 'session',
-		handle: onCommand('auth.status', () => ({}), cancelPairing),
+		handle: onCommand('auth.cancel', () => ({}), ({ account }) => redirect(accountPath(account)), cancelFailed),
 	},
 	{
 		method: 'POST',

@@ -1,3 +1,4 @@
+import type * as v from 'valibot'
 import { authCommands } from './auth'
 import { CommandError } from './define'
 import type { Command, CommandFailure } from './define'
@@ -6,6 +7,9 @@ const defined = { ...authCommands } satisfies Record<string, Command>
 
 type Defined = typeof defined
 export type CommandName = keyof Defined
+type KeysOfUnion<T> = T extends unknown ? keyof T : never
+/** Every parameter name the command's schema accepts, across the branches of a variant. */
+export type CommandParamKey<N extends CommandName> = KeysOfUnion<v.InferInput<Defined[N]['params']>> & string
 export type CommandOutput<N extends CommandName> = Awaited<ReturnType<Defined[N]['execute']>>
 export type CommandResult<N extends CommandName> = { ok: true; value: CommandOutput<N> } | CommandFailure
 

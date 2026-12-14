@@ -29,6 +29,11 @@ const WIPE_REASON: Record<Unlink, WipeReason> = {
 	not_linked: 'not_linked',
 	forced: 'forced',
 }
+export interface CancelResult {
+	cancelled: boolean // false when nothing was pairing
+	state: SessionState
+}
+
 export interface LogoutResult {
 	state: SessionState
 	unlink: Unlink
@@ -112,6 +117,17 @@ export class Session {
 			return { state: this.#state, connected } // read after the connect, which can revoke the session
 		}
 		return this.#snapshot()
+	}
+
+	/** Ends a pairing the phone has not accepted. One synchronous step, so a stale caller cannot unlink a device that has just linked. */
+	cancel(): CancelResult {
+		const pairing = this.#pairing
+		if (!pairing) return { cancelled: false, state: this.#state }
+		if (this.#acceptedJid()) throw new SessionError('conflict', 'the phone has already accepted this pairing, so it cannot be cancelled; use auth.logout to unlink the device')
+		this.#endPairing(pairing, new SessionError('conflict', 'pairing cancelled'))
+		this.#connection.end()
+		this.#abandonPairing()
+		return { cancelled: true, state: this.#state }
 	}
 
 	async logout({ force }: { force: boolean }): Promise<LogoutResult> {
