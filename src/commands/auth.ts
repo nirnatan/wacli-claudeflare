@@ -8,6 +8,7 @@ import { CommandError, defineCommand, paramsOf } from './define'
 
 export const phone = v.pipe(
 	v.string('phone must be a string'),
+	v.description('A phone number with its country code. Spaces, dots, hyphens, parentheses and a leading plus are removed, and what is left must be 7 to 15 digits.'),
 	v.transform((typed) => typed.replace(/[\s().-]/g, '').replace(/^\+/, '')), // separators people type: +972 (50) 123-4567
 	v.regex(/^[0-9]{7,15}$/, 'phone must be 7 to 15 digits with the country code'),
 )
@@ -27,9 +28,11 @@ export const authCommands = {
 	'auth.status': defineCommand({
 		effect: 'session',
 		scope: 'read', // an agent checks where the account stands; connecting is not reading, so `connect` asks for admin below
+		description:
+			'Where the account stands: whether it is paired, and the sync schedule, the last run and the day\'s budget. Pairing, unpairing and opening a connection are the owner\'s, done from the pages, and are not available here.',
 		params: paramsOf({
-			connect: v.optional(v.boolean('connect must be a boolean'), false),
-			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false), // for the pairing page only: GET /status leaves it out, and API clients draw from the text
+			connect: v.optional(v.pipe(v.boolean('connect must be a boolean'), v.description('Opens a connection to WhatsApp. Only the owner may, from the pages: with this service\'s agent token it is always refused as forbidden. Leave it out.')), false),
+			drawQr: v.optional(v.pipe(v.boolean('drawQr must be a boolean'), v.description('For the pairing page. Leave it out.')), false), // GET /status leaves it out, and API clients draw from the text
 		}),
 		run: async ({ session, sync, scopes }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus }> => {
 			if (connect && !scopes.has('admin')) throw new CommandError('forbidden', 'this token cannot open a connection; use the pages')

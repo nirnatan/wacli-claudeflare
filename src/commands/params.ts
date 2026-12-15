@@ -6,15 +6,16 @@ import { CommandError } from './define'
 const LIMIT_MESSAGE = `limit must be a whole number from 1 to ${MAX_PAGE_SIZE}`
 
 /** A page size, rejected outside its range rather than clamped, so a caller that asked for 500 learns it got 200. */
-const limitOf = (fallback: number) => v.optional(v.pipe(v.number(LIMIT_MESSAGE), v.integer(LIMIT_MESSAGE), v.minValue(1, LIMIT_MESSAGE), v.maxValue(MAX_PAGE_SIZE, LIMIT_MESSAGE)), fallback)
+const limitOf = (fallback: number) =>
+	v.optional(v.pipe(v.number(LIMIT_MESSAGE), v.integer(LIMIT_MESSAGE), v.minValue(1, LIMIT_MESSAGE), v.maxValue(MAX_PAGE_SIZE, LIMIT_MESSAGE), v.description(`How many items to return, 1 to ${MAX_PAGE_SIZE}; ${fallback} when left out.`)), fallback)
 
 export const limit = limitOf(50)
 export const messageLimit = limitOf(20) // a page of messages holds texts of up to 2,000 characters each
 
-export const cursor = v.optional(v.string('cursor must be a string'))
+export const cursor = v.optional(v.pipe(v.string('cursor must be a string'), v.description('The `nextCursor` of the previous page of the same call, to read the next page; leave out for the first page.')))
 
 /** An opaque id as a client sends it. Whether it names anything is the command's answer, `not_found`, so a malformed id and an unknown one look alike. */
-export const idText = (name: string) => v.string(`${name} must be a string`)
+export const idText = (name: string, what: string) => v.pipe(v.string(`${name} must be a string`), v.description(what))
 
 /** What a command says when a caller names something this service never made or no longer has. The message never quotes the input. */
 export const notFound = (what: string): never => {

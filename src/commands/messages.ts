@@ -13,8 +13,15 @@ import { defineRead } from './read'
 const since = v.pipe(
 	v.string('since must be a string'),
 	v.regex(ISO_TIME, 'since must be an ISO 8601 time in UTC ending in Z'),
-	v.check((text) => isoTimeOrNull(Date.parse(text))?.slice(0, 19) === text.slice(0, 19), 'since must be a date and a time that exist'), // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
-	v.transform((text) => Date.parse(text) as EpochMs),
+	v.description('An ISO 8601 time in UTC ending in Z, for example 2026-12-14T09:30:00Z; keeps messages stamped at or after it. It must be a date and a time that exist.'),
+	v.rawTransform(({ dataset, addIssue, NEVER }) => {
+		const ms = Date.parse(dataset.value)
+		if (isoTimeOrNull(ms)?.slice(0, 19) !== dataset.value.slice(0, 19)) {
+			addIssue({ message: 'since must be a date and a time that exist' }) // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
+			return NEVER
+		}
+		return ms as EpochMs
+	}),
 )
 
 export const MAX_QUERY_LENGTH = 1_000 // characters; a search reads at most 32 words
@@ -23,7 +30,7 @@ export const messageCommands = {
 	'messages.list': defineRead({
 		description:
 			"Lists a chat's messages, newest first, 20 by default, with sender, text, quote, and reactions as a count per emoji; a field a message does not have is left out. A text over 2,000 characters is cut and marked `isExcerpt`; messages.get returns it whole and names who reacted.",
-		params: paramsOf({ chat: idText('chat'), cursor, limit: messageLimit }),
+		params: paramsOf({ chat: idText('chat', 'The `id` of the chat.'), cursor, limit: messageLimit }),
 		run: ({ sql }, params): MessagesListResult => messagePage(sql, getChat(sql, chatIdOf(params.chat)) ?? notFound('chat'), positionOf(params.cursor, messageCursor.decode), params.limit),
 	}),
 	// The words are message content and can be a phone number, so they come in a body, never in a URL (decision 13).
@@ -31,8 +38,13 @@ export const messageCommands = {
 		description:
 			'Finds messages that contain every word of `query`, newest first, 20 by default, in all chats or in one `chat`, each with its chat and its reactions as a count per emoji. A text over 2,000 characters is cut around the first word found and marked `isExcerpt`.',
 		params: paramsOf({
-			query: v.pipe(v.string('query must be a string'), v.minLength(1, 'query must not be empty'), v.maxLength(MAX_QUERY_LENGTH, `query must be at most ${MAX_QUERY_LENGTH} characters`)),
-			chat: v.optional(idText('chat')),
+			query: v.pipe(
+				v.string('query must be a string'),
+				v.minLength(1, 'query must not be empty'),
+				v.maxLength(MAX_QUERY_LENGTH, `query must be at most ${MAX_QUERY_LENGTH} characters`),
+				v.description('Words to find; a message must contain every one. They are words, not search syntax.'),
+			),
+			chat: v.optional(idText('chat', 'The `id` of a chat, to search only that chat; leave out to search every chat.')),
 			cursor,
 			limit: messageLimit,
 		}),
@@ -44,7 +56,13 @@ export const messageCommands = {
 	// A time is no secret and its digit runs are at most 4 long, and a message id is letters, so both travel in the URL like a cursor: `GET /messages?since=...`.
 	'messages.since': defineRead({
 		description: `The inbox: messages of every chat, newest first, 20 by default, as messages.list shows them plus \`chat\` and \`chatName\`. With neither \`since\` nor \`after\` it lists the newest messages. \`incoming\` keeps others' messages. \`since\` (ISO, UTC) keeps those stamped at or after it; \`after\` (a message id) those after it in time order, never itself, so a message stored later with an older time is not found by it: keep a margin with \`since\`. A sync can store a message a sync interval or more after its stamp, and nothing records arrival: for what came since your last call, pass \`since\` earlier than that call by more than the sync interval and drop the ids you have seen. A page reads at most ${SINCE_SCAN_ROWS} messages: a short or empty page with a \`nextCursor\` means keep going.`,
-		params: paramsOf({ since: v.optional(since), after: v.optional(idText('after')), incoming: v.optional(v.boolean('incoming must be a boolean'), false), cursor, limit: messageLimit }),
+		params: paramsOf({
+			since: v.optional(since),
+			after: v.optional(idText('after', 'The `id` of a message: keeps messages after it in time order.')),
+			incoming: v.optional(v.pipe(v.boolean('incoming must be a boolean'), v.description("true keeps only other people's messages, not the owner's own.")), false),
+			cursor,
+			limit: messageLimit,
+		}),
 		run: ({ sql }, params): MessagesSinceResult => {
 			const after = params.after === undefined ? 0 : (getMessage(sql, messageIdOf(params.after)) ?? notFound('message')).id + 1 // a stale id is told, not read as an empty page
 			const fromId = Math.max(params.since === undefined ? 0 : messageIdBase(params.since), after)
@@ -53,7 +71,7 @@ export const messageCommands = {
 	}),
 	'messages.get': defineRead({
 		description: 'Returns one message by its `id`, with its whole text, its media size, its chat, and each reaction with who reacted and when.',
-		params: paramsOf({ message: idText('message') }),
+		params: paramsOf({ message: idText('message', 'The `id` of the message.') }),
 		run: ({ sql }, { message }): MessagesGetResult => ({ item: messageDetail(sql, getMessage(sql, messageIdOf(message)) ?? notFound('message')) }),
 	}),
 }

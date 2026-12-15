@@ -16,13 +16,19 @@ const name = v.pipe(
 	v.string('name must be a string'),
 	v.minLength(1, 'name must not be empty'),
 	v.maxLength(MAX_NAME_LENGTH, `name must be at most ${MAX_NAME_LENGTH} characters`),
+	v.description('Words of a person or group name; each must start a word of the name. Case and accents are ignored.'),
 )
 
 export const chatCommands = {
 	'chats.list': defineRead({
 		description:
 			'Lists chats, newest activity first, 50 by default, each with its id, JID, kind, name and unread count; `kind` filters, and `unread` keeps the chats with unread messages. Pass an `id` to chats.get or messages.list. A chat that gets a message between two pages can be skipped, because the order is by last activity.',
-		params: paramsOf({ kind: v.optional(v.picklist(CHAT_KINDS, `kind must be one of ${CHAT_KINDS.join(', ')}`)), unread: v.optional(v.boolean('unread must be a boolean'), false), cursor, limit }),
+		params: paramsOf({
+			kind: v.optional(v.pipe(v.picklist(CHAT_KINDS, `kind must be one of ${CHAT_KINDS.join(', ')}`), v.description('Keep only chats of this kind.'))),
+			unread: v.optional(v.pipe(v.boolean('unread must be a boolean'), v.description('true keeps only chats with unread messages.')), false),
+			cursor,
+			limit,
+		}),
 		run: ({ sql }, params): ChatsListResult => {
 			const page = listChats(sql, { kind: params.kind, unread: params.unread, after: positionOf(params.cursor, chatCursor.decode), limit: params.limit })
 			return { items: chatViews(sql, page.items), nextCursor: page.nextCursor }
@@ -30,7 +36,7 @@ export const chatCommands = {
 	}),
 	'chats.get': defineRead({
 		description: "Returns one chat by its `id`, with both forms of a person's JID and, for a group, its description and members with their names. `group` is null when the service has not stored the group's details.",
-		params: paramsOf({ chat: idText('chat') }),
+		params: paramsOf({ chat: idText('chat', 'The `id` of a chat, as chats.list, chats.find or a message gave it.') }),
 		run: ({ sql }, { chat }): ChatsGetResult => ({ item: chatDetail(sql, getChat(sql, chatIdOf(chat)) ?? notFound('chat')) }),
 	}),
 	// A phone number and a name are private, so they come in a body, never in a URL (decision 13). `phone` is the same rule `auth.start` applies.
