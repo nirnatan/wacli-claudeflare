@@ -29,7 +29,7 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \`API_TOKEN\`), and pair by QR code or pairing code.
 - Never ask for that password in the chat, and never type it anywhere. If the owner offers it, decline and send them to the page.
 - Pairing, cancelling and unlinking exist only on those pages.
-- After step 2, run \`node wa.mjs account status\`. \`whatsapp\` reads \`linked\` when it worked. If it does not, \`ownerAction\` says what to tell the owner.
+- The owner can pair while you do steps 2 and 3. Once you hold the key, run \`node wa.mjs account status\`. \`whatsapp\` reads \`linked\` when it worked. If it does not, \`ownerAction\` says what to tell the owner.
 
 ## 2. Get your key (the owner does this once)
 
@@ -52,6 +52,7 @@ node wa.mjs login --url ${origin} --token-file ~/wa-agent-token
 node wa.mjs account status
 \`\`\`
 
+- In this document \`wa\` means \`node wa.mjs\`. Until the account is linked, \`sync\` fails with \`conflict\` (exit 1) and reads are empty: tell the owner, there is nothing to fix.
 - Without a file, set \`WA_URL\` and \`WA_TOKEN\` in the environment, or pipe the token: \`... | node wa.mjs login --url ${origin} --token-stdin\`. The token is never a flag.
 - \`node wa.mjs --help\` lists everything. \`node wa.mjs <command> --help\` gives one command's flags and route. Do not guess flags.
 - If \`wa\` prints a \`cli_stale\` notice on stderr, download \`${origin}/wa.mjs\` again.
