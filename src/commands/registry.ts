@@ -19,6 +19,9 @@ export type CommandResult<N extends CommandName> = { ok: true; value: CommandOut
 
 const commands: { [N in CommandName]: Command<Defined[N]['params'], CommandOutput<N>> } = defined // the mapped type keeps a name's output tied to that name
 
+/** Every command, for what derives from the registry (the MCP tools) instead of naming commands. */
+export const commandEntries: readonly (readonly [CommandName, Command])[] = Object.entries(defined) as (readonly [CommandName, Command])[]
+
 const isCommandName = (name: string): name is CommandName => Object.hasOwn(commands, name)
 
 export function commandNamed<N extends CommandName>(name: N): Command<Defined[N]['params'], CommandOutput<N>> {
