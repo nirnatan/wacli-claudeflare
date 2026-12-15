@@ -1,8 +1,16 @@
+import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../../src/account-name'
 import { ROUTES } from '../../src/api/routes'
 import type { Route } from '../../src/api/routes'
+import type { CommandEffect } from '../../src/commands/define'
+import { commandEntries } from '../../src/commands/registry'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { toolsFor } from '../../src/mcp/tools'
+import type { McpTool } from '../../src/mcp/tools'
 import { AGENT_SCOPES } from '../../src/scopes'
+import type { Scope } from '../../src/scopes'
+
+/** What the CLI may ever expose, whatever a token carries: a pipeline can send in a loop, so sending and pairing stay out until PR 9 decides (PLAN.md). */
+export const CLI_SCOPES: readonly Scope[] = ['read', 'sync']
 
 export type ParamSource = 'path' | 'query' | 'body'
 
@@ -19,6 +27,7 @@ export interface SpecParam {
 export interface SpecCommand {
 	name: string // what the CLI is called with: the tool name with its first underscore a space
 	tool: string
+	effect: CommandEffect
 	description: string
 	method: Route['method']
 	path: string // under /v1/accounts/:account
@@ -27,6 +36,7 @@ export interface SpecCommand {
 
 export interface Spec {
 	instructions: string
+	account: { default: string; pattern: string; help: string } // the service's own rule, so the CLI refuses a name before it reaches a URL
 	commands: readonly SpecCommand[]
 }
 
@@ -44,9 +54,11 @@ function paramOf(tool: string, name: string, property: Property, required: boole
 }
 
 /** What the CLI offers: the tools the agent's bearer may call, each with the route that REST serves it by. Everything in it comes from the registry. */
-export function buildSpec(): Spec {
-	const commands = toolsFor(AGENT_SCOPES).map(({ command, definition }): SpecCommand => {
+export function buildSpec(tools: readonly McpTool[] = toolsFor(AGENT_SCOPES)): Spec {
+	const effects = new Map(commandEntries.map(([name, entry]) => [name, entry.effect]))
+	const commands = tools.map(({ command, scope, definition }): SpecCommand => {
 		const tool = definition.name
+		if (!CLI_SCOPES.includes(scope)) throw new Error(`${tool} needs the ${scope} scope, which the CLI never exposes`)
 		const matches = ROUTES.filter((route) => route.command === command)
 		const [row] = matches
 		if (matches.length !== 1 || row === undefined) throw new Error(`${tool} has ${matches.length} REST routes, and the CLI needs exactly one`)
@@ -60,7 +72,7 @@ export function buildSpec(): Spec {
 			if (source === undefined) throw new Error(`${tool}.${name} is a parameter and the route says where it goes: nowhere`)
 			return paramOf(tool, name, properties[name] as Property, required.has(name), source)
 		})
-		return { name: tool.replace('_', ' '), tool, description: definition.description ?? '', method: row.method, path: row.path, params }
+		return { name: tool.replace('_', ' '), tool, effect: effects.get(command)!, description: definition.description ?? '', method: row.method, path: row.path, params }
 	})
-	return { instructions: SERVER_INSTRUCTIONS, commands }
+	return { instructions: SERVER_INSTRUCTIONS, account: { default: DEFAULT_ACCOUNT, pattern: ACCOUNT_NAME_FIELD.pattern, help: ACCOUNT_NAME_HELP }, commands }
 }
