@@ -10,7 +10,8 @@
     "lint": "wrangler types && oxlint --report-unused-disable-directives --deny-warnings",
     "test": "npm run gen && vitest run --project 'unit-*' --coverage",
     "test:canary": "npm run gen && vitest run --project canary",
-    "check:local-auth": "npm run gen && node scripts/check-local-auth.mjs"
+    "check:local-auth": "npm run gen && node scripts/check-local-auth.mjs",
+    "check:local-mcp": "npm run gen && node scripts/check-local-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
