@@ -60,6 +60,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const secretsFile = args.includes('--secrets-file') ? args[args.indexOf('--secrets-file') + 1] : undefined
 	const call = { args, stdin: readFileSync(0, 'utf8'), env: process.env, secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
 	appendFileSync(join(dir, 'calls.jsonl'), JSON.stringify(call) + '\n')
+	if (world.hangOnDeploy && args[0] === 'deploy') await new Promise((resolve) => setTimeout(resolve, 5_000)) // a deploy still running when the setup is stopped
 	const { code, stdout, stderr } = fakeWrangler(world, args, process.env, process.cwd())
 	writeFileSync(join(dir, 'world.json'), JSON.stringify(world))
 	process.stdout.write(stdout)

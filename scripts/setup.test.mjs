@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,6 +33,7 @@ const flagOf = (args, name) => (args.includes(name) ? args[args.indexOf(name) + 
 const isDeploy = (call) => call.args[0] === 'deploy'
 
 class Killed extends Error {}
+const DEAD_PID = spawnSync(process.execPath, ['-e', '']).pid // a process that has ended
 
 /**
  * A checkout in a temp folder, the fake wrangler run in process with the environment `childEnv` would give it, and a `fetch` that answers as the
@@ -138,7 +139,7 @@ function harness({ world = {}, env = {} } = {}) {
 			killed = true
 			code = 1
 			mkdirSync(file(), { recursive: true, mode: 0o700 })
-			writeFileSync(file('lock'), '999999\n', { mode: 0o600 }) // a kill leaves its lock behind
+			writeFileSync(file('lock'), `${DEAD_PID}\n`, { mode: 0o600 }) // a kill leaves its lock behind
 		}
 		const r = { code, killed, steps, text: lines.join('\n'), argv, interactive, human, typed, before, calls: calls.slice(before.calls), requests: requests.slice(before.requests) }
 		if (confirmedRotate(r)) { // a person's rotate gave an adopted Worker a pair this checkout holds
@@ -607,10 +608,20 @@ test('a lock keeps two runs apart and names the way out', async () => {
 	const h = harness()
 	const [a, b] = await Promise.all([h.run(['--yes']), h.run(['--yes'])])
 	assert.deepEqual([a.code, b.code].toSorted((x, y) => x - y), [0, 1])
-	assert.match((a.code === 1 ? a : b).text, /^Next: if none is running \(a killed run leaves it behind\), delete \S+lock, then run npm run setup -- --yes$/m)
+	assert.match((a.code === 1 ? a : b).text, new RegExp(`holds \\S+lock \\(process ${process.pid}\\)`))
+	assert.match((a.code === 1 ? a : b).text, /^Next: if none is running, delete \S+lock, then run npm run setup -- --yes$/m)
+	writeFileSync(h.file('lock'), 'not a pid\n')
+	assert.match((await h.run(['--yes'])).text, /Another run of the setup holds \S+lock\. Wait/)
+	rmSync(h.file('lock'))
+	writeFileSync(h.file('lock'), `${DEAD_PID}\n`)
+	const stale = await h.run(['--yes'])
+	assert.equal(stale.code, 0, stale.text)
+	assert.match(stale.text, new RegExp(`Removed \\S+lock: the run that left it \\(process ${DEAD_PID}\\) is no longer running\\.`))
+	assert.equal(existsSync(h.file('lock')), false)
 })
 
-test('the secrets reach wrangler only as a file, never through argv, stdin or its environment, with the real child process', async () => {
+/** A checkout whose `wrangler` on PATH is the fake, run as a child process that keeps its world in a file. */
+function childCheckout(world = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'setup-spawn-'))
 	const dir = join(root, '.fake')
 	const bin = join(root, '.bin')
@@ -621,9 +632,13 @@ test('the secrets reach wrangler only as a file, never through argv, stdin or it
 	writeFileSync(join(root, 'wrangler.jsonc'), `{ "name": "${NAME}", "vars": ${JSON.stringify(VARS)} }\n`)
 	writeFileSync(join(bin, 'wrangler'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`)
 	chmodSync(join(bin, 'wrangler'), 0o755)
-	writeFileSync(join(dir, 'world.json'), JSON.stringify({ loggedIn: true, accounts: [{ id: A, name: 'Personal' }], workers: {}, subdomains: SUBDOMAINS }))
+	writeFileSync(join(dir, 'world.json'), JSON.stringify({ loggedIn: true, accounts: [{ id: A, name: 'Personal' }], workers: {}, subdomains: SUBDOMAINS, ...world }))
 	const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_WRANGLER_DIR: dir, API_TOKEN: 'decoy-from-the-environment-0000000', AGENT_TOKEN: 'decoy-agent-from-the-environment-0', CLAUDECODE: '1', WRANGLER_LOG: 'debug' }
-	const world = () => JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8'))
+	return { root, dir, env, world: () => JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8')) }
+}
+
+test('the secrets reach wrangler only as a file, never through argv, stdin or its environment, with the real child process', async () => {
+	const { root, dir, env, world } = childCheckout()
 	const lines = []
 	const code = await main(['--yes'], { root, env, run: spawnWrangler(root, env), interactive: false, out: (line) => lines.push(line), now: () => 0, sleep: async () => {}, fetch: fetchFor(world) })
 	assert.equal(code, 0, lines.join('\n'))
@@ -813,4 +828,34 @@ test('the keys go only to a Worker that serves this checkout\'s own build of wa.
 	const r = await other.run(['--yes'], { fetch })
 	assert.equal(r.code, 1)
 	assert.match(r.text, /\/wa\.mjs is not the build this run deployed/)
+})
+
+test('Ctrl-C or a kill during a deploy releases the lock; a kill -9 leaves one that the next run removes, since its process is gone', async () => {
+	for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGKILL', null]]) {
+		const { root, env, dir } = childCheckout({ hangOnDeploy: true })
+		const driver = join(root, 'driver.mjs')
+		writeFileSync(driver, `import { main } from ${JSON.stringify(join(REPO, 'scripts', 'setup.mjs'))}\nprocess.exitCode = await main(['--yes'], { root: ${JSON.stringify(root)}, interactive: false })\n`)
+		const child = spawn(process.execPath, [driver], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+		let out = ''
+		const exited = new Promise((resolve) => child.on('exit', (status, killedBy) => resolve({ status, killedBy })))
+		await new Promise((resolve) => child.stdout.on('data', (chunk) => (out += chunk) && /\[4\/6\] Deploying/.test(out) && resolve()))
+		child.kill(signal)
+		const end = await exited
+		const lock = join(root, '.install', 'lock')
+		if (code !== null) {
+			assert.equal(end.status, code, signal)
+			assert.equal(existsSync(lock), false, signal)
+			continue
+		}
+		assert.equal(end.killedBy, 'SIGKILL')
+		assert.equal(readFileSync(lock, 'utf8'), `${child.pid}\n`)
+		const world = JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8'))
+		writeFileSync(join(dir, 'world.json'), JSON.stringify({ ...world, hangOnDeploy: false }))
+		const lines = []
+		let clock = 0
+		const again = await main(['--yes'], { root, env, run: spawnWrangler(root, env), interactive: false, out: (line) => lines.push(line), now: () => clock, sleep: async (ms) => void (clock += ms), fetch: async () => new Response('', { status: 404 }) })
+		assert.match(lines.join('\n'), new RegExp(`Removed \\S+lock: the run that left it \\(process ${child.pid}\\) is no longer running\\.`))
+		assert.equal(again, 1) // the fetch answers nothing, so it stops later, with the lock released
+		assert.equal(existsSync(lock), false)
+	}
 })

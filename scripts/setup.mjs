@@ -150,6 +150,15 @@ export function parseRecord(text) {
 }
 
 /** `.install/`: the record is the one fact of ownership; the secrets stay in files. */
+const running = (pid) => {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch (error) {
+		return error.code === 'EPERM' // it runs as another user
+	}
+}
+
 class Home {
 	constructor(root, step) {
 		this.dir = join(root, '.install')
@@ -207,13 +216,19 @@ class Home {
 			say(`  Moved .install/${file}, which no record explains, to .install/${file}.unused-${suffix}. It is never sent.`)
 		}
 	}
-	acquire(next) {
+	/** The lock holds the pid of the run that took it; one whose process is gone (a kill -9, a crash) is removed, and the run says so. */
+	acquire(next, say) {
 		mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-		try {
-			writeFileSync(this.lock, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
-		} catch (error) {
-			if (error.code !== 'EEXIST') throw error
-			throw stop(`Another run of the setup holds ${this.lock}. Wait for it to end.`, { ...next, first: `if none is running (a killed run leaves it behind), delete ${this.lock}` })
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return writeFileSync(this.lock, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
+			} catch (error) {
+				if (error.code !== 'EEXIST') throw error
+			}
+			const pid = Number(/^([1-9][0-9]*)\n$/.exec(this.read(this.lock) ?? '')?.[1])
+			if (attempt > 0 || !pid || running(pid)) throw stop(`Another run of the setup holds ${this.lock}${pid ? ` (process ${pid})` : ''}. Wait for it to end.`, { ...next, first: `if none is running, delete ${this.lock}` })
+			rmSync(this.lock, { force: true })
+			say(`  Removed ${this.lock}: the run that left it (process ${pid}) is no longer running.`)
 		}
 	}
 	release() {
@@ -288,10 +303,18 @@ async function install(argv, deps, say, remember) {
 	if (!deps.interactive && !args.yes) throw stop('There is no terminal to confirm at (an AI agent or CI runs this). With --yes it installs on a free name or deploys to the Worker this checkout owns, and prints the account and the name before it deploys. Adopting a Worker, and rotating the secrets of an adopted one, need you to type the name in your own terminal, and are refused where an agent or CI runs.', { args: [...argv, '--yes'] })
 	const home = new Home(deps.root, deps.step)
 	home.inspect(retry)
-	home.acquire(retry)
+	home.acquire(retry, say)
+	const interrupted = (signal) => { // Ctrl-C outside a question, or a kill: the lock goes with the run
+		home.release()
+		process.exit(signal === 'SIGINT' ? 130 : 143)
+	}
+	process.once('SIGINT', interrupted)
+	process.once('SIGTERM', interrupted)
 	try {
 		return await installLocked(argv, args, deps, home, say, remember)
 	} finally {
+		process.off('SIGINT', interrupted)
+		process.off('SIGTERM', interrupted)
 		home.release()
 	}
 }
