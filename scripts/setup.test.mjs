@@ -323,6 +323,7 @@ const FAULTS = {
 	'the deploy prints no address': { set: (w) => void (w.quiet = true) },
 	'the checks never pass in time': { lag: 10_000, passes: true },
 	'the CLI does not match its digest': { set: (w) => void (w.wrongSha = true), passes: true },
+	'the Worker was changed outside this checkout': { set: (w) => Object.values(w.workers).forEach((workers) => Object.values(workers).forEach((worker) => (worker.changed = true))), existing: true, aPersonMayReplace: true },
 }
 
 test('after any single failure of a deploying run, the printed next step converges, and every run keeps the invariants', async () => {
@@ -334,12 +335,14 @@ test('after any single failure of a deploying run, the printed next step converg
 		seen.add(key)
 		const clean = await cellOf(cell.where, cell.record, cell.pair, cell.n).run(cell.argv, cell.person)
 		for (const [fault, setup] of Object.entries(FAULTS)) {
+			if (setup.existing && !clean.calls.find(isDeploy).existed) continue
 			const h = cellOf(cell.where, cell.record, cell.pair, cell.n)
 			setup.set?.(h.world())
 			h.state.lag = setup.lag ?? 0
 			const r = await h.run(cell.argv, cell.person)
 			assertInvariants(h, r, `${cell.cell} ${fault}`)
-			assert.equal(r.code, 1, `${cell.cell} ${fault}: ${r.text}`)
+			if (setup.aPersonMayReplace && cell.person.human && !cell.person.yes) assert.match(r.text, /wrangler stopped before uploading anything/, `${cell.cell} ${fault}`)
+			else assert.equal(r.code, 1, `${cell.cell} ${fault}: ${r.text}`)
 			if (setup.passes) Object.assign(h.world(), { deployFails: null, wrongSha: false })
 			h.state.lag = 0
 			await follow(h, r, `${cell.cell} ${fault}`)
@@ -686,4 +689,26 @@ test('adopting, and rotating an adopted Worker, are refused at a terminal wherev
 	assert.equal(adopted.code, 0, adopted.text)
 	assert.equal(h.record().holdsKeys, false)
 	assert.equal((await h.run(['--rotate'], { interactive: true, human: true })).code, 0)
+})
+
+test('a Worker changed outside this checkout is not overwritten unasked: wrangler runs with --strict, and only a person replaces the change', async () => {
+	const h = harness()
+	assert.equal((await h.run(['--yes'])).code, 0)
+	h.worker().changed = true
+	const agent = await h.run(['--yes', '--update'])
+	assertInvariants(h, agent)
+	assert.equal(agent.code, 1)
+	assert.ok(agent.calls.filter(isDeploy).every((call) => call.args.includes('--strict')))
+	assert.equal(h.worker().deploys, 1)
+	assert.equal(h.worker().changed, true)
+	assert.match(agent.text, /wrangler stopped before uploading anything: "wacli-claudeflare" was changed outside this checkout/)
+	assert.match(agent.text, /^Next: run npm run setup -- --update in your own terminal, without --yes$/m)
+	const declined = await h.run(['--update'], { interactive: true, human: true, answer: 'declines' })
+	assert.match(declined.text, /Not confirmed\. Nothing was uploaded\./)
+	assert.equal(h.worker().changed, true)
+	const person = await h.run(['--update'], { interactive: true, human: true })
+	assertInvariants(h, person)
+	assert.equal(person.code, 0, person.text)
+	assert.deepEqual(person.calls.filter(isDeploy).map((call) => call.args.includes('--strict')), [true, false])
+	assert.equal(h.worker().deploys, 2)
 })

@@ -26,6 +26,8 @@ export function fakeWrangler(world, args, env) {
 		if (world.deployFails === 'subdomain') return answer(1, '', 'You need to register a workers.dev subdomain before publishing to workers.dev')
 		if (world.deployFails && world.deployFails !== 'after-upload') return answer(1, '', world.deployFails)
 		if (!secretsFile && !workers[name]?.secrets.API_TOKEN) return answer(1, '', 'The following required secrets have not been set: API_TOKEN')
+		if (workers[name]?.changed && args.includes('--strict')) return answer(1, '', '▲ [WARNING] You are about to upload a Worker that was last updated via the script API.\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag')
+		if (workers[name]) delete workers[name].changed // without --strict and a terminal, wrangler says yes to its own warning
 		if (!workers[name]) ((world.history ??= {})[account] ??= {})[name] = 'created'
 		workers[name] ??= { secrets: {} }
 		if (secretsFile) for (const line of readFileSync(secretsFile, 'utf8').split('\n').filter(Boolean)) workers[name].secrets[line.split('=')[0]] = line.slice(line.indexOf('=') + 1)

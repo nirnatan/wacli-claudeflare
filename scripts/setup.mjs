@@ -14,6 +14,7 @@ const PAIR_FILES = ['secrets.env', 'secrets.env.next', 'agent-token']
 const NAME_RULE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/ // a Worker name is a DNS label
 const HOST_NAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/ // the rule src/public.ts holds a host to before llms.txt writes it
 const FREE = /\[code: (?:10007|10090)\]/ // the codes wrangler's isWorkerNotFoundError accepts, as its renderError prints them
+const STRICT_STOP = /Aborting the upload operation because of conflicts/ // getDeployConfirmFunction in wrangler's cli.js, with --strict and no terminal
 /**
  * wrangler's rules for "an AI agent runs this" (`providers` in its cli.js, type "agent"), one per row: every condition holds, a name that is set or
  * [name, value]. A test checks them against wrangler's source. wrangler's environment loses the first name of each row, because an agent's deploy
@@ -61,7 +62,7 @@ export function childEnv(root, env) {
 export function spawnWrangler(root, env) {
 	return (args) =>
 		new Promise((resolve) => {
-			const child = spawn('wrangler', args, { cwd: root, env: childEnv(root, env), stdio: ['ignore', 'pipe', 'pipe'] }) // no stdin: wrangler cannot prompt, it declines
+			const child = spawn('wrangler', args, { cwd: root, env: childEnv(root, env), stdio: ['ignore', 'pipe', 'pipe'] }) // no stdin: wrangler cannot prompt, and says yes to its own deploy warnings unless --strict
 			let stdout = ''
 			let stderr = ''
 			child.stdout.on('data', (chunk) => (stdout += chunk))
@@ -432,8 +433,17 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	else {
 		step(4, `Deploying "${name}" to ${where} with ${shownVars(vars)}`)
 		home.saveRecord({ name, account, vars, holdsKeys, done: false, url: record?.url ?? null }) // before the deploy: a deploy Cloudflare took but wrangler reported as failed is still this checkout's
-		const deploy = await run(['deploy', '--name', name, ...Object.entries(vars).flatMap(([key, value]) => ['--var', `${key}:${value}`]), ...(file ? ['--secrets-file', file] : [])])
+		const deployWith = (strict) => run(['deploy', '--name', name, ...Object.entries(vars).flatMap(([key, value]) => ['--var', `${key}:${value}`]), ...(file ? ['--secrets-file', file] : []), ...(strict ? ['--strict'] : [])])
+		let deploy = await deployWith(true)
 		output = deploy.stdout + deploy.stderr
+		if (deploy.code !== 0 && STRICT_STOP.test(output)) {
+			const why = `wrangler stopped before uploading anything: "${name}" was changed outside this checkout since its last deploy (in the dashboard, through the API, or with a secret one of the settings would replace):\n${tail(output)}`
+			if (args.yes || !deps.interactive || agentSign(deps.env)) throw stop(`${why}\nReplacing those changes with this checkout's code needs you to type the name in your own terminal.`, { args: argv.filter((arg) => arg !== '--yes'), terminal: true })
+			say(why)
+			if ((await deps.ask(`  Type the Worker name (${name}) to replace those changes with this checkout's code: `)).trim() !== name) throw stop('Not confirmed. Nothing was uploaded.', { args: argv.filter((arg) => arg !== '--yes'), terminal: true })
+			deploy = await deployWith(false)
+			output = deploy.stdout + deploy.stderr
+		}
 		if (deploy.code !== 0) {
 			if (/workers\.dev subdomain/i.test(output)) throw stop(`wrangler deploy failed:\n${tail(output)}\nThis account has no workers.dev subdomain yet.`, { ...retry, first: 'open https://dash.cloudflare.com, choose Workers & Pages and register your subdomain' })
 			if (/required secrets have not been set/i.test(output)) throw stop(`wrangler deploy failed:\n${tail(output)}\nThe Worker holds none of the required secrets.`, { args: ['--rotate'], terminal: !holdsKeys })
