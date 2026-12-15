@@ -59,7 +59,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(out, { recursive: true })
   const wrote = [
     writeIfChanged(`${out}/wa.mjs`, code),
-    writeIfChanged(`${out}/cli-bundle.ts`, `export const CLI_BUILD = ${JSON.stringify(id)}\nexport const CLI_SOURCE = ${JSON.stringify(code)}\n`),
+    writeIfChanged(`${out}/cli-bundle.ts`, `export const CLI_BUILD = ${JSON.stringify(id)}\nexport const CLI_SHA256 = ${JSON.stringify(createHash('sha256').update(code).digest('hex'))}\nexport const CLI_SOURCE = ${JSON.stringify(code)}\n`),
   ]
   console.log(`wa.mjs ${Buffer.byteLength(code)} bytes, build ${id}, ${wrote.some(Boolean) ? 'written' : 'unchanged'}`)
 }

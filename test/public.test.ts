@@ -1,7 +1,7 @@
 import { exports } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ROUTES } from '../src/api/routes'
-import { CLI_BUILD, CLI_SOURCE } from '../src/gen/cli-bundle'
+import { CLI_BUILD, CLI_SHA256, CLI_SOURCE } from '../src/gen/cli-bundle'
 import { llmsText } from '../src/llms'
 import { PUBLIC_PATHS } from '../src/public'
 import { UI_ROUTES } from '../src/ui/handler'
@@ -106,8 +106,26 @@ describe('GET /llms.txt and /llm.txt', () => {
 		expect(await (await call('/llms.txt', { host: 'xn--caf-dma.test' })).text()).toContain('https://xn--caf-dma.test/wa.mjs')
 	})
 
+	it('gives the sha256 of the file /wa.mjs serves, and the command that checks a download against it', async () => {
+		const served = await (await call('/wa.mjs')).arrayBuffer()
+		const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', served))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+		expect(CLI_SHA256).toBe(digest)
+		expect(await (await call('/llms.txt')).text()).toContain(`echo "${digest}  wa.mjs" | shasum -a 256 -c\n`)
+	})
+
+	it('says what AGENTS.md "Auth" says an owner and an agent must do around the key', () => {
+		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
+		for (const [what, pattern] of [
+			['a refused secret put stops the walk', /refused because the latest version is not deployed, stop and tell the owner/],
+			['never deploy the latest version first, never versions secret put, and why', /Never take wrangler's offer to deploy the latest version first, and never use `wrangler versions secret put`: both start from the newest uploaded version/],
+			['the page password stops working as a key', /page password no longer works as an API key, so any client that uses it .* must switch to the new key/],
+			['the token file goes once login worked', /^node wa\.mjs login --url https:\/\/x\.test --token-file ~\/wa-agent-token && rm ~\/wa-agent-token$/m],
+			['a sandboxed agent gets the key from its host, never the chat', /through your host's own secret or environment setting, as `WA_TOKEN`, with `WA_URL` set to `https:\/\/x\.test`\. Never ask for it in the conversation\. If your host has no such setting, tell the owner and stop\./],
+		] as const) expect(text, what).toMatch(pattern)
+	})
+
 	it('has the shape of the llms.txt convention: a title, a summary quote, sections', () => {
-		const lines = llmsText('https://x.test', CLI_BUILD).split('\n')
+		const lines = llmsText('https://x.test', CLI_BUILD, CLI_SHA256).split('\n')
 		expect(lines[0]).toMatch(/^# \S/)
 		expect(lines[2]).toMatch(/^> \S/)
 		expect(lines.filter((line) => line.startsWith('## ')).length).toBeGreaterThanOrEqual(5)
@@ -115,7 +133,7 @@ describe('GET /llms.txt and /llm.txt', () => {
 	})
 
 	it('lists every subcommand the spec has, in order, and quotes the spec\'s own instructions', () => {
-		const text = llmsText('https://x.test', CLI_BUILD)
+		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
 		const listed = [...text.matchAll(/^- `wa ([a-z ]+)`/gm)].map((match) => match[1]!)
 		expect(listed.slice(0, spec.commands.length)).toEqual(spec.commands.map((command) => command.name))
 		expect(listed.slice(spec.commands.length)).toEqual(['login'])
@@ -123,7 +141,7 @@ describe('GET /llms.txt and /llm.txt', () => {
 	})
 
 	it('holds no secret, nothing about this deployment, and stays short enough to read in one go', () => {
-		const text = llmsText('https://x.test', CLI_BUILD)
+		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
 		for (const secret of ['test-token', AGENT_TEST_TOKEN]) expect(text).not.toContain(secret)
 		expect(text).not.toMatch(/Bearer [A-Za-z0-9]{20,}/)
 		expect(text).not.toMatch(/\b\d{7,}\b/)

@@ -7,7 +7,7 @@ const cliFile = (name: string) => readFileSync(resolve(import.meta.dirname, '../
 
 describe('llms.txt and the CLI', () => {
 	it('names every exit code the CLI can end with, except the ones that are bugs or leftovers', () => {
-		const text = llmsText('https://x.test', 'abcdef012345')
+		const text = llmsText('https://x.test', 'abcdef012345', '0'.repeat(64))
 		const exits = [...(/export const EXIT = \{([^}]*)\}/.exec(cliFile('errors.mjs'))![1]!).matchAll(/(\w+): (\d)/g)]
 		const codes = exits.filter(([, name]) => !['ok', 'other', 'internal'].includes(name!)).map((match) => match[2]!)
 		expect(codes.length).toBe(7)

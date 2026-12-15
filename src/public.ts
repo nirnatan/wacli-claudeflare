@@ -1,4 +1,4 @@
-import { CLI_BUILD, CLI_SOURCE } from './gen/cli-bundle'
+import { CLI_BUILD, CLI_SHA256, CLI_SOURCE } from './gen/cli-bundle'
 import { llmsText } from './llms'
 
 export const BUILD_HEADER = 'Wa-Cli-Build'
@@ -40,7 +40,7 @@ function served(request: Request, body: string, type: string, etag: string, extr
 function llms(request: Request): Response {
 	const origin = documentOrigin(new URL(request.url))
 	if (origin === null) return new Response(BAD_HOST, { status: 400, headers: { ...COMMON, 'Content-Type': 'text/plain; charset=utf-8' } })
-	const body = llmsText(origin, CLI_BUILD)
+	const body = llmsText(origin, CLI_BUILD, CLI_SHA256)
 	return served(request, body, 'text/plain; charset=utf-8', `"${fnv1a(body)}"`)
 }
 
