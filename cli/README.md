@@ -52,7 +52,7 @@ Flags are the command's parameters, named as the tool names them (`--chat`, `--s
 
 ## Output
 
-- stdout: the service's response body as it came, plus a newline. One JSON document. Nothing else, no colour, no progress. One change: C1 control characters (U+0080 to U+009F, and DEL) and the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are written as `\u` escapes. JSON leaves them raw and a terminal obeys them; escaped, the document parses to the same data.
+- stdout: the service's response body as it came, plus a newline. One JSON document. Nothing else, no colour, no progress. One change: characters a terminal obeys or a reader cannot see are written as `\u` escapes: DEL and the C1 controls (U+007F to U+009F), the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the line and paragraph separators (U+2028, U+2029), the zero-width characters (U+200B to U+200D, U+2060, U+FEFF) and the Unicode tag characters (U+E0000 to U+E007F, each written as its surrogate pair, `\udb40\udc00` to `\udb40\udc7f`). JSON leaves them raw; a terminal obeys some, and the others are text a person cannot see and a model still reads. Escaped, the document parses to the same data.
 - stderr: on any failure, one error object in the service's shape, `{"error":{"code","message"}}`, and stdout stays empty. A pipeline `wa ... | jq` then never feeds an error to `jq` as data, and the agent's shell shows stderr and the exit code. A budget refusal also carries `retryAfterSeconds`, taken from `Retry-After`.
 - The CLI's own codes start with `cli_` (`cli_usage`, `cli_config`, `cli_network`, `cli_timeout`, `cli_bad_response`), so they never collide with the service's. A Cloudflare error page is never printed, only its status.
 
@@ -71,13 +71,13 @@ Flags are the command's parameters, named as the tool names them (`--chat`, `--s
 
 ## Three pipelines (made-up data)
 
-**`jq -r` prints other people's text raw.** It turns the escapes JSON keeps (ESC, BEL, and the C1 and bidirectional controls `wa` escapes) back into the characters a terminal obeys, so a message can move the cursor, retitle the window or reverse the line it is on. Before printing text with `-r`, strip control and bidirectional characters with `gsub`, as below (checked with jq 1.7.1; a newline or tab in a text becomes a space). Without `-r`, `jq` keeps them escaped.
+**`jq -r` prints other people's text raw.** It turns the escapes JSON keeps (ESC, BEL, and the characters `wa` escapes) back into raw characters, so a message can move the cursor, retitle the window, reverse the line it is on or carry invisible text. Before printing text with `-r`, strip control, format and separator characters with `gsub`, as below (checked with jq 1.7.1; a newline or tab in a text becomes a space). Without `-r`, `jq` keeps them escaped.
 
 Unread chats, with their counts:
 
 ```bash
 wa chats list --unread --limit 200 \
-  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Bidi_Control}]"; " "); .items[] | "\(.unreadCount)\t\(.name // "unnamed" | safe)"'
+  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "); .items[] | "\(.unreadCount)\t\(.name // "unnamed" | safe)"'
 # 3	Book club
 # 1	Dana Levi
 ```
@@ -86,7 +86,7 @@ Today's messages in one chat, oldest first, as text lines:
 
 ```bash
 wa messages list --chat chat_12 --since "$(date -u +%Y-%m-%dT00:00:00Z)" --limit 200 \
-  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Bidi_Control}]"; " "); .items | reverse[] | select(.text) | "\(.time[11:16]) \(.from.name // (if .from.me then "me" else "?" end) | safe): \(.text | safe)"'
+  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " "); .items | reverse[] | select(.text) | "\(.time[11:16]) \(.from.name // (if .from.me then "me" else "?" end) | safe): \(.text | safe)"'
 # 08:02 Dana Levi: are we still on for lunch?
 # 08:05 me: yes, noon
 ```

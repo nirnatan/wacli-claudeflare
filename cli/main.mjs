@@ -111,10 +111,13 @@ function staleNotice(own, served, url) {
 const INTERNAL = new Failure('cli_internal', 'wa failed unexpectedly: this is a bug in wa, not a refusal from the service', EXIT.internal) // never the error's own message, which can quote a value or a path
 
 /**
- * C1 and bidirectional controls, which JSON leaves raw and a terminal obeys, as `\u` escapes: they occur only inside strings of a JSON document,
- * so the document still parses to the same data. JSON already escapes C0, so ESC and BEL arrive escaped.
+ * Characters a terminal obeys or a reader cannot see, which JSON leaves raw, as `\u` escapes: C1 and bidirectional controls, the line and
+ * paragraph separators, zero-width characters and Unicode tags (invisible text a model still reads; a tag is two escapes, a surrogate pair).
+ * They occur only inside strings of a JSON document, so it still parses to the same data. JSON already escapes C0, so ESC and BEL arrive escaped.
  */
-const escapeControls = (text) => text.replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const HIDDEN = /[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+const unit = (code) => `\\u${code.toString(16).padStart(4, '0')}`
+const escapeControls = (text) => text.replace(HIDDEN, (char) => char.split('').map((half) => unit(half.charCodeAt(0))).join(''))
 
 /** Runs one invocation and returns its exit code. `ctx` carries everything outside the program: the environment, the streams and `fetch`. */
 export async function run(argv, ctx) {

@@ -99,13 +99,25 @@ test('anything unexpected is cli_internal with exit 9, a fixed message and no st
   assert.deepEqual(JSON.parse(result.stderr), { error: { code: 'cli_internal', message: 'wa failed unexpectedly: this is a bug in wa, not a refusal from the service' } })
 })
 
-test("escapes C1 and bidi control characters from other people's text, and the JSON reads back the same", async () => {
-  const body = JSON.stringify({ items: [{ name: 'Ada\u202eevil\u2066x\u2069', text: 'a\u009b31mb\u0085c\u007f\u061c\u200e\u200f\u202a \u05e9\u05dc\u05d5\u05dd \ud83d\ude00\u200d' }] })
+const HIDDEN = /[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u
+
+test("escapes C1, bidi, line and paragraph separators, zero-width and tag characters from other people's text, and the JSON reads back the same", async () => {
+  const tags = String.fromCodePoint(0xe0000, 0xe0041, 0xe0069, 0xe007f) // invisible ASCII a model can read
+  const body = JSON.stringify({ items: [{ name: 'Ada\u202eevil\u2066x\u2069', text: `a\u009b31mb\u0085c\u007f\u061c\u200e\u200f\u202a \u05e9\u05dc\u05d5\u05dd \ud83d\ude00 l\u2028p\u2029z\u200bj\u200cw\u200dn\u2060b\ufeff${tags}` }] })
   const result = await call(['chats', 'list'], { body })
   assert.equal(result.exit, 0)
-  assert.equal(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(result.stdout), false)
+  assert.equal(HIDDEN.test(result.stdout), false)
   assert.deepEqual(JSON.parse(result.stdout), JSON.parse(body))
-  assert.ok(result.stdout.includes('\\u202e') && result.stdout.includes('\\u009b') && result.stdout.includes('\u05e9\u05dc\u05d5\u05dd \ud83d\ude00\u200d'))
+  for (const escape of ['\\u202e', '\\u009b', '\\u2028', '\\u2029', '\\u200b', '\\u200d', '\\u2060', '\\ufeff', '\\udb40\\udc41', '\\udb40\\udc00', '\\udb40\\udc7f']) assert.ok(result.stdout.includes(escape), escape)
+  assert.ok(result.stdout.includes('\u05e9\u05dc\u05d5\u05dd \ud83d\ude00'))
+})
+
+test('escapes the same characters in a refusal on stderr', async () => {
+  const body = JSON.stringify({ error: { code: 'params', message: `no\u2028${String.fromCodePoint(0xe0041)}\u200b` } })
+  const result = await call(['chats', 'list'], { status: 400, body })
+  assert.equal(result.exit, 5)
+  assert.equal(HIDDEN.test(result.stderr), false)
+  assert.deepEqual(JSON.parse(result.stderr), JSON.parse(body))
 })
 
 test('a path parameter that is not one segment is refused before any request, and not echoed', async () => {
