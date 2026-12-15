@@ -116,12 +116,16 @@ describe('GET /llms.txt and /llm.txt', () => {
 	it('says what AGENTS.md "Auth" says an owner and an agent must do around the key', () => {
 		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
 		for (const [what, pattern] of [
+			['the agent asks before it skips, and an owner who used the installer gives it the one key file, used in place and never deleted', /Ask the owner whether they installed with `npm run setup`\. If they did, the key is already set: skip the rest of this step\. The owner gives you the one file `\.install\/agent-token` from their checkout, which holds only the key, or its content through your host's secret setting \(the last point of this step\)\. Use that file's full path in place of `~\/wa-agent-token` in the `login` line below, and never delete or move it\./],
+			['the page password\'s file is the owner\'s and never read', /Read nothing else in `\.install\/`: `\.install\/secrets\.env` is the owner's and holds the page password\./],
+			['only a key file the owner made by hand is deleted', /Once it succeeds, delete `~\/wa-agent-token` if the owner made it by hand as in step 2 \(`rm ~\/wa-agent-token`\)\. Never delete `\.install\/agent-token`\./],
 			['a refused secret put stops the walk', /refused because the latest version is not deployed, stop and tell the owner/],
 			['never deploy the latest version first, never versions secret put, and why', /Never take wrangler's offer to deploy the latest version first, and never use `wrangler versions secret put`: both start from the newest uploaded version/],
 			['the page password stops working as a key', /page password no longer works as an API key, so any client that uses it .* must switch to the new key/],
-			['the token file goes once login worked', /^node wa\.mjs login --url https:\/\/x\.test --token-file ~\/wa-agent-token && rm ~\/wa-agent-token$/m],
+			['login reads a key file and deletes nothing, so a key file used in its place survives', /^node wa\.mjs login --url https:\/\/x\.test --token-file ~\/wa-agent-token$/m],
 			['a sandboxed agent gets the key from its host, never the chat', /through your host's own secret or environment setting, as `WA_TOKEN`, with `WA_URL` set to `https:\/\/x\.test`\. Never ask for it in the conversation\. If your host has no such setting, tell the owner and stop\./],
 		] as const) expect(text, what).toMatch(pattern)
+		expect(text).not.toContain('&& rm')
 	})
 
 	it('has the shape of the llms.txt convention: a title, a summary quote, sections', () => {

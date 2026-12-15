@@ -36,6 +36,7 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 - Your key is the Worker secret \`AGENT_TOKEN\`: a separate secret that carries \`read\` and \`sync\` only. It must be at least 32 characters and differ from the page password.
 - Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \`AGENT_TOKEN\` first.
 - Setting it changes the deployment: from then on the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
+- Ask the owner whether they installed with \`npm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds the page password.
 - To set it, the owner runs this in the folder of their deployment. The value goes into a file and to Cloudflare, not into the chat or the shell history:
 \`\`\`
 openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token
@@ -52,12 +53,12 @@ npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token
 \`\`\`
 curl -fsSL ${origin}/wa.mjs -o wa.mjs
 echo "${sha256}  wa.mjs" | shasum -a 256 -c
-node wa.mjs login --url ${origin} --token-file ~/wa-agent-token && rm ~/wa-agent-token
+node wa.mjs login --url ${origin} --token-file ~/wa-agent-token
 node wa.mjs account status
 \`\`\`
 
 - The second line must print \`wa.mjs: OK\` (where \`shasum\` is missing, use \`sha256sum -c\`). The digest comes from the same build as this page, so it proves the download is whole and is the build named here, not that the service is honest.
-- \`login\` copies the token into \`wa\`'s configuration file, readable by you alone, so the token file is deleted once it succeeds.
+- \`login\` copies the token into \`wa\`'s configuration file, readable by you alone. Once it succeeds, delete \`~/wa-agent-token\` if the owner made it by hand as in step 2 (\`rm ~/wa-agent-token\`). Never delete \`.install/agent-token\`.
 - In this document \`wa\` means \`node wa.mjs\`. Until the account is linked, \`sync\` fails with \`conflict\` (exit 1) and reads are empty: tell the owner, there is nothing to fix.
 - Without a file, \`wa\` reads \`WA_URL\` and \`WA_TOKEN\` from the environment (no \`login\` needed), or takes the token on a pipe: \`... | node wa.mjs login --url ${origin} --token-stdin\`. The token is never a flag.
 - \`node wa.mjs --help\` lists everything. \`node wa.mjs <command> --help\` gives one command's flags and route. Do not guess flags.
