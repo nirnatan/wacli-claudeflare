@@ -46,7 +46,7 @@ describe('the scopes the MCP endpoint hands the account', () => {
 	it.each(['legacy', 'modern'] as const)('serves a caller only the tools its scopes allow, in the %s era: one that lacks sync is not listed the sync tool and cannot call it', async (era) => {
 		const { handed, deploy } = recording(SPLIT_ENV)
 		const post = async (method: string, params: Record<string, unknown>) => {
-			const name = typeof params.name === 'string' ? { 'Mcp-Name': params.name } : {}
+			const name: Record<string, string> = typeof params.name === 'string' ? { 'Mcp-Name': params.name } : {}
 			const response = await serveMcp(
 				new Request('https://example.test/v1/accounts/default/mcp', {
 					method: 'POST',
@@ -68,9 +68,9 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		expect(handed).toEqual([{ name: 'account.status', scopes: ['read'] }])
 	})
 
-	it('lists the tools the bearer\'s scopes allow, and only those', async () => {
-		const { json } = await send('tools/list')
-		expect(json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(allTools().map((tool) => tool.definition.name))
+	it.each(['legacy', 'modern'] as const)('lists the tools the bearer\'s scopes allow, and only those, in the %s era', async (era) => {
+		const { json } = await send('tools/list', {}, { era })
+		expect(json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']) // literal: the parity oracle shares the tool list with the endpoint
 	})
 })
 

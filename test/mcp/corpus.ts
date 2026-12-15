@@ -4,12 +4,15 @@ export interface Case {
 	readonly method: string
 	readonly headers: Record<string, string>
 	readonly body?: string
+	readonly account?: Answer // what the account answers a tool call; the parity test's own stub, `ok` when absent
 }
 
-const ACCEPT = 'application/json, text/event-stream'
+export type Answer = 'ok' | 'budget' | 'held' | 'throws'
+
+export const ACCEPT = 'application/json, text/event-stream'
 const JSON_TYPE = 'application/json'
-const MODERN = '2026-07-28'
-const CLIENT = { name: 'corpus', version: '1' }
+export const MODERN = '2026-07-28'
+export const CLIENT = { name: 'corpus', version: '1' }
 export const META = { 'io.modelcontextprotocol/protocolVersion': MODERN, 'io.modelcontextprotocol/clientInfo': CLIENT, 'io.modelcontextprotocol/clientCapabilities': {} }
 
 const post = (name: string, body: unknown, headers: Record<string, string>): Case => ({
@@ -21,7 +24,7 @@ const post = (name: string, body: unknown, headers: Record<string, string>): Cas
 
 const legacy = (name: string, message: Record<string, unknown>, headers: Record<string, string> = { 'MCP-Protocol-Version': '2025-11-25' }): Case => post(`2025: ${name}`, { jsonrpc: '2.0', ...message }, headers)
 
-const modernHeaders = (method: string, toolName?: string): Record<string, string> => ({ 'MCP-Protocol-Version': MODERN, 'Mcp-Method': method, ...(toolName === undefined ? {} : { 'Mcp-Name': toolName }) })
+export const modernHeaders = (method: string, toolName?: string): Record<string, string> => ({ 'MCP-Protocol-Version': MODERN, 'Mcp-Method': method, ...(toolName === undefined ? {} : { 'Mcp-Name': toolName }) })
 
 interface ModernOptions {
 	id?: unknown
@@ -35,6 +38,12 @@ const modern = (name: string, method: string, params: Record<string, unknown> = 
 
 const initialize = (protocolVersion: unknown) => ({ id: 1, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: CLIENT } })
 const call = (name: unknown, args?: unknown) => ({ id: 2, method: 'tools/call', params: { name, ...(args === undefined ? {} : { arguments: args }) } })
+const answering = (account: Answer, c: Case): Case => ({ ...c, name: `${c.name}, the account answering ${account}`, account })
+const withHeaders = (suffix: string, headers: Record<string, string>, c: Case): Case => ({ ...c, name: `${c.name}, ${suffix}`, headers: { ...c.headers, ...headers } })
+const legacyList = legacy('tools/list', { id: 4, method: 'tools/list' })
+const modernList = modern('tools/list', 'tools/list')
+const legacyCall = legacy('tools/call', call('account_status', {}))
+const modernCall = modern('tools/call', 'tools/call', { name: 'account_status', arguments: {} })
 
 export const CASES: readonly Case[] = [
 	legacy('initialize, no version header', initialize('2025-11-25'), {}),
@@ -150,6 +159,44 @@ export const CASES: readonly Case[] = [
 	post('2026: Accept of the stream only', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } }, { ...modernHeaders('tools/list'), Accept: 'text/event-stream' }),
 	post('2026: no Accept', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } }, { ...modernHeaders('tools/list'), Accept: '' }),
 	post('2026: a response posted', { jsonrpc: '2.0', id: 1, result: {} }, modernHeaders('tools/list')),
+	...[legacyList, modernList, legacyCall, modernCall].flatMap((c) => [
+		withHeaders('from its own origin', { Origin: 'https://example.test' }, c),
+		withHeaders('from a foreign origin', { Origin: 'https://evil.test' }, c),
+		withHeaders('from the null origin', { Origin: 'null' }, c),
+		withHeaders('Accept with the stream first', { Accept: 'text/event-stream, application/json' }, c),
+		withHeaders('Accept with q-values', { Accept: 'application/json;q=0.9, text/event-stream;q=0.8' }, c),
+		withHeaders('Accept with a zero q-value', { Accept: 'application/json, text/event-stream;q=0' }, c),
+		withHeaders('Accept with a wildcard and a q-value', { Accept: 'text/*;q=0.5, application/json' }, c),
+		withHeaders('a content type with a charset', { 'Content-Type': 'application/json; charset=utf-8' }, c),
+		withHeaders('a content type in capitals', { 'Content-Type': 'APPLICATION/JSON' }, c),
+	]),
+	...[legacyCall, modernCall].flatMap((c) => (['budget', 'held', 'throws'] as const).map((account) => answering(account, c))),
+	answering('throws', legacy('tools/list', { id: 4, method: 'tools/list' })),
+	...[0, 1.5, null, 'a'].flatMap((id) => [
+		legacy(`tools/list with the id ${JSON.stringify(id)}`, { id, method: 'tools/list' }),
+		legacy(`tools/call with the id ${JSON.stringify(id)}`, { ...call('account_status', {}), id }),
+		legacy(`ping with the id ${JSON.stringify(id)}`, { id, method: 'ping' }),
+		legacy(`initialize with the id ${JSON.stringify(id)}`, { ...initialize('2025-11-25'), id }, {}),
+		modern(`tools/list with the id ${JSON.stringify(id)}`, 'tools/list', {}, { id }),
+		modern(`tools/call with the id ${JSON.stringify(id)}`, 'tools/call', { name: 'account_status', arguments: {} }, { id }),
+		modern(`server/discover with the id ${JSON.stringify(id)}`, 'server/discover', {}, { id }),
+	]),
+	legacy('tools/list with no id', { method: 'tools/list' }),
+	legacy('tools/call with no id', { method: 'tools/call', params: { name: 'account_status', arguments: {} } }),
+	modern('tools/call with no id', 'tools/call', { name: 'account_status', arguments: {} }, { notification: true }),
+	legacy('tools/call with null arguments', call('account_status', null)),
+	modern('tools/call with null arguments', 'tools/call', { name: 'account_status', arguments: null }),
+	legacy('tools/call of a tool with arguments that it refuses', call('chats_list', { limit: 0 })),
+	modern('tools/call of a tool with arguments that it refuses', 'tools/call', { name: 'chats_list', arguments: { limit: 0 } }),
+	legacy('initialize 2024-10-07', initialize('2024-10-07'), {}),
+	legacy('initialize 2025-06-18 with no header', initialize('2025-06-18'), {}),
+	legacy('initialize with a version that is not a string', initialize(7), {}),
+	legacy('tools/call with the modern header and no envelope', call('account_status', {}), modernHeaders('tools/call', 'account_status')),
+	legacy('ping with the modern headers', { id: 3, method: 'ping' }, modernHeaders('ping')),
+	modern('tools/call with an envelope and the 2025 header', 'tools/call', { name: 'account_status', arguments: {} }, { headers: { 'MCP-Protocol-Version': '2025-11-25', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'account_status' } }),
+	modern('tools/call with an envelope and no headers', 'tools/call', { name: 'account_status', arguments: {} }, { headers: {} }),
+	modern('tools/list with an envelope and the 2025-03-26 header', 'tools/list', {}, { headers: { 'MCP-Protocol-Version': '2025-03-26', 'Mcp-Method': 'tools/list' } }),
+	modern('server/discover with the 2025 header', 'server/discover', {}, { headers: { 'MCP-Protocol-Version': '2025-11-25', 'Mcp-Method': 'server/discover' } }),
 ]
 
 /** What the official clients send, as `test/mcp/clients.test.ts` runs them: the 1.x and 2.x clients at their default (2025-11-25), and 2.x pinned to 2026-07-28. */

@@ -34,7 +34,7 @@ async function callTool(run: Run, scopes: readonly Scope[], name: string, args: 
 
 const NO_SUCH_TOOL = 'there is no such tool' // the name is the caller's, so it is not quoted
 
-function buildServer(run: Run, scopes: readonly Scope[]): McpServer {
+export function buildServer(run: Run, scopes: readonly Scope[]): McpServer {
 	const mcp = new McpServer({ name: 'wacli-claudeflare', version: '1' }, { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS })
 	const { server } = mcp // the tools are not registered one by one: each is a command, so its schema and its refusals are the command's own, and the SDK's own validation would answer in other words
 	server.setRequestHandler('tools/list', () => ({ tools: toolsFor(scopes).map((tool) => tool.definition) }))
