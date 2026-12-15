@@ -76,6 +76,11 @@ async function main() {
     console.log(`the API token: ${wrong.status}`)
     const get = await fetch(url, { headers })
     console.log(`GET with the agent token: ${get.status}`)
+    const list = (id) => ({ jsonrpc: '2.0', id, method: 'tools/list' })
+    const batch = await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' }, body: JSON.stringify([list(1), list(2)]) })
+    const batchCode = (await batch.json()).error?.code
+    console.log(`a batch of two: ${batch.status} ${batchCode}`)
+    failed ||= batch.status !== 400 || batchCode !== -32600
 
     const runs = [
       ['2025 client (SDK 1.32.2, initialize)', new ClientV1({ name: 'check', version: '1' }), new TransportV1(url, { requestInit: { headers } })],
@@ -86,7 +91,7 @@ async function main() {
       await client.connect(transport)
       const seen = await exercise(client)
       for (const line of describeRun(label, seen)) console.log(line)
-      failed ||= JSON.stringify(seen.tools) !== JSON.stringify(EXPECTED_TOOLS) || seen.forbidden !== 'forbidden' || seen.unknown !== 'is refused'
+      failed ||= JSON.stringify(seen.tools) !== JSON.stringify(EXPECTED_TOOLS) || seen.refused !== 'params' || seen.unknown !== 'is refused'
     }
   } finally {
     stopAll()
