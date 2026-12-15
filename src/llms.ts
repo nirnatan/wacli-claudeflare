@@ -36,6 +36,7 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 - Your key is the Worker secret \`AGENT_TOKEN\`: a separate secret that carries \`read\` and \`sync\` only. It must be at least 32 characters and differ from the page password.
 - Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \`AGENT_TOKEN\` first.
 - Setting it changes the deployment: from then on the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
+- If the owner installed with \`npm run setup\`, the key is already set, and a file named \`.install/agent-token\` in the owner's checkout holds only the key: use that file wherever \`~/wa-agent-token\` appears below, and skip the rest of this step. Ask the owner whether they used it.
 - To set it, the owner runs this in the folder of their deployment. The value goes into a file and to Cloudflare, not into the chat or the shell history:
 \`\`\`
 openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token

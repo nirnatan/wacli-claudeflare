@@ -116,6 +116,7 @@ describe('GET /llms.txt and /llm.txt', () => {
 	it('says what AGENTS.md "Auth" says an owner and an agent must do around the key', () => {
 		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
 		for (const [what, pattern] of [
+			['an owner who used the installer already has the key, in a file, and the agent asks rather than assumes', /If the owner installed with `npm run setup`, the key is already set, and a file named `\.install\/agent-token` in the owner's checkout holds only the key: .* Ask the owner whether they used it\./],
 			['a refused secret put stops the walk', /refused because the latest version is not deployed, stop and tell the owner/],
 			['never deploy the latest version first, never versions secret put, and why', /Never take wrangler's offer to deploy the latest version first, and never use `wrangler versions secret put`: both start from the newest uploaded version/],
 			['the page password stops working as a key', /page password no longer works as an API key, so any client that uses it .* must switch to the new key/],
