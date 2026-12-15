@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { serveMcp } from '../../src/mcp/serve'
 import { allTools } from '../../src/mcp/tools'
 import { captureLogs, withEnv } from '../helpers'
 import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
@@ -38,6 +39,26 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		await send('tools/list', {}, { env: deploy })
 		await send('server/discover', {}, { env: deploy })
 		await callTool('auth_start', { method: 'qr' }, { env: deploy }) // not a tool
+		expect(handed).toEqual([])
+	})
+
+	it('serves a caller only the tools its scopes allow: one that lacks sync is not listed the sync tool and cannot call it', async () => {
+		const { handed, deploy } = recording(SPLIT_ENV)
+		const post = (method: string, params: Record<string, unknown>) =>
+			serveMcp(
+				new Request('https://example.test/v1/accounts/default/mcp', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
+					body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+				}),
+				deploy,
+				'default',
+				['read'], // no bearer carries this today, so only a direct call shows that the lookup is the caller's tools and not every tool
+			)
+		const listed = JSON.parse(/^data: (.*)$/m.exec(await (await post('tools/list', {})).text())?.[1] ?? 'null')
+		expect(listed.result.tools.map((tool: { name: string }) => tool.name)).not.toContain('sync')
+		const called = JSON.parse(/^data: (.*)$/m.exec(await (await post('tools/call', { name: 'sync', arguments: {} })).text())?.[1] ?? 'null')
+		expect(called.error).toEqual({ code: -32602, message: 'there is no such tool' })
 		expect(handed).toEqual([])
 	})
 
