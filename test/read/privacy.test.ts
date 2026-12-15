@@ -85,7 +85,7 @@ describe('what the logs carry', () => {
 	it('writes a failure to find something as a warning, never an error', async () => {
 		const lines = captureLogs()
 		await get(ACCOUNT, '/chats/chat_9999')
-		expect(lines).toEqual([{ kind: 'command', name: 'chats.get', account: ACCOUNT, outcome: 'error', durationMs: expect.any(Number), error: { code: 'not_found', message: 'there is no such chat' } }])
+		expect(lines).toEqual([{ kind: 'command', name: 'chats.get', account: ACCOUNT, outcome: 'error', durationMs: expect.any(Number), error: { code: 'not_found', message: 'there is no such chat: take the id from a chat list or a search result' } }])
 		expect(lines.methods).toEqual(['warn'])
 		vi.restoreAllMocks()
 	})

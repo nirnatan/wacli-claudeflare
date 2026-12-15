@@ -17,10 +17,16 @@ export const cursor = v.optional(v.pipe(v.string('cursor must be a string'), v.d
 /** An opaque id as a client sends it. Whether it names anything is the command's answer, `not_found`, so a malformed id and an unknown one look alike. */
 export const idText = (name: string, what: string) => v.pipe(v.string(`${name} must be a string`), v.description(what))
 
-/** What a command says when a caller names something this service never made or no longer has. The message never quotes the input. */
-export const notFound = (what: string): never => {
-	throw new CommandError('not_found', `there is no such ${what}`)
+/** What a command says when a caller names something this service never made or no longer has, and where a valid one comes from, in words that hold for REST, the CLI and MCP alike. The message never quotes the input. */
+export const notFound = (what: 'chat' | 'message' | 'page'): never => {
+	throw new CommandError('not_found', `there is no such ${what}: ${SOURCE[what]}`)
 }
+
+const SOURCE = {
+	chat: 'take the id from a chat list or a search result',
+	message: 'take the id from a message list, a search result or the inbox',
+	page: 'take the cursor from the nextCursor of the previous page of the same list',
+} as const
 
 export const chatIdOf = (key: string): ChatId => parseChatKey(key) ?? notFound('chat')
 export const messageIdOf = (key: string): MessageId => parseMessageKey(key) ?? notFound('message')
@@ -31,5 +37,5 @@ const MAX_CURSOR_LENGTH = 128 // a real cursor is under 40 characters
 export function positionOf<Position>(text: string | undefined, decode: (text: string) => Position | null): Position | null {
 	if (text === undefined) return null
 	const position = text.length <= MAX_CURSOR_LENGTH ? decode(text) : null
-	return position ?? notFound('page: the cursor was not made by this list')
+	return position ?? notFound('page')
 }

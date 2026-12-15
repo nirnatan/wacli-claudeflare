@@ -89,7 +89,7 @@ describe('GET /messages', () => {
 		for (const after of ['msg_0', messageKey(1 as MessageId)]) { // one it cannot read, and one well formed that names no stored message, as a stale id would
 			const res = await get(ACCOUNT, `/messages?after=${after}`)
 			expect(res.status).toBe(404)
-			expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'there is no such message' } })
+			expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'there is no such message: take the id from a message list, a search result or the inbox' } })
 		}
 	})
 
