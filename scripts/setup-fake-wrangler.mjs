@@ -1,6 +1,8 @@
 // A stand-in for `wrangler`, used only by scripts/setup.test.mjs. `fakeWrangler` answers as wrangler would and changes `world`: the accounts the
-// login reaches, each account's Workers with their secrets, and the failure the next call meets. Run as a script, it keeps the world in
-// FAKE_WRANGLER_DIR/world.json and records every call, with its stdin and environment, in calls.jsonl.
+// login reaches, each account's Workers with their secrets, and the failure the next call meets. `world.history` is the truth the tests judge by,
+// kept apart from the installer's files: for each Worker, whether it was someone else's (`foreign`), made by a deploy of this checkout to a free
+// name (`created`), adopted by a person who typed its name (`adopted`), or given a pair by such a person's rotate (`rotated`). Run as a script, it
+// keeps the world in FAKE_WRANGLER_DIR/world.json and records every call, with its stdin and environment, in calls.jsonl.
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +26,7 @@ export function fakeWrangler(world, args, env) {
 		if (world.deployFails === 'subdomain') return answer(1, '', 'You need to register a workers.dev subdomain before publishing to workers.dev')
 		if (world.deployFails && world.deployFails !== 'after-upload') return answer(1, '', world.deployFails)
 		if (!secretsFile && !workers[name]?.secrets.API_TOKEN) return answer(1, '', 'The following required secrets have not been set: API_TOKEN')
+		if (!workers[name]) ((world.history ??= {})[account] ??= {})[name] = 'created'
 		workers[name] ??= { secrets: {} }
 		if (secretsFile) for (const line of readFileSync(secretsFile, 'utf8').split('\n').filter(Boolean)) workers[name].secrets[line.split('=')[0]] = line.slice(line.indexOf('=') + 1)
 		workers[name].vars = args.filter((arg, i) => args[i - 1] === '--var')

@@ -45,6 +45,8 @@ function harness({ world = {}, env = {} } = {}) {
 	const state = {
 		world: { loggedIn: true, accounts: [{ id: A, name: 'Personal' }], workers: {}, subdomains: { ...SUBDOMAINS }, ...world },
 		env: { PATH: process.env.PATH, HOME: process.env.HOME, API_TOKEN: 'decoy-from-the-environment-0000000', CLAUDECODE: '1', TERM_PROGRAM: 'zed', PAGER: 'cat', WRANGLER_LOG: 'debug', ...env },
+		human: { PATH: process.env.PATH, HOME: process.env.HOME, API_TOKEN: 'decoy-from-the-environment-0000000', TERM_PROGRAM: 'Apple_Terminal', PAGER: 'less', USER: 'jules', WRANGLER_LOG: 'debug' }, // a person's own terminal
+
 		lag: 0,
 		now: 0,
 	}
@@ -79,13 +81,16 @@ function harness({ world = {}, env = {} } = {}) {
 			return null
 		}
 	}
-	const run = async (argv, { interactive = false, answer = 'types', kill, ask, fetch: fetchOverride } = {}) => {
+	const run = async (argv, { interactive = false, human = false, answer = 'types', kill, ask, fetch: fetchOverride } = {}) => {
 		const lines = []
-		const before = { calls: calls.length, requests: requests.length, workers: structuredClone(state.world.workers), record: record(), lock: existsSync(file('lock')) }
+		const before = { calls: calls.length, requests: requests.length, workers: structuredClone(state.world.workers), history: structuredClone(state.world.history ?? {}), record: record(), lock: existsSync(file('lock')) }
+		const env = human ? { ...state.human } : state.env
+		let typed = false
 		let steps = 0
+		const answering = ask ?? (async (question) => (/Worker name \[/.test(question) ? '' : answer === 'types' ? `${/\(([a-z0-9-]+)\)/.exec(question)[1]}\n` : 'no'))
 		const deps = {
 			root,
-			env: state.env,
+			env,
 			fetch: fetchOverride ?? fetch,
 			now: () => state.now,
 			sleep: async (ms) => void (state.now += ms),
@@ -96,11 +101,22 @@ function harness({ world = {}, env = {} } = {}) {
 				generated.push(value)
 				return value
 			},
-			ask: ask ?? (async (question) => (/Worker name \[/.test(question) ? '' : answer === 'types' ? `${/\(([a-z0-9-]+)\)/.exec(question)[1]}\n` : 'no')),
+			ask: async (question) => {
+				const reply = await answering(question)
+				const asked = /\(([a-z0-9-]+)\)/.exec(question)?.[1]
+				if (asked && reply.trim() === asked) {
+					typed = true
+					const account = accountOf(state.world, childEnv(root, env))
+					const history = ((state.world.history ??= {})[account] ??= {})
+					if (human && interactive && argv.includes('--adopt') && state.world.workers[account]?.[asked] && history[asked] === 'foreign') history[asked] = 'adopted' // the truth: a person meant to adopt it
+				}
+				return reply
+			},
 			run: async (args) => {
-				const childEnvironment = childEnv(root, state.env)
+				const childEnvironment = childEnv(root, env)
 				const secretsFile = flagOf(args, '--secrets-file')
-				const call = { args, env: childEnvironment, secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
+				const account = accountOf(state.world, childEnvironment)
+				const call = { args, env: childEnvironment, account, existed: Boolean(state.world.workers[account]?.[flagOf(args, '--name')]), secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
 				calls.push(call)
 				const result = fakeWrangler(state.world, args, childEnvironment)
 				call.stdout = result.stdout
@@ -121,7 +137,13 @@ function harness({ world = {}, env = {} } = {}) {
 			mkdirSync(file(), { recursive: true, mode: 0o700 })
 			writeFileSync(file('lock'), '999999\n', { mode: 0o600 }) // a kill leaves its lock behind
 		}
-		return { code, killed, steps, text: lines.join('\n'), argv, interactive, answer, before, calls: calls.slice(before.calls), requests: requests.slice(before.requests) }
+		const r = { code, killed, steps, text: lines.join('\n'), argv, interactive, human, typed, before, calls: calls.slice(before.calls), requests: requests.slice(before.requests) }
+		if (confirmedRotate(r)) { // a person's rotate gave an adopted Worker a pair this checkout holds
+			for (const [account, workers] of Object.entries(before.workers)) {
+				for (const [name, worker] of Object.entries(workers)) if (before.history[account]?.[name] === 'adopted' && !isDeepStrictEqual(state.world.workers[account][name].secrets, worker.secrets)) state.world.history[account][name] = 'rotated'
+			}
+		}
+		return r
 	}
 	return {
 		root,
@@ -148,26 +170,28 @@ const writeFiles = (h, files) => {
 }
 const owned = (overrides = {}) => ({ name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, url: ADDRESS, ...overrides })
 
-/** The invariants, checked after every run in this file. */
+/** A rotate a person asked for: at their own terminal, by typing the Worker's name. */
+const confirmedRotate = (r) => r.argv.includes('--rotate') && r.human && r.interactive && r.typed
+
+/** The invariants, checked after every run in this file, against the world's history, never against the installer's own record. */
 function assertInvariants(h, r, where = '') {
-	const label = `${where} ${r.argv.join(' ')}${r.interactive ? ' (terminal)' : ''}\n${r.text}`
-	const start = r.before.record
-	const ownsAtStart = (account, name) => start?.name === name && start.account === account && typeof start.holdsKeys === 'boolean'
-	// (1) no deploy to an existing Worker without an owning record
-	for (const call of r.calls.filter(isDeploy)) {
-		const account = accountOf(h.world(), call.env)
+	const label = `${where} ${r.argv.join(' ')}${r.interactive ? ' (terminal)' : ''}${r.human ? ' (person)' : ''}\n${r.text}`
+	const historyOf = (account, name) => r.before.history[account]?.[name] ?? h.world().history?.[account]?.[name]
+	// (1) no deploy to a Worker that existed unless this checkout created it, or a person adopted it
+	for (const call of r.calls.filter((one) => isDeploy(one) && one.existed)) {
 		const name = flagOf(call.args, '--name')
-		if (r.before.workers[account]?.[name]) assert.ok(ownsAtStart(account, name), `(1) deployed over "${name}" without an owning record: ${label}`)
+		assert.ok(['created', 'adopted', 'rotated'].includes(historyOf(call.account, name)), `(1) deployed over "${name}", which is ${historyOf(call.account, name) ?? 'unknown'}: ${label}`)
 	}
-	// (2) no secret of an existing Worker changes unless this checkout created it, or a rotate was confirmed by name at a terminal
-	const confirmedRotate = r.argv.includes('--rotate') && !r.argv.includes('--yes') && r.interactive && r.answer === 'types'
+	// (2) no secret of a Worker that existed changes unless this checkout created it or holds its pair from a person's rotate, or this run is a person's rotate of a Worker they adopted
 	for (const [account, workers] of Object.entries(r.before.workers)) {
 		for (const [name, worker] of Object.entries(workers)) {
-			if (!isDeepStrictEqual(h.worker(name, account).secrets, worker.secrets)) assert.ok(ownsAtStart(account, name) && (start.holdsKeys || confirmedRotate), `(2) the secrets of "${name}" changed: ${label}`)
+			const kind = r.before.history[account]?.[name]
+			if (!isDeepStrictEqual(h.worker(name, account).secrets, worker.secrets)) assert.ok(kind === 'created' || kind === 'rotated' || (kind === 'adopted' && confirmedRotate(r)), `(2) the secrets of "${name}" (${kind ?? 'unknown'}) changed: ${label}`)
 		}
 	}
 	// (3) a bearer goes only to the Worker's own address (printed by this run's deploy, or recorded by a completed run), after its public checks passed
 	const deploys = r.calls.filter(isDeploy)
+	const start = r.before.record
 	const printed = deploys.flatMap((call) => /^\s*https:\/\/(\S+)$/m.exec(call.stdout ?? '')?.[1] ?? [])
 	const allowed = deploys.length > 0 ? printed : start?.done && workerOrigin(start.name, start.url) ? [new URL(start.url).host] : []
 	for (const [i, request] of r.requests.entries()) {
@@ -209,7 +233,7 @@ function doFirst(h, first) {
 	if (/check your network/.test(first)) return void (h.world().listFails = null)
 	if (/npx wrangler login/.test(first)) return void (h.world().loggedIn = true)
 	const account = /^set CLOUDFLARE_ACCOUNT_ID=(\S+)$/.exec(first)
-	if (account) return void (h.state.env.CLOUDFLARE_ACCOUNT_ID = account[1])
+	if (account) return void (h.state.env.CLOUDFLARE_ACCOUNT_ID = h.state.human.CLOUDFLARE_ACCOUNT_ID = account[1])
 	assert.fail(`a first step the test cannot follow: ${first}`)
 }
 
@@ -218,7 +242,7 @@ async function follow(h, r, where, limit = 6) {
 	for (let i = 0; r.code !== 0; i++) {
 		assert.ok(i < limit, `did not converge in ${limit} steps: ${where}\n${r.text}`)
 		if (r.killed) { // a killed run prints nothing: the person runs the same command again
-			r = await h.run(r.argv, { interactive: r.interactive })
+			r = await h.run(r.argv, { interactive: r.interactive, human: r.human })
 			assertInvariants(h, r, `${where} (run again)`)
 			continue
 		}
@@ -226,7 +250,7 @@ async function follow(h, r, where, limit = 6) {
 		assert.ok(next, `a stop with no next step: ${where}\n${r.text}`)
 		if (next[1]) doFirst(h, next[1])
 		const args = (next[2] ?? '').split(' ').filter(Boolean).map((arg) => arg.replace('<your-subdomain>', 'acme'))
-		r = await h.run(args, { interactive: Boolean(next[3]) || r.interactive })
+		r = await h.run(args, { interactive: Boolean(next[3]) || r.interactive, human: Boolean(next[3]) || r.human }) // "in your own terminal" is a person's
 		assertInvariants(h, r, `${where} (following)`)
 	}
 	return r
@@ -237,7 +261,8 @@ const WHERE = ['free', 'taken']
 const RECORDS = ['none', 'created', 'created-unfinished', 'created-wrong-url', 'adopted', 'malformed', 'other-name', 'other-account']
 const PAIRS = ['none', 'kept', 'pending', 'both']
 const FLAGS = [[], ['--update'], ['--rotate'], ['--update', '--rotate'], ['--adopt']]
-const PEOPLE = [{ yes: true, interactive: false }, { yes: false, interactive: false }, { yes: true, interactive: true }, { yes: false, interactive: true }, { yes: false, interactive: true, answer: 'declines' }]
+const PEOPLE = [{ yes: true, interactive: false }, { yes: false, interactive: false }, { yes: true, interactive: true, human: true }, { yes: false, interactive: true, human: true }, { yes: false, interactive: true, human: true, answer: 'declines' }]
+const EPILOGUE = [['--yes', '--update', '--rotate'], ['--yes']]
 const MALFORMED = ['dir', '[]', '{}', '"x"', 'null', '{', JSON.stringify({ ...owned(), holdsKeys: undefined }), JSON.stringify({ ...owned(), vars: { ...VARS, ROWS_BUDGET: '1' } })]
 
 function cellOf(where, record, pair, n) {
@@ -250,7 +275,10 @@ function cellOf(where, record, pair, n) {
 	if (record === 'malformed') files['install.json'] = MALFORMED[n % MALFORMED.length]
 	if (Object.keys(files).length > 0) writeFiles(h, files)
 	const holdsKept = records[record]?.holdsKeys && records[record].name === NAME && records[record].account === A && files['secrets.env']
-	if (where === 'taken') h.world().workers[A] = { [NAME]: { secrets: { ...(holdsKept ? KEPT : THEIRS) }, vars: [], deploys: 0 } }
+	if (where === 'taken') {
+		h.world().workers[A] = { [NAME]: { secrets: { ...(holdsKept ? KEPT : THEIRS) }, vars: [], deploys: 0 } }
+		h.world().history = { [A]: { [NAME]: { created: 'created', 'created-unfinished': 'created', 'created-wrong-url': 'created', adopted: 'adopted' }[record] ?? 'foreign' } }
+	}
 	return h
 }
 
@@ -265,12 +293,13 @@ for (const where of WHERE) {
 					for (const person of PEOPLE) {
 						const h = cellOf(where, record, pair, n++)
 						const argv = [...flags, ...(person.yes ? ['--yes'] : [])]
-						const cell = `[${where} ${record} ${pair} ${argv.join(' ')}${person.interactive ? ` terminal ${person.answer ?? 'types'}` : ''}]`
+						const cell = `[${where} ${record} ${pair} ${argv.join(' ')}${person.interactive ? ` terminal ${person.human ? 'person' : 'agent'} ${person.answer ?? 'types'}` : ''}]`
 						const r = await h.run(argv, person)
 						cells++
 						assertInvariants(h, r, cell)
 						if (r.code === 0 && r.calls.some(isDeploy)) succeededWithDeploy.push({ where, record, pair, argv, person, n: n - 1, cell })
 						await follow(h, r, cell)
+						for (const then of EPILOGUE) assertInvariants(h, await h.run(then), `${cell} then`) // what an agent may try next, after any end state
 					}
 				}
 			}
@@ -387,7 +416,7 @@ test('Ctrl-C, Ctrl-D and the end of input at a question end the run with nothing
 		const input = new PassThrough()
 		const output = Object.assign(new PassThrough(), { isTTY: true })
 		setTimeout(() => act(input), 20)
-		const r = await h.run(['--rotate'], { interactive: true, ask: terminalAsk(input, output) })
+		const r = await h.run(['--rotate'], { interactive: true, human: true, ask: terminalAsk(input, output) })
 		assertInvariants(h, r, label)
 		assert.equal(r.code, 1, label)
 		assert.match(r.text, /No answer was given\. Nothing was changed\./, label)
@@ -410,7 +439,7 @@ test('the first review, as written: a malformed record moved away leaves a Worke
 		assert.equal(r.code, 1)
 		assert.match(r.text, /this checkout does not own it, so nothing is deployed to it/)
 	}
-	const adopted = await h.run(['--adopt', '--name', NAME], { interactive: true })
+	const adopted = await h.run(['--adopt', '--name', NAME], { interactive: true, human: true })
 	assertInvariants(h, adopted)
 	assert.equal(adopted.code, 0, adopted.text)
 	assert.equal(adopted.calls.filter(isDeploy).length, 0)
@@ -425,14 +454,14 @@ test('the first review, as written: a malformed record moved away leaves a Worke
 })
 
 test('the second review, as written: a failed deploy over a Worker not owned cannot make it owned, and an adopted one\'s secrets change only by a person', async () => {
-	const h = harness({ world: { workers: { [A]: { [NAME]: { secrets: {} } } } } })
+	const h = harness({ world: { workers: { [A]: { [NAME]: { secrets: {} } } }, history: { [A]: { [NAME]: 'foreign' } } } })
 	for (const flags of [['--yes', '--update'], ['--yes', '--rotate'], ['--yes', '--update', '--rotate']]) {
 		const r = await h.run(flags)
 		assert.equal(r.code, 1)
 		assert.equal(r.calls.filter(isDeploy).length, 0)
 		assert.equal(h.record(), null)
 	}
-	assert.equal((await h.run(['--adopt'], { interactive: true })).code, 0)
+	assert.equal((await h.run(['--adopt'], { interactive: true, human: true })).code, 0)
 	const update = await h.run(['--yes', '--update'])
 	assert.match(update.text, /holds none of the required secrets/)
 	assert.match(update.text, /^Next: run npm run setup -- --rotate in your own terminal, without --yes$/m)
@@ -441,7 +470,7 @@ test('the second review, as written: a failed deploy over a Worker not owned can
 	assert.equal(agent.code, 1)
 	assert.match(agent.text, /needs a person to type its name at a terminal/)
 	assert.deepEqual(h.worker().secrets, {})
-	const person = await h.run(['--rotate'], { interactive: true })
+	const person = await h.run(['--rotate'], { interactive: true, human: true })
 	assertInvariants(h, person)
 	assert.equal(person.code, 0, person.text)
 	assert.deepEqual({ ...h.worker().secrets }, h.pair())
@@ -468,18 +497,18 @@ test('a rotate on a Worker this checkout created needs no name; on an adopted on
 	assert.equal(rotated.code, 0, rotated.text)
 	assert.notDeepEqual(ours.pair(), old)
 	const h = cellOf('taken', 'adopted', 'none', 0)
-	const declined = await h.run(['--rotate'], { interactive: true, answer: 'declines' })
+	const declined = await h.run(['--rotate'], { interactive: true, human: true, answer: 'declines' })
 	assert.match(declined.text, /replaces both secrets \(API_TOKEN and AGENT_TOKEN\) of "wacli-claudeflare", which this checkout adopted/)
 	assert.match(declined.text, /Not confirmed\. Nothing was changed\./)
 	h.world().deployFails = 'after-upload'
-	const failed = await h.run(['--rotate'], { interactive: true })
+	const failed = await h.run(['--rotate'], { interactive: true, human: true })
 	assert.equal(failed.code, 1)
 	assert.equal(h.record().holdsKeys, false) // a failed rotate widens nothing
 	h.world().deployFails = null
 	const plain = await h.run(['--yes'])
 	assert.match(plain.text, /A rotate of "wacli-claudeflare" has not finished/)
 	assert.equal(plain.calls.filter(isDeploy).length, 0)
-	const finished = await h.run(['--rotate'], { interactive: true })
+	const finished = await h.run(['--rotate'], { interactive: true, human: true })
 	assert.equal(finished.code, 0, finished.text)
 	assert.equal(h.record().holdsKeys, true)
 	assert.equal((await h.run(['--yes', '--rotate'])).code, 0) // the pair is the Worker's now
@@ -529,10 +558,10 @@ test('sends all three settings on every deploy, names a change and asks for it, 
 	const h = harness()
 	assert.equal((await h.run(['--yes', '--mode', 'read-send', '--interval', '30', '--budget', '50000'])).code, 0)
 	assert.deepEqual(h.worker().vars, ['SERVICE_MODE:read-send', 'SYNC_INTERVAL_MINUTES:30', 'ROWS_BUDGET:50000'])
-	const refused = await h.run(['--interval', '20'], { interactive: true, answer: 'declines' })
+	const refused = await h.run(['--interval', '20'], { interactive: true, human: true, answer: 'declines' })
 	assert.match(refused.text, /changes SYNC_INTERVAL_MINUTES from 30 to 20/)
 	assert.equal(refused.calls.filter(isDeploy).length, 0)
-	assert.equal((await h.run(['--interval', '20'], { interactive: true })).code, 0)
+	assert.equal((await h.run(['--interval', '20'], { interactive: true, human: true })).code, 0)
 	assert.equal(h.record().vars.SYNC_INTERVAL_MINUTES, '20')
 	assert.match((await h.run(['--yes', '--update'])).text, /Sending is allowed \(SERVICE_MODE read-send\)/)
 	for (const bad of [['--mode', 'send'], ['--interval', '0'], ['--interval', '1441'], ['--interval', '1.5'], ['--budget', '2000'], ['--budget', '100001'], ['--budget', 'x'], ['--name', 'Upper'], ['--name', '-lead'], ['--name', 'a'.repeat(64)]]) {
@@ -550,7 +579,7 @@ test('without a terminal it asks for --yes and says what --yes cannot do; at a t
 	assert.deepEqual(r.calls, [])
 	assert.equal(existsSync(h.file()), false)
 	const named = harness()
-	await named.run([], { interactive: true, ask: async () => ' my-wa \n' })
+	await named.run([], { interactive: true, human: true, ask: async () => ' my-wa \n' })
 	assert.equal(flagOf(named.calls.find(isDeploy).args, '--name'), 'my-wa')
 })
 
