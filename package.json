@@ -2,9 +2,12 @@
   "name": "wacli-claudeflare",
   "private": true,
   "type": "module",
-  "bin": { "wa": "cli/wa.mjs" },
+  "bin": {
+    "wa": "cli/wa.mjs"
+  },
   "scripts": {
     "gen": "node scripts/extract-wasm.mjs && node scripts/build-cli.mjs",
+    "setup": "node scripts/setup.mjs",
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
