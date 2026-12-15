@@ -121,6 +121,10 @@ describe('the input schema, from the command\'s valibot schema', () => {
 	})
 
 	it('is refused for a schema the converter cannot express, instead of dropping the part it cannot', () => {
-		expect(() => inputSchemaOf('chats.list', v.object({ when: v.pipe(v.string(), v.check(() => true)) }))).toThrow(/check/)
+		expect(() => inputSchemaOf('chats.list', v.object({ when: v.custom<string>(() => true) }))).toThrow(/custom/)
+	})
+
+	it('leaves out a check, whose rule JSON Schema cannot say and the description says in words', () => {
+		expect(inputSchemaOf('chats.list', v.object({ when: v.pipe(v.string(), v.description('A day that exists.'), v.check(() => true)) })).properties).toEqual({ when: { type: 'string', description: 'A day that exists.' } })
 	})
 })

@@ -10,18 +10,14 @@ import { chatIdOf, cursor, idText, messageIdOf, messageLimit, notFound, position
 import { paramsOf } from './define'
 import { defineRead } from './read'
 
+const exists = (text: string): boolean => isoTimeOrNull(Date.parse(text))?.slice(0, 19) === text.slice(0, 19) // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
+
 const since = v.pipe(
 	v.string('since must be a string'),
 	v.regex(ISO_TIME, 'since must be an ISO 8601 time in UTC ending in Z'),
 	v.description('An ISO 8601 time in UTC ending in Z, for example 2026-12-14T09:30:00Z; keeps messages stamped at or after it. It must be a date and a time that exist.'),
-	v.rawTransform(({ dataset, addIssue, NEVER }) => {
-		const ms = Date.parse(dataset.value)
-		if (isoTimeOrNull(ms)?.slice(0, 19) !== dataset.value.slice(0, 19)) {
-			addIssue({ message: 'since must be a date and a time that exist' }) // V8 reads 2026-02-30 as March 2 and 24:00:00 as the next day
-			return NEVER
-		}
-		return ms as EpochMs
-	}),
+	v.check(exists, 'since must be a date and a time that exist'),
+	v.transform((text) => Date.parse(text) as EpochMs),
 )
 
 export const MAX_QUERY_LENGTH = 1_000 // characters; a search reads at most 32 words

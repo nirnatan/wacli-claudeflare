@@ -22,7 +22,7 @@ export const toolNameOf = (command: string): string => command.replaceAll('.', '
 const isObjectSchema = (schema: unknown): schema is Tool['inputSchema'] => typeof schema === 'object' && schema !== null && 'type' in schema && schema.type === 'object'
 
 export function inputSchemaOf(command: CommandName, params: Parameters<typeof toJsonSchema>[0]): Tool['inputSchema'] {
-	const converted: unknown = JSON.parse(JSON.stringify(toJsonSchema(params, { target: 'draft-2020-12', typeMode: 'input', errorMode: 'throw' }))) // typeMode input: a transform runs after the schema is checked, so the schema says what a caller sends; the round trip gives the SDK's own JSON types
+	const converted: unknown = JSON.parse(JSON.stringify(toJsonSchema(params, { target: 'draft-2020-12', typeMode: 'input', errorMode: 'throw', ignoreActions: ['check'] }))) // typeMode input: a transform runs after the schema is checked, so the schema says what a caller sends; the round trip gives the SDK's own JSON types
 	if (!isObjectSchema(converted)) throw new Error(`${command} has no object schema, so it cannot be a tool`)
 	return converted
 }
