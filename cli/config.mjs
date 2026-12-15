@@ -16,6 +16,7 @@ export function configPath(env) {
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+const HOST_NAME = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/ // the URL parser keeps $ ( ) ; & ` " { } * in a host, and the stale notice writes the origin into a curl line
 
 /** The base URL's origin. The bearer travels in every request, so plain http is for this machine only; a path, query or fragment would change every request's path. */
 export function checkedUrl(text) {
@@ -28,6 +29,7 @@ export function checkedUrl(text) {
   if (url.username !== '' || url.password !== '') throw config('the base URL must not carry a user name or password')
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) throw config('the base URL must be https (http only for localhost)')
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') throw config('the base URL must be an origin only, as https://host[:port], with no path, query or fragment')
+  if (!HOST_NAME.test(url.hostname)) throw config('the base URL must have a plain host name: letters, digits, dots and hyphens, or an IP address')
   return url.origin
 }
 

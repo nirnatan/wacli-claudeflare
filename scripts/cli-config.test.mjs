@@ -108,6 +108,19 @@ test('sends the bearer only over https, or http to this machine, and never with 
   }
 })
 
+test('refuses a host a shell would read as more than a name, since the stale notice writes the origin into a curl line', async () => {
+  for (const host of ['wa.example.test$(id)', 'a;b.test', 'a&b.test', 'a`id`.test', 'a"b.test', 'a{b,c}.test', 'a*.test', "a'b.test", 'a!b.test']) {
+    const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: `https://${host}`, WA_TOKEN: TOKEN } })
+    assert.equal(result.exit, 2, host)
+    assert.match(message(result), /host name/)
+    assert.equal(result.stderr.includes(host), false)
+  }
+  for (const url of ['https://xn--caf-dma.test:1', 'https://[::2]:1', 'https://1.2.3.4:1']) {
+    const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: url, WA_TOKEN: TOKEN }, fetch: async () => { throw new Error('offline') } })
+    assert.equal(JSON.parse(result.stderr).error.code, 'cli_network', url) // past the check
+  }
+})
+
 test('refuses a base URL with a path, a query or a fragment in the file too', async () => {
   const dir = scratch()
   configFile(dir, { url: 'https://example.test/?x=1', token: TOKEN })
