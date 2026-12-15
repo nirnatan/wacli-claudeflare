@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { McpServer } from '@modelcontextprotocol/server'
 import { MAX_BODY_BYTES, MAX_DEPTH } from '../../src/api/router'
+import { handleMcp } from '../../src/mcp/serve'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { api, captureLogs, withEnv } from '../helpers'
 import { AGENT_TEST_TOKEN, MCP_PATH, send, SPLIT_ENV } from './helpers'
@@ -214,3 +216,30 @@ describe('the bearer', () => {
 	})
 })
 
+describe('a failure inside the SDK', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	const request = (headers: Record<string, string> = {}) =>
+		new Request('https://example.test/v1/accounts/default/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25', ...headers } })
+	const LIST = { jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} }
+
+	it('is the SDK\'s 500, and one error-level line that names the error\'s class and none of its text', async () => {
+		const lines = captureLogs()
+		const response = await handleMcp(() => {
+			throw new TypeError('lost while reading MCP-Protocol-Version 15550001111')
+		}, request(), LIST)
+		expect(response.status).toBe(500)
+		expect(await response.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' } })
+		expect(lines).toEqual([{ kind: 'unexpected', surface: 'mcp', outcome: 'error', error: { code: 'internal', message: 'the MCP handler failed with TypeError' } }])
+		expect(lines.methods).toEqual(['error'])
+	})
+
+	it('writes nothing for a refusal the SDK reports to the same hook, which is the caller\'s', async () => {
+		const lines = captureLogs()
+		const response = await handleMcp(() => new McpServer({ name: 't', version: '1' }), request({ Accept: 'application/json' }), LIST)
+		expect(response.status).toBe(406)
+		expect(lines).toEqual([])
+	})
+})

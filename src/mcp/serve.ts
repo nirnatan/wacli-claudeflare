@@ -62,9 +62,19 @@ async function parsedBody(request: Request): Promise<unknown> {
 	return message
 }
 
-/** The SDK's handler for one request, given its body already parsed. */
-export const handleMcp = (factory: () => McpServer, request: Request, body: unknown): Promise<Response> =>
-	createMcpHandler(factory, { legacy: 'stateless', maxSubscriptions: 0 }).fetch(request, { parsedBody: body })
+const ERROR_NAME = /^[A-Za-z]{1,40}$/
+
+/**
+ * The SDK's handler for one request, given its body already parsed. A failure inside the SDK becomes its 500 (`-32603`, "Internal server error")
+ * and one `unexpected` line naming only the error's class: the SDK's own messages quote header values the caller sent.
+ */
+export async function handleMcp(factory: () => McpServer, request: Request, body: unknown): Promise<Response> {
+	let failed: string | undefined
+	const handler = createMcpHandler(factory, { legacy: 'stateless', maxSubscriptions: 0, onerror: (error) => (failed ??= ERROR_NAME.test(error.name) ? error.name : 'Error') })
+	const response = await handler.fetch(request, { parsedBody: body })
+	if (response.status >= 500) log(unexpectedLine('mcp', `the MCP handler failed with ${failed ?? 'no error reported'}`)) // the hook also hears refusals (406, 415), which are the caller's and get no line
+	return response
+}
 
 /** One MCP request for one account, from a caller whose bearer carries `scopes`. The gateway has checked the bearer and the account name. */
 export async function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[]): Promise<Response> {
