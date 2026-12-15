@@ -166,7 +166,7 @@ describe('insertMessage', () => {
 })
 
 describe('a chat\'s messages since a time', () => {
-	it('keeps the messages stamped at or after it, its own second split by the stamp, and reads no older row but that second\'s', () =>
+	it('keeps the messages stamped at or after it, its own second split by the stamp, and reads one row past it', () =>
 		withStore((sql) => {
 			const chat = aChat(sql)
 			const other = aChat(sql, '15550002222@s.whatsapp.net')
