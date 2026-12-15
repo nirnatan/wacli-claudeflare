@@ -329,8 +329,8 @@ function dryRun(args, deps, say) {
 	say(`  ownership: ${record?.name === name ? `.install/install.json owns "${name}"${record.holdsKeys ? '' : ' (adopted: its secrets are not held here)'}` : `this checkout owns no Worker named "${name}"`}`)
 	say('  wrangler whoami --json')
 	say(`  wrangler deployments list --name ${name} --json   (a Worker that exists and is not owned is refused; ${args.adopt ? '--adopt records it and deploys nothing' : 'only --adopt at a terminal makes it owned'})`)
-	if (!args.adopt) say(`  wrangler deploy --name ${name} ${Object.entries(vars).map(([key, value]) => `--var ${key}:${value}`).join(' ')} [--secrets-file .install/secrets.env.next, only for a Worker this checkout created or a confirmed rotate]`)
-	say('  then /ui, /llms.txt and /wa.mjs (with its sha256) on the address the deploy printed, and only then the keys, to that address alone')
+	if (!args.adopt) say(`  wrangler deploy --name ${name} ${Object.entries(vars).map(([key, value]) => `--var ${key}:${value}`).join(' ')} [--secrets-file .install/secrets.env.next, only for a Worker this checkout created or a confirmed rotate] --tag setup-${record?.id ?? '<new id>'} --strict`)
+	say('  then /ui, /llms.txt and /wa.mjs (this checkout\'s build) on the address the deploy printed, and only then the keys, to that address alone')
 	return 0
 }
 

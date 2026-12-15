@@ -86,14 +86,14 @@ function harness({ world = {}, env = {} } = {}) {
 	const run = async (argv, { interactive = false, human = false, answer = 'types', kill, ask, fetch: fetchOverride } = {}) => {
 		const lines = []
 		const before = { calls: calls.length, requests: requests.length, workers: structuredClone(state.world.workers), history: structuredClone(state.world.history ?? {}), record: record(), lock: existsSync(file('lock')) }
-		const env = human ? { ...state.human } : state.env
+		const runEnv = human ? { ...state.human } : state.env
 		let typed = false
 		let acting // the account the installer passed with its last wrangler call
 		let steps = 0
 		const answering = ask ?? (async (question) => (/Worker name \[/.test(question) ? '' : answer === 'types' ? `${/\(([a-z0-9-]+)\)/.exec(question)[1]}\n` : 'no'))
 		const deps = {
 			root,
-			env,
+			env: runEnv,
 			fetch: fetchOverride ?? fetch,
 			now: () => state.now,
 			sleep: async (ms) => void (state.now += ms),
@@ -109,7 +109,7 @@ function harness({ world = {}, env = {} } = {}) {
 				const asked = /\(([a-z0-9-]+)\)/.exec(question)?.[1]
 				if (asked && reply.trim() === asked) {
 					typed = true
-					const account = accountOf(state.world, childEnv(root, env, acting), root)
+					const account = accountOf(state.world, childEnv(root, runEnv, acting), root)
 					const history = ((state.world.history ??= {})[account] ??= {})
 					if (human && interactive && argv.includes('--adopt') && state.world.workers[account]?.[asked] && history[asked] === 'foreign') history[asked] = 'adopted' // the truth: a person meant to adopt it
 				}
@@ -117,7 +117,7 @@ function harness({ world = {}, env = {} } = {}) {
 			},
 			run: async (args, chosen) => {
 				acting = chosen
-				const childEnvironment = childEnv(root, env, chosen)
+				const childEnvironment = childEnv(root, runEnv, chosen)
 				const secretsFile = flagOf(args, '--secrets-file')
 				const account = accountOf(state.world, childEnvironment, root)
 				const call = { args, env: childEnvironment, account, existed: Boolean(state.world.workers[account]?.[flagOf(args, '--name')]), secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
@@ -824,7 +824,7 @@ test('the keys go only to a Worker that serves this checkout\'s own build of wa.
 	assert.ok(updated.requests.some((request) => request.token))
 	const other = harness() // a deploy whose address serves a build other than the one it just made
 	other.world().build = 'console.log("wa 2")\n'
-	const fetch = async (url, init) => (new URL(url).pathname === '/wa.mjs' ? new Response(CLI_BODY) : new URL(url).pathname === '/llms.txt' ? new Response(`${sha(CLI_BODY)}  wa.mjs\n`) : new Response('<html>'))
+	const fetch = async (url) => (new URL(url).pathname === '/wa.mjs' ? new Response(CLI_BODY) : new URL(url).pathname === '/llms.txt' ? new Response(`${sha(CLI_BODY)}  wa.mjs\n`) : new Response('<html>'))
 	const r = await other.run(['--yes'], { fetch })
 	assert.equal(r.code, 1)
 	assert.match(r.text, /\/wa\.mjs is not the build this run deployed/)
