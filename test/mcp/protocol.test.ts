@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { McpServer } from '@modelcontextprotocol/server'
 import { MAX_BODY_BYTES, MAX_DEPTH } from '../../src/api/router'
-import { handleMcp } from '../../src/mcp/serve'
+import { handleMcp, viaSdk } from '../../src/mcp/serve'
+import { AGENT_SCOPES } from '../../src/scopes'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { api, captureLogs, withEnv } from '../helpers'
 import { AGENT_TEST_TOKEN, MCP_PATH, send, SPLIT_ENV } from './helpers'
@@ -51,6 +52,15 @@ describe('a client of the 2026-07-28 revision', () => {
 			expect(reply.status).toBe(404)
 			expect(reply.json.error.code).toBe(-32601)
 		}
+	})
+
+	it('has a request it hands to the SDK answered as one it serves itself: a call naming its tool in Base64, and a tool it does not list', async () => {
+		const base64 = (name: string) => ({ 'Mcp-Name': `=?base64?${btoa(name)}?=` })
+		const served = await send('tools/call', { name: 'account_status', arguments: {} })
+		const handed = await send('tools/call', { name: 'account_status', arguments: {} }, { headers: base64('account_status') })
+		expect(handed.json.result).toEqual(served.json.result)
+		const unknown = await send('tools/call', { name: 'auth_start', arguments: {} }, { headers: base64('auth_start') })
+		expect(unknown.json.error).toEqual({ code: -32602, message: 'there is no such tool' })
 	})
 
 	it('refuses a subscription stream, so no request is held open for notifications that never come', async () => {
@@ -223,6 +233,16 @@ describe('the bearer', () => {
 		for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource/v1/accounts/default/mcp']) {
 			expect((await api(path, { token: null })).status).toBeGreaterThanOrEqual(401)
 		}
+	})
+})
+
+describe('the SDK the endpoint hands what it does not serve', () => {
+	it('lists the same tools the endpoint lists itself, should a list ever reach it', async () => {
+		const body = { jsonrpc: '2.0', id: 4, method: 'tools/list' }
+		const request = new Request('https://example.test/v1/accounts/default/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' } })
+		const response = await viaSdk(request, () => Promise.reject(new Error('no call')), AGENT_SCOPES, body)
+		const listed = JSON.parse(/^data: (.*)$/m.exec(await response.text())?.[1] ?? '')
+		expect(listed.result).toEqual((await send('tools/list', {}, { era: 'legacy' })).json.result)
 	})
 })
 
