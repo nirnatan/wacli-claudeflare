@@ -1,6 +1,6 @@
-import { createMcpHandler, McpServer, originValidationResponse, preloadSchemas, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { createMcpHandler, isJsonContentType, McpServer, originValidationResponse, preloadSchemas, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { MAX_BODY_BYTES } from '../api/router'
+import { MAX_BODY_BYTES, MAX_DEPTH, readBody, tooDeep } from '../api/router'
 import type { CommandName, CommandResult } from '../commands/registry'
 import { runCommand } from '../commands/run'
 import { log, unexpectedLine } from '../log'
@@ -38,14 +38,40 @@ function buildServer(run: Run, scopes: readonly Scope[]): McpServer {
 
 // The first request through the SDK in a fresh isolate costs more than a warm one (measured in Node, cold: 7.5 ms for a tools/list, 4.9 ms after preloadSchemas,
 // against 0.07 ms warm), and a Free plan Worker request gets 10 ms of CPU. Module evaluation is not billed to a request, so the SDK's schemas and the tool list
-// are made here. A handler cannot be warmed here: workerd refuses the timers and random values the SDK's request path uses at global scope.
+// are made here. A handler cannot be warmed here: workerd refuses the timers and random values the SDK uses at global scope.
 preloadSchemas()
 allTools()
 
+const ENVELOPE_LEVELS = 2 // the message and its params around `arguments`, so an argument nests as deep as a REST body may
+
+/** A refusal before the SDK sees the request, in JSON-RPC's shape. Its words are the service's and quote nothing sent. */
+const refusal = (status: number, code: number, message: string): Response => Response.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status })
+
+/** The body, read once and bounded, as the SDK will be handed it; or the refusal of a body no call may carry. */
+async function parsedBody(request: Request): Promise<unknown> {
+	const text = await readBody(request, MAX_BODY_BYTES)
+	if (typeof text !== 'string') return text.tooLarge ? refusal(413, -32000, text.refused) : refusal(400, -32700, `Parse error: ${text.refused}`)
+	let message: unknown
+	try {
+		message = JSON.parse(text)
+	} catch {
+		return refusal(400, -32700, 'Parse error: Invalid JSON')
+	}
+	if (Array.isArray(message)) return refusal(400, -32600, 'Invalid Request: a batch is not accepted; send one message per request') // one request is one call: a batch of 100 would run 100 commands on one request's CPU
+	if (tooDeep(message, MAX_DEPTH + ENVELOPE_LEVELS)) return refusal(400, -32602, `Invalid params: the arguments nest deeper than ${MAX_DEPTH} levels`)
+	return message
+}
+
+/** The SDK's handler for one request, given its body already parsed. */
+export const handleMcp = (factory: () => McpServer, request: Request, body: unknown): Promise<Response> =>
+	createMcpHandler(factory, { legacy: 'stateless', maxSubscriptions: 0 }).fetch(request, { parsedBody: body })
+
 /** One MCP request for one account, from a caller whose bearer carries `scopes`. The gateway has checked the bearer and the account name. */
-export function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[]): Promise<Response> {
+export async function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[]): Promise<Response> {
 	const refused = originValidationResponse(request, [new URL(request.url).hostname]) // a request from a web page, in the browser of whoever holds the token, is not a client
-	if (refused) return Promise.resolve(refused)
-	const run: Run = (command, params) => runCommand(env, account, command, params, scopes)
-	return createMcpHandler(() => buildServer(run, scopes), { legacy: 'stateless', maxSubscriptions: 0, maxRequestBodySize: MAX_BODY_BYTES }).fetch(request)
+	if (refused) return refused
+	const factory = () => buildServer((command, params) => runCommand(env, account, command, params, scopes), scopes)
+	if (request.method !== 'POST' || !isJsonContentType(request.headers.get('content-type'))) return handleMcp(factory, request, undefined) // the SDK answers 405 or 415, and reads no body
+	const body = await parsedBody(request)
+	return body instanceof Response ? body : handleMcp(factory, request, body)
 }

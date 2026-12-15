@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_BODY_BYTES } from '../../src/api/router'
+import { MAX_BODY_BYTES, MAX_DEPTH } from '../../src/api/router'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { api, captureLogs, withEnv } from '../helpers'
 import { AGENT_TEST_TOKEN, MCP_PATH, send, SPLIT_ENV } from './helpers'
@@ -125,6 +125,27 @@ describe('the endpoint', () => {
 		expect(reply.status).toBe(413)
 	})
 
+	it('refuses a batch before any call in it runs, with no command line', async () => {
+		const lines = captureLogs()
+		const call = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'chats_find', arguments: { name: 'ann' } } })
+		const reply = await send('tools/call', {}, { rawBody: JSON.stringify([call(1), call(2)]), era: 'legacy' })
+		expect(reply.status).toBe(400)
+		expect(reply.json).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: a batch is not accepted; send one message per request' } })
+		expect(lines).toEqual([])
+	})
+
+	it('refuses arguments that nest deeper than a REST body may, as invalid params and with no line, and takes them up to that depth', async () => {
+		const nested = (levels: number): unknown => (levels === 0 ? 'x' : { a: nested(levels - 1) })
+		const lines = captureLogs()
+		const deep = await send('tools/call', { name: 'chats_list', arguments: { kind: nested(5_000) } })
+		expect(deep.status).toBe(400)
+		expect(deep.json.error).toEqual({ code: -32602, message: `Invalid params: the arguments nest deeper than ${MAX_DEPTH} levels` })
+		expect(lines).toEqual([])
+		const allowed = await send('tools/call', { name: 'chats_list', arguments: { kind: nested(MAX_DEPTH - 2) } }) // the arguments object is the first level, as a REST body is
+		expect(allowed.status).toBe(200)
+		expect(JSON.parse(allowed.json.result.content[0].text).error.code).toBe('params') // it reached the command, whose schema refuses it
+	})
+
 	it('is a route of the account: a name the REST routes refuse is 404, and no other path under it is the endpoint', async () => {
 		expect((await send('tools/list', {}, { account: 'Bad_Name' })).status).toBe(404)
 		const other = await api(`${MCP_PATH()}/extra`, { method: 'POST', token: AGENT_TEST_TOKEN, env: SPLIT_ENV, body: '{}' })
@@ -192,3 +213,4 @@ describe('the bearer', () => {
 		}
 	})
 })
+

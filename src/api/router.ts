@@ -40,31 +40,39 @@ const rejected = (message: string): Response => errorResponse('params', message)
 const takesOnly = (where: 'query' | 'body', keys: ReadonlySet<string>): Response =>
 	rejected(keys.size === 0 ? `this route takes no ${where} parameters` : `this route takes only the ${where} parameters ${[...keys].join(', ')}`)
 
-async function readBody(request: Request, limit: number): Promise<string | Response> {
+/** Why a body was not read. `tooLarge` is a status of its own on MCP (413); REST answers every refusal as `params`. */
+export interface BodyRefusal {
+	readonly refused: string
+	readonly tooLarge: boolean
+}
+
+/** The one reader of a request body, for REST and MCP: it counts bytes as they arrive, so Content-Length is never trusted. */
+export async function readBody(request: Request, limit: number): Promise<string | BodyRefusal> {
 	const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = request.body?.getReader()
 	if (!reader) return ''
 	const chunks: Uint8Array[] = []
 	let size = 0
 	for (;;) {
 		const chunk = await reader.read().catch(() => undefined) // the client went away mid-upload
-		if (!chunk) return rejected('the body could not be read')
+		if (!chunk) return { refused: 'the body could not be read', tooLarge: false }
 		if (chunk.done) break
-		size += chunk.value.byteLength // counted, so Content-Length is never trusted
+		size += chunk.value.byteLength
 		if (size > limit) {
 			await reader.cancel()
-			return rejected(limit === 0 ? 'this route takes no body' : `the body is over ${limit} bytes`)
+			return { refused: limit === 0 ? 'this route takes no body' : `the body is over ${limit} bytes`, tooLarge: true }
 		}
 		chunks.push(chunk.value)
 	}
 	try {
 		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(await new Blob(chunks).arrayBuffer())
 	} catch {
-		return rejected('the body must be UTF-8')
+		return { refused: 'the body must be UTF-8', tooLarge: false }
 	}
 }
 
-const tooDeep = (value: unknown, depth = 1): boolean =>
-	typeof value === 'object' && value !== null && (depth > MAX_DEPTH || Object.values(value).some((child) => tooDeep(child, depth + 1)))
+/** Whether a parsed body nests deeper than `levels`, which a Durable Object call cannot serialize. */
+export const tooDeep = (value: unknown, levels = MAX_DEPTH, depth = 1): boolean =>
+	typeof value === 'object' && value !== null && (depth > levels || Object.values(value).some((child) => tooDeep(child, levels, depth + 1)))
 
 async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKeys }: Compiled, matched: RegExpExecArray): Promise<Record<string, unknown> | Response> {
 	const raw: Record<string, unknown> = {}
@@ -80,7 +88,7 @@ async function gather(request: Request, url: URL, { pathKeys, queryKeys, bodyKey
 	}
 
 	const text = await readBody(request, bodyKeys.size === 0 ? 0 : MAX_BODY_BYTES) // workerd gives a bodiless request an empty stream, not null
-	if (text instanceof Response) return text
+	if (typeof text !== 'string') return rejected(text.refused)
 	if (text.trim() === '') return raw
 	let body: unknown
 	try {
