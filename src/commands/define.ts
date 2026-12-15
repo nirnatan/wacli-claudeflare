@@ -90,13 +90,15 @@ export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Resul
 	readonly params: Schema
 	readonly effect: CommandEffect
 	readonly scope: Scope // what a caller must carry to run it
-	readonly description?: string // what an agent reads to choose the command (PR 8b's tools); every read command has one
+	readonly tool?: string // the name an agent calls it by over MCP; a command is a tool only when it names one, and only for a caller whose scopes allow it
+	readonly description?: string // what an agent reads to choose the tool; every tool has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
 	readonly scope?: Scope // only when the effect's scope is wrong for this command: `auth.status` is a session command that a reader may call
+	readonly tool?: string
 	readonly description?: string
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
@@ -106,6 +108,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 		params: spec.params,
 		effect: spec.effect,
 		scope,
+		tool: spec.tool,
 		description: spec.description,
 		execute: async (context, rawParams) => {
 			if (!context.scopes?.has(scope)) throw new CommandError('forbidden', MISSING_SCOPE[scope]) // before anything else: who is asking comes before what is asked

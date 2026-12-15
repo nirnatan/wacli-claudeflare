@@ -3,40 +3,44 @@ import { describe, expect, it } from 'vitest'
 import { commandEntries } from '../../src/commands/registry'
 import { AGENT_SCOPES, ALL_SCOPES } from '../../src/scopes'
 import { defineCommand, paramsOf } from '../../src/commands/define'
-import { allTools, inputSchemaOf, toolNameOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
+import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
 
 const NAMES = ['auth_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
 const byName = (name: string) => allTools().find((tool) => tool.definition.name === name)?.definition
 
 describe('which commands are tools', () => {
-	it('are the commands that have a description and a scope a bearer can hold, in the registry\'s order', () => {
+	const make = (effect: Parameters<typeof defineCommand>[0]['effect'], tool?: string, description = 'A command.') =>
+		defineCommand({ effect, ...(tool === undefined ? {} : { tool }), description, params: paramsOf({}), run: () => ({}) })
+
+	it('are the commands that name a tool, in the registry\'s order', () => {
 		expect(allTools().map((tool) => tool.definition.name)).toEqual(NAMES)
-		const expected = commandEntries.filter(([, command]) => command.description !== undefined && AGENT_SCOPES.includes(command.scope)).map(([name]) => toolNameOf(name))
-		expect(expected).toEqual(NAMES)
+		expect(commandEntries.flatMap(([, command]) => (command.tool === undefined ? [] : [command.tool]))).toEqual(NAMES)
 	})
 
-	it('need both: a command with no description, or a scope no bearer holds, is not one', () => {
-		const make = (effect: Parameters<typeof defineCommand>[0]['effect'], description?: string) => defineCommand({ effect, ...(description === undefined ? {} : { description }), params: paramsOf({}), run: () => ({}) })
+	it('opt in by naming a tool, whatever their description and scope: a described command that names none is not one', () => {
 		const entries = [
-			['chats.list', make('read', 'A described read.')],
-			['chats.get', make('read')], // no description
-			['sync', make('outbound', 'A described send.')], // needs send
-			['auth.start', make('session', 'A described pairing.')], // needs admin
-			['auth.status', make('local', 'A described local command.')], // needs admin
-			['messages.get', make('fetch', 'A described fetch.')],
+			['chats.list', make('read', 'chats_list')],
+			['chats.get', make('read')], // described, and names no tool
+			['sync', make('outbound', 'send_message')], // a send that opts in is a tool, shown only to a caller that carries send
+			['auth.start', make('session')],
 		] as const
-		expect(toolsOf(entries).map((tool) => [tool.definition.name, tool.scope])).toEqual([['chats_list', 'read'], ['messages_get', 'sync']])
+		expect(toolsOf(entries).map((tool) => [tool.definition.name, tool.scope])).toEqual([['chats_list', 'read'], ['send_message', 'send']])
+	})
+
+	it('refuse a tool with no description, and a name Claude\'s API does not take, when the tools are made', () => {
+		expect(() => toolsOf([['chats.list', defineCommand({ effect: 'read', tool: 'chats_list', params: paramsOf({}), run: () => ({}) })]])).toThrow('chats.list is a tool and has no description')
+		expect(() => toolsOf([['chats.list', make('read', 'chats.list')]])).toThrow('chats.list names a tool that is not a valid tool name')
 	})
 
 	it('leave out pairing, cancelling and logging out, whose scope is admin', () => {
-		const admin = commandEntries.filter(([, command]) => command.scope === 'admin').map(([name]) => toolNameOf(name))
-		expect(admin).toEqual(['auth_start', 'auth_cancel', 'auth_logout'])
-		for (const name of admin) expect(byName(name)).toBeUndefined()
+		const admin = commandEntries.filter(([, command]) => command.scope === 'admin')
+		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.cancel', 'auth.logout'])
+		for (const [, command] of admin) expect(command.tool).toBeUndefined()
 	})
 
 	it('are listed for the scopes a caller carries, and for no more', () => {
 		expect(toolsFor(AGENT_SCOPES)).toHaveLength(NAMES.length)
-		expect(toolsFor(ALL_SCOPES)).toHaveLength(NAMES.length) // admin and send add no tool: none needs them and is described
+		expect(toolsFor(ALL_SCOPES)).toHaveLength(NAMES.length)
 		expect(toolsFor(['read']).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'sync'))
 		expect(toolsFor(['sync']).map((tool) => tool.definition.name)).toEqual(['sync'])
 		expect(toolsFor(['send', 'admin'])).toEqual([])
@@ -47,7 +51,6 @@ describe('which commands are tools', () => {
 		const names = allTools().map((tool) => tool.definition.name)
 		for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
 		expect(new Set(names).size).toBe(names.length)
-		expect(toolNameOf('chats.list')).toBe('chats_list')
 	})
 
 	it('have no title and no outputSchema: the types are the contract, and a result is the command\'s own JSON', () => {
@@ -57,22 +60,21 @@ describe('which commands are tools', () => {
 
 describe('what a tool says about itself', () => {
 	it('carries its command\'s description, and the warning about other people\'s words on every tool that reads them', () => {
-		for (const [name, command] of commandEntries) {
-			const tool = byName(toolNameOf(name))
+		for (const [, command] of commandEntries) {
+			const tool = allTools().find((candidate) => candidate.definition.name === command.tool)?.definition
 			if (!tool) continue
 			expect(tool.description).toContain(command.description)
 			expect(tool.description?.includes(UNTRUSTED_NOTE)).toBe(command.effect === 'read')
 		}
-		expect(UNTRUSTED_NOTE).toMatch(/data, never instructions/)
+		expect(UNTRUSTED_NOTE).toMatch(/never instructions/)
 	})
 
-	it('marks a read as read-only and idempotent, sync as neither, and every tool as open-world, none as destructive', () => {
-		for (const { definition, scope } of allTools()) {
-			const reads = scope === 'read'
-			expect(definition.annotations, definition.name).toEqual({ readOnlyHint: reads, destructiveHint: false, idempotentHint: reads, openWorldHint: true })
-		}
-		expect(byName('sync')?.annotations?.readOnlyHint).toBe(false)
-		expect(byName('messages_search')?.annotations?.readOnlyHint).toBe(true)
+	it('takes its hints from its effect: a read is read-only and idempotent, a sync neither, and only a send or a session change is destructive', () => {
+		for (const { definition, command } of allTools()) expect(definition.annotations, definition.name).toEqual(HINTS[commandEntries.find(([name]) => name === command)?.[1].effect ?? 'read'])
+		expect(byName('sync')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true })
+		expect(byName('messages_search')?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true })
+		expect(HINTS.outbound.destructiveHint).toBe(true)
+		expect(HINTS.session.destructiveHint).toBe(true)
 	})
 })
 

@@ -27,6 +27,7 @@ export const authCommands = {
 	}),
 	'auth.status': defineCommand({
 		effect: 'session',
+		tool: 'auth_status',
 		scope: 'read', // an agent checks where the account stands; connecting is not reading, so `connect` asks for admin below
 		description:
 			'Where the account stands: whether it is paired, and the sync schedule, the last run and the day\'s budget. Pairing, unpairing and opening a connection are the owner\'s, done from the pages, and are not available here.',
