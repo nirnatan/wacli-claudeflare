@@ -142,12 +142,16 @@ describe('the endpoint', () => {
 		expect(lines).toEqual([])
 	})
 
-	it('refuses arguments that nest deeper than a REST body may, as invalid params and with no line, and takes them up to that depth', async () => {
+	it('refuses a request that nests deeper than a REST body may, its arguments or anything else, as invalid params and with no line, and takes them up to that depth', async () => {
 		const nested = (levels: number): unknown => (levels === 0 ? 'x' : { a: nested(levels - 1) })
 		const lines = captureLogs()
 		const deep = await send('tools/call', { name: 'chats_list', arguments: { kind: nested(5_000) } })
 		expect(deep.status).toBe(400)
-		expect(deep.json.error).toEqual({ code: -32602, message: `Invalid params: the arguments nest deeper than ${MAX_DEPTH} levels` })
+		const REFUSED = { code: -32602, message: `Invalid params: the request nests deeper than ${MAX_DEPTH + 2} levels` }
+		expect(deep.json.error).toEqual(REFUSED)
+		const meta = await send('tools/list', { _meta: nested(40) }, { era: 'legacy' }) // deep outside any arguments
+		expect(meta.status).toBe(400)
+		expect(meta.json.error).toEqual(REFUSED)
 		expect(lines).toEqual([])
 		const allowed = await send('tools/call', { name: 'chats_list', arguments: { kind: nested(MAX_DEPTH - 2) } }) // the arguments object is the first level, as a REST body is
 		expect(allowed.status).toBe(200)

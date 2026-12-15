@@ -58,7 +58,7 @@ async function parsedBody(request: Request): Promise<unknown> {
 		return refusal(400, -32700, 'Parse error: Invalid JSON')
 	}
 	if (Array.isArray(message)) return refusal(400, -32600, 'Invalid Request: a batch is not accepted; send one message per request') // one request is one call: a batch of 100 would run 100 commands on one request's CPU
-	if (tooDeep(message, MAX_DEPTH + ENVELOPE_LEVELS)) return refusal(400, -32602, `Invalid params: the arguments nest deeper than ${MAX_DEPTH} levels`)
+	if (tooDeep(message, MAX_DEPTH + ENVELOPE_LEVELS)) return refusal(400, -32602, `Invalid params: the request nests deeper than ${MAX_DEPTH + ENVELOPE_LEVELS} levels`)
 	return message
 }
 
