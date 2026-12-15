@@ -23,7 +23,7 @@ export const chatCommands = {
 	'chats.list': defineRead({
 		tool: 'chats_list',
 		description:
-			'Lists chats, newest activity first, 50 by default, each with its id, JID, kind, name and unread count; `kind` filters, and `unread` keeps the chats with unread messages. Pass an `id` to chats.get or messages.list. A chat that gets a message between two pages can be skipped, because the order is by last activity.',
+			"Lists WhatsApp chats, newest activity first, 50 by default, each with its id, JID, kind, name and unread count; `kind` filters, and `unread` keeps the chats with unread messages. Pass an `id` to chats_get or messages_list. A chat that gets a message between two pages can be skipped, because the order is by last activity.",
 		params: paramsOf({
 			kind: v.optional(v.pipe(v.picklist(CHAT_KINDS, `kind must be one of ${CHAT_KINDS.join(', ')}`), v.description('Keep only chats of this kind.'))),
 			unread: v.optional(v.pipe(v.boolean('unread must be a boolean'), v.description('true keeps only chats with unread messages.')), false),
@@ -37,22 +37,23 @@ export const chatCommands = {
 	}),
 	'chats.get': defineRead({
 		tool: 'chats_get',
-		description: "Returns one chat by its `id`, with both forms of a person's JID and, for a group, its description and members with their names. `group` is null when the service has not stored the group's details.",
-		params: paramsOf({ chat: idText('chat', 'The `id` of a chat, as chats.list, chats.find or a message gave it.') }),
+		description:
+			"Returns one WhatsApp chat by its id, with both forms of a person's JID and, for a group, its description and members with their names. `group` is null when the service has not stored the group's details.",
+		params: paramsOf({ chat: idText('chat', 'The `id` of a chat, as chats_list, chats_find or a message gave it.') }),
 		run: ({ sql }, { chat }): ChatsGetResult => ({ item: chatDetail(sql, getChat(sql, chatIdOf(chat)) ?? notFound('chat')) }),
 	}),
 	// A phone number and a name are private, so they come in a body, never in a URL (decision 13). `phone` is the same rule `auth.start` applies.
 	'chats.lookup': defineRead({
 		tool: 'chats_lookup',
 		description:
-			'Finds the one-to-one chats and the contact for a phone number with its country code. An empty list means nothing is stored for the number, not that it is not on WhatsApp.',
+			"Finds the WhatsApp one-to-one chats and the contact for a phone number with its country code. An empty list means nothing is stored for the number, not that it is not on WhatsApp.",
 		params: paramsOf({ phone }),
 		run: ({ sql }, params): ChatsLookupResult => lookupChats(sql, params.phone),
 	}),
 	'chats.find': defineRead({
 		tool: 'chats_find',
 		description:
-			'Finds people and groups by name: each word given must start a word of the name, case and accents ignored. `people` carry `chat`, the id of their one-to-one chat, or null; `groups` are group chats whose subject matches. `matchedName` is the name that matched when it is not `name`. `limit` (50 by default) caps `people` and `groups` each. A name the owner saved ranks first; a name a person gave WhatsApp can be anything (anyone can call themselves "Mom"). When several people match, ask the owner which one is meant: never pick.',
+			"Finds WhatsApp people and groups by name: each word of `name` must start a word of theirs, case and accents ignored. `people` carry `chat`, the id of their one-to-one chat, or null; `groups` are group chats whose subject matches. `matchedName` is the name that matched when it is not the one shown. `limit` (50 by default) caps `people` and `groups` each. A name the owner saved ranks first; anyone can give WhatsApp any name (anyone can call themselves \"Mom\"). When several people match, ask the owner which one is meant: never pick.",
 		params: paramsOf({ name, limit }),
 		run: ({ sql }, params): ChatsFindResult => findByName(sql, params.name, params.limit),
 	}),

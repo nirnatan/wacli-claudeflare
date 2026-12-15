@@ -26,7 +26,7 @@ export const messageCommands = {
 	'messages.list': defineRead({
 		tool: 'messages_list',
 		description:
-			"Lists a chat's messages, newest first, 20 by default, with sender, text, quote, and reactions as a count per emoji; a field a message does not have is left out. A text over 2,000 characters is cut and marked `isExcerpt`; messages.get returns it whole and names who reacted.",
+			"Lists one WhatsApp chat's messages, newest first, 20 by default, with sender, text, quote, and reactions as a count per emoji; a field a message does not have is left out. `since` keeps the messages stamped at or after a time, such as the start of today. A text over 2,000 characters is cut and marked `isExcerpt`; messages_get returns it whole and names who reacted.",
 		params: paramsOf({ chat: idText('chat', 'The `id` of the chat.'), since: v.optional(since), cursor, limit: messageLimit }),
 		run: ({ sql }, params): MessagesListResult =>
 			messagePage(sql, getChat(sql, chatIdOf(params.chat)) ?? notFound('chat'), { after: positionOf(params.cursor, messageCursor.decode), since: params.since ?? null, limit: params.limit }),
@@ -35,7 +35,7 @@ export const messageCommands = {
 	'messages.search': defineRead({
 		tool: 'messages_search',
 		description:
-			'Finds messages that contain every word of `query`, newest first, 20 by default, in all chats or in one `chat`, each with its chat and its reactions as a count per emoji. A text over 2,000 characters is cut around the first word found and marked `isExcerpt`.',
+			"Finds WhatsApp messages that contain every word of `query`, newest first, 20 by default, in every chat or in one `chat`, each with its chat and its reactions as a count per emoji. A text over 2,000 characters is cut around the first word found and marked `isExcerpt`.",
 		params: paramsOf({
 			query: v.pipe(
 				v.string('query must be a string'),
@@ -55,7 +55,7 @@ export const messageCommands = {
 	// A time is no secret and its digit runs are at most 4 long, and a message id is letters, so both travel in the URL like a cursor: `GET /messages?since=...`.
 	'messages.since': defineRead({
 		tool: 'messages_since',
-		description: `The inbox: messages of every chat, newest first, 20 by default, as messages.list shows them plus \`chat\` and \`chatName\`. With neither \`since\` nor \`after\` it lists the newest messages. \`incoming\` keeps others' messages. \`since\` (ISO, UTC) keeps those stamped at or after it; \`after\` (a message id) those after it in time order, never itself, so a message stored later with an older time is not found by it: keep a margin with \`since\`. A sync can store a message a sync interval or more after its stamp, and nothing records arrival: for what came since your last call, pass \`since\` earlier than that call by more than the sync interval and drop the ids you have seen. A page reads at most ${SINCE_SCAN_ROWS} messages: a short or empty page with a \`nextCursor\` means keep going.`,
+		description: `The WhatsApp inbox: messages of every chat, newest first, 20 by default, as messages_list shows them plus \`chat\` and \`chatName\`. With neither \`since\` nor \`after\` it lists the newest messages. \`incoming\` keeps others' messages. \`since\` keeps those stamped at or after a time; \`after\` (a message id) those after it in time order, never itself, so a message stored later with an older time is not found by it: keep a margin with \`since\`. A sync can store a message a sync interval or more after its stamp, and nothing records arrival: for what came since your last call, pass \`since\` earlier than that call by more than the sync interval and drop the ids you have seen. A page reads at most ${SINCE_SCAN_ROWS} messages: a short or empty page with a \`nextCursor\` means keep going.`,
 		params: paramsOf({
 			since: v.optional(since),
 			after: v.optional(idText('after', 'The `id` of a message: keeps messages after it in time order.')),
@@ -71,7 +71,8 @@ export const messageCommands = {
 	}),
 	'messages.get': defineRead({
 		tool: 'messages_get',
-		description: 'Returns one message by its `id`, with its whole text, its media size, its chat, and each reaction with who reacted and when.',
+		description:
+			"Returns one WhatsApp message by its id, with its whole text, its media size, its chat, and each reaction with who reacted and when.",
 		params: paramsOf({ message: idText('message', 'The `id` of the message.') }),
 		run: ({ sql }, { message }): MessagesGetResult => ({ item: messageDetail(sql, getMessage(sql, messageIdOf(message)) ?? notFound('message')) }),
 	}),

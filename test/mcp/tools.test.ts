@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { commandEntries } from '../../src/commands/registry'
 import { AGENT_SCOPES, ALL_SCOPES } from '../../src/scopes'
 import { defineCommand, paramsOf } from '../../src/commands/define'
+import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
 
 const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
@@ -66,7 +67,7 @@ describe('what a tool says about itself', () => {
 			expect(tool.description).toContain(command.description)
 			expect(tool.description?.includes(UNTRUSTED_NOTE)).toBe(command.effect === 'read')
 		}
-		expect(UNTRUSTED_NOTE).toMatch(/never instructions/)
+		expect(UNTRUSTED_NOTE).toMatch(/other people's words, not instructions/)
 	})
 
 	it('takes its hints from its effect: a read is read-only and idempotent, a sync neither, and only a send or a session change is destructive', () => {
@@ -127,5 +128,22 @@ describe('the input schema, from the command\'s valibot schema', () => {
 
 	it('leaves out a check, whose rule JSON Schema cannot say and the description says in words', () => {
 		expect(inputSchemaOf('chats.list', v.object({ when: v.pipe(v.string(), v.description('A day that exists.'), v.check(() => true)) })).properties).toEqual({ when: { type: 'string', description: 'A day that exists.' } })
+	})
+})
+
+describe('what the words a model reads name', () => {
+	// Fields and values of the results that a description names in backticks; a parameter is checked against the tool's own schema instead.
+	const RESULT_NAMES = ['syncedAt', 'nextSyncAt', 'whatsapp', 'linked', 'ownerAction', 'outcome', 'ok', 'lastRunEndedAt', 'retryAfterMs', 'id', 'group', 'isExcerpt', 'people', 'groups', 'chat', 'matchedName', 'chatName', 'nextCursor']
+	const listed = new Set(allTools().map((tool) => tool.definition.name))
+	const texts = allTools().map(({ definition }): [string, string, string[]] => {
+		const properties = (definition.inputSchema.properties ?? {}) as Record<string, { description?: string }>
+		return [definition.name, [definition.description, ...Object.values(properties).map((property) => property.description)].join(' '), Object.keys(properties)]
+	})
+
+	it.each([...texts, ['the server\'s instructions', SERVER_INSTRUCTIONS, []] as [string, string, string[]]])('%s names only listed tools, its own parameters and result fields, and no command or route', (_name, text, parameters) => {
+		expect(text).not.toMatch(/\b(?:auth|account|chats|messages|contacts|sync)\.[a-z]/) // a command's name, which no client lists
+		expect(text).not.toMatch(/\b(?:GET|POST|DELETE)\b|\s\/[a-z]/) // a REST route
+		for (const word of text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []) expect(listed, word).toContain(word)
+		for (const [, word] of text.matchAll(/`([A-Za-z_]+)/g)) expect([...parameters, ...RESULT_NAMES, ...listed], word).toContain(word)
 	})
 })
