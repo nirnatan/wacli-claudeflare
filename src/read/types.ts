@@ -169,5 +169,5 @@ export interface AccountStatusResult {
 	ownerAction?: string // when not linked: what to tell the owner, who links it from the pages
 	syncing: boolean
 	nextSyncAt: IsoTime | null // null when nothing is scheduled, which is so while the account is not linked
-	lastSync: { outcome: SyncOutcome; endedAt?: IsoTime; error?: { code: SyncErrorCode; message: string } } | null // endedAt is absent while a sync runs
+	lastSync: { outcome: SyncOutcome; endedAt?: IsoTime; error?: { code: SyncErrorCode; message: string } } | null // endedAt is absent while a sync runs and for an interrupted one, whose end is not known
 }

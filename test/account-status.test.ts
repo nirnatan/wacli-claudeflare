@@ -47,6 +47,11 @@ describe('the account status an agent reads', () => {
 		expect(running.lastSync).not.toHaveProperty('endedAt') // the attempt's time is this run's start
 	})
 
+	it('leaves the end out of an interrupted sync, whose recorded time is its start', async () => {
+		const interrupted = { lastAttemptAt: T, lastOutcome: 'interrupted', lastError: { code: 'interrupted', message: 'the run was cut by a deploy or an eviction' } } as const
+		expect((await statusOf({ kind: 'paired', jid: JID, pairedAt: 1 }, interrupted)).lastSync).toEqual({ outcome: 'interrupted', error: interrupted.lastError })
+	})
+
 	it.each([
 		['not paired', { kind: 'unpaired' }, 'not_linked'],
 		['being paired', { kind: 'pairing', method: 'qr', startedAt: 1 }, 'pairing'],

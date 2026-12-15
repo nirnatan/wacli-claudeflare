@@ -12,12 +12,13 @@ export const accountCommands = {
 	'account.status': defineRead({
 		tool: 'account_status',
 		description:
-			"WhatsApp link and freshness: whether the owner's WhatsApp is linked to this service, when the stored messages were last synced (`syncedAt`), whether a sync is running, when the next is due, and how the last ended. When `whatsapp` is not `linked`, `ownerAction` says what to tell the owner.",
+			"WhatsApp link and freshness: whether the owner's WhatsApp is linked to this service, when the stored messages were last synced (`syncedAt`), whether a sync is running, when the next is due, and how the last ended (`lastSync.endedAt` is absent while a sync runs and for a sync that was interrupted, whose end is not known). When `whatsapp` is not `linked`, `ownerAction` says what to tell the owner.",
 		params: paramsOf({}),
 		run: ({ session, sync }): AccountStatusResult => {
 			const status = sync.status()
 			const whatsapp = WHATSAPP[session.state.kind]
-			const endedAt = status.running === null ? isoTimeOrNull(status.lastAttemptAt) : null // while a run is in flight, the attempt's time is its start
+			const endKnown = status.running === null && status.lastOutcome !== 'interrupted' // a running or an interrupted attempt's time is its start
+			const endedAt = endKnown ? isoTimeOrNull(status.lastAttemptAt) : null
 			return {
 				whatsapp,
 				...(whatsapp === 'linked' ? {} : { ownerAction: OWNER_ACTION }),
