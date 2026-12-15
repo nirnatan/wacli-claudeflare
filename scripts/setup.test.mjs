@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { runInNewContext } from 'node:vm'
 import { accountOf, fakeWrangler } from './setup-fake-wrangler.mjs'
-import { childEnv, httpsOrigin, main, spawnWrangler, terminalAsk, workerOrigin } from './setup.mjs'
+import { AGENT_RULES, agentSign, childEnv, httpsOrigin, main, spawnWrangler, terminalAsk, workerOrigin } from './setup.mjs'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const FAKE = join(REPO, 'scripts', 'setup-fake-wrangler.mjs')
@@ -261,8 +261,8 @@ const WHERE = ['free', 'taken']
 const RECORDS = ['none', 'created', 'created-unfinished', 'created-wrong-url', 'adopted', 'malformed', 'other-name', 'other-account']
 const PAIRS = ['none', 'kept', 'pending', 'both']
 const FLAGS = [[], ['--update'], ['--rotate'], ['--update', '--rotate'], ['--adopt']]
-const PEOPLE = [{ yes: true, interactive: false }, { yes: false, interactive: false }, { yes: true, interactive: true, human: true }, { yes: false, interactive: true, human: true }, { yes: false, interactive: true, human: true, answer: 'declines' }]
-const EPILOGUE = [['--yes', '--update', '--rotate'], ['--yes']]
+const PEOPLE = [{ yes: true, interactive: false }, { yes: false, interactive: false }, { yes: true, interactive: true, human: true }, { yes: false, interactive: true, human: true }, { yes: false, interactive: true, human: true, answer: 'declines' }, { yes: false, interactive: true, answer: 'types' }] // the last: an agent driving a terminal
+const EPILOGUE = [['--yes', '--update', '--rotate'], ['--yes', '--update']]
 const MALFORMED = ['dir', '[]', '{}', '"x"', 'null', '{', JSON.stringify({ ...owned(), holdsKeys: undefined }), JSON.stringify({ ...owned(), vars: { ...VARS, ROWS_BUDGET: '1' } })]
 
 function cellOf(where, record, pair, n) {
@@ -406,6 +406,7 @@ test('wrangler sees no variable its detectAgent reads, so a deploy never registe
 			else for (const entry of [...(group.all ?? []), ...(group.any ?? [])]) set(env, entry)
 			assert.ok(detect.agents(env).includes(provider.id), provider.id)
 			assert.equal(detect.agents(childEnv('/repo', env)).length, 0, provider.id)
+			assert.notEqual(agentSign(env), null, provider.id) // the same rules refuse a person's confirmation
 		}
 	}
 })
@@ -575,7 +576,7 @@ test('sends all three settings on every deploy, names a change and asks for it, 
 test('without a terminal it asks for --yes and says what --yes cannot do; at a terminal it asks for the name', async () => {
 	const h = harness()
 	const r = await h.run([])
-	assert.match(r.text, /no terminal to confirm at .* Adopting a Worker, and rotating the secrets of an adopted one, need a person at a terminal\./)
+	assert.match(r.text, /no terminal to confirm at .* Adopting a Worker, and rotating the secrets of an adopted one, need you to type the name in your own terminal, and are refused where an agent or CI runs\./)
 	assert.deepEqual(r.calls, [])
 	assert.equal(existsSync(h.file()), false)
 	const named = harness()
@@ -663,4 +664,26 @@ test('runs from another working directory, as a script, and --dry-run there touc
 test('the install folder is ignored by git and `npm run setup` runs this script', () => {
 	assert.match(readFileSync(join(REPO, '.gitignore'), 'utf8'), /^\.install\/$/m)
 	assert.equal(JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).scripts.setup, 'node scripts/setup.mjs')
+})
+
+test('adopting, and rotating an adopted Worker, are refused at a terminal wherever an agent or CI shows, for every rule in the list; with none, a person adopts', async () => {
+	const signs = [{ CI: '1' }, ...AGENT_RULES.map((rule) => Object.fromEntries(rule.map((condition) => (typeof condition === 'string' ? [condition, 'x'] : condition))))]
+	for (const sign of signs) {
+		for (const [flags, record] of [[['--adopt', '--name', NAME], 'none'], [['--rotate'], 'adopted']]) {
+			const h = cellOf('taken', record, 'none', 0)
+			h.state.human = { ...h.state.human, ...sign }
+			const r = await h.run(flags, { interactive: true, human: true })
+			assertInvariants(h, r, JSON.stringify(sign))
+			assert.equal(r.code, 1, JSON.stringify(sign))
+			assert.match(r.text, /is set here, which shows an AI agent or CI runs this\. A terminal an agent drives cannot be told from yours/)
+			assert.deepEqual(h.record(), record === 'none' ? null : owned({ holdsKeys: false, url: null }))
+			assert.equal(r.calls.filter(isDeploy).length, 0)
+		}
+	}
+	const h = cellOf('taken', 'none', 'none', 0)
+	assert.equal(agentSign(h.state.human), null)
+	const adopted = await h.run(['--adopt', '--name', NAME], { interactive: true, human: true })
+	assert.equal(adopted.code, 0, adopted.text)
+	assert.equal(h.record().holdsKeys, false)
+	assert.equal((await h.run(['--rotate'], { interactive: true, human: true })).code, 0)
 })

@@ -14,8 +14,23 @@ const PAIR_FILES = ['secrets.env', 'secrets.env.next', 'agent-token']
 const NAME_RULE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/ // a Worker name is a DNS label
 const HOST_NAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/ // the rule src/public.ts holds a host to before llms.txt writes it
 const FREE = /\[code: (?:10007|10090)\]/ // the codes wrangler's isWorkerNotFoundError accepts, as its renderError prints them
-/** Every variable wrangler's `detectAgent` reads to decide an agent runs it (`providers` in its cli.js); an agent's deploy registers a workers.dev subdomain on its own. One name of each group is enough, and a test checks the list against wrangler's source. */
-const AGENT_ENV = new Set(['AGENT', 'AI_AGENT', 'AIDER_API_KEY', 'AMP_CURRENT_THREAD_ID', 'ANTIGRAVITY_AGENT', 'ANTIGRAVITY_PROJECT_ID', 'AUGMENT_AGENT', 'CLAUDECODE', 'CODEIUM_EDITOR_APP_ROOT', 'CODEX_THREAD_ID', 'CRUSH', 'CURSOR_TRACE_ID', 'GEMINI_CLI', 'OPENCODE', 'OPENCODE_APP_INFO', 'OPENCODE_BIN_PATH', 'OPENCODE_MODES', 'OPENCODE_SERVER', 'PI_CODING_AGENT', 'QWEN_CODE', 'REPL_ID', 'TERM_PROGRAM', 'USER', 'npm_config_yes'])
+/**
+ * wrangler's rules for "an AI agent runs this" (`providers` in its cli.js, type "agent"), one per row: every condition holds, a name that is set or
+ * [name, value]. A test checks them against wrangler's source. wrangler's environment loses the first name of each row, because an agent's deploy
+ * registers a workers.dev subdomain on its own; and a confirmation that needs a person is refused while any row, or CI, holds.
+ */
+export const AGENT_RULES = [
+	['OPENCODE'], ['OPENCODE_BIN_PATH'], ['OPENCODE_SERVER'], ['OPENCODE_APP_INFO'], ['OPENCODE_MODES'], [['USER', 'swebot'], ['HOME', '/home/jules']], ['CLAUDECODE'],
+	['CURSOR_TRACE_ID', ['PAGER', 'head -n 10000 | cat']], ['ANTIGRAVITY_AGENT'], ['ANTIGRAVITY_PROJECT_ID'], [['GEMINI_CLI', '1']], ['CODEX_THREAD_ID'], ['REPL_ID'],
+	['AIDER_API_KEY'], ['npm_config_yes', ['SHELL', '/bin/jsh']], [['TERM_PROGRAM', 'zed'], ['PAGER', 'cat']], ['CODEIUM_EDITOR_APP_ROOT'], [['CRUSH', '1']],
+	[['AGENT', 'crush']], [['AI_AGENT', 'crush']], ['AMP_CURRENT_THREAD_ID'], [['AGENT', 'amp']], [['AUGMENT_AGENT', '1']], [['QWEN_CODE', '1']],
+	[['TERM_PROGRAM', 'vscode'], ['GIT_PAGER', 'cat']], [['PI_CODING_AGENT', 'true']],
+]
+const nameOf = (condition) => (typeof condition === 'string' ? condition : condition[0])
+const AGENT_ENV = new Set(AGENT_RULES.map((rule) => nameOf(rule[0])))
+const holds = (env, condition) => (typeof condition === 'string' ? Boolean(env[condition]) : Boolean(env[condition[0]]) && env[condition[0]] === condition[1]) // wrangler's checkEnvVar
+/** The variable that shows an agent or CI runs this, or null. A terminal an agent drives cannot be told from a person's, so this is the only sign. */
+export const agentSign = (env) => (env.CI ? 'CI' : AGENT_RULES.find((rule) => rule.every((condition) => holds(env, condition)))?.map(nameOf).join(' and ') ?? null)
 const SHORTEST_REDACTED = 16
 const VERIFY_MS = 120_000
 const VERIFY_EVERY_MS = 3_000
@@ -39,7 +54,7 @@ const stop = (message, next) => new Stop(message, next)
 /** What wrangler's process sees: never a secret (wrangler lets the environment override a secrets file), never a debug log (it can print the upload), never a sign that an agent runs it. */
 export function childEnv(root, env) {
 	const PATH = [env.PATH, join(root, 'node_modules', '.bin')].filter(Boolean).join(delimiter) // the checkout's wrangler only when none is first on PATH
-	const kept = Object.entries(env).filter(([key]) => !SECRET_NAMES.includes(key) && !AGENT_ENV.has(key) && key !== 'WRANGLER_LOG')
+	const kept = Object.entries(env).filter(([key]) => !SECRET_NAMES.includes(key) && !AGENT_ENV.has(key) && key !== 'WRANGLER_LOG' && key !== 'WRANGLER_CI_OVERRIDE_NAME') // the last renames the Worker a deploy goes to
 	return { ...Object.fromEntries(kept), WRANGLER_LOG_SANITIZE: 'true', PATH }
 }
 
@@ -77,6 +92,8 @@ const HELP = `Usage: npm run setup -- [options]
 Installs the service on the Cloudflare account wrangler is signed in to, and prints its address.
 It deploys only to a name that is free or to a Worker this checkout owns (.install/install.json names it). It never deploys over any other Worker.
 Run it again after a failure: it sends the same secrets again and checks again.
+Typing a Worker's name confirms an adoption or a rotate of an adopted Worker; it does not prove a person typed it, so those are refused
+wherever an AI agent or CI shows in the environment (wrangler's own signs of an agent, or CI).
 
   --name <worker>     the Worker's name (default: the one this checkout owns, else the name in wrangler.jsonc)
   --mode <mode>       read-only (default) or read-send
@@ -84,9 +101,9 @@ Run it again after a failure: it sends the same secrets again and checks again.
   --budget <rows>     rows written a day a sync may use (default 70000)
   --update            deploy the current code to the Worker this checkout owns, keeping its secrets
   --rotate            make two new secrets and set them (signs you out of /ui and retires the agent key)
-  --adopt             record an existing Worker as this checkout's, deploying nothing; needs a person at a terminal
+  --adopt             record an existing Worker as this checkout's, deploying nothing; you type its name in your own terminal
   --url <address>     where to run the public checks when no address is known; the keys are never sent there
-  --yes               confirm without asking; required when there is no terminal (an AI agent, CI)
+  --yes               confirm without asking; required when there is no terminal (an AI agent, CI); never adopts or rotates an adopted Worker
   --dry-run           print what would happen and reach nothing
 `
 
@@ -260,7 +277,7 @@ async function install(argv, deps, say, remember) {
 	}
 	const retry = { args: argv }
 	if (args['dry-run']) return dryRun(args, deps, say)
-	if (!deps.interactive && !args.yes) throw stop('There is no terminal to confirm at (an AI agent or CI runs this). With --yes it installs on a free name or deploys to the Worker this checkout owns, and prints the account and the name before it deploys. Adopting a Worker, and rotating the secrets of an adopted one, need a person at a terminal.', { args: [...argv, '--yes'] })
+	if (!deps.interactive && !args.yes) throw stop('There is no terminal to confirm at (an AI agent or CI runs this). With --yes it installs on a free name or deploys to the Worker this checkout owns, and prints the account and the name before it deploys. Adopting a Worker, and rotating the secrets of an adopted one, need you to type the name in your own terminal, and are refused where an agent or CI runs.', { args: [...argv, '--yes'] })
 	const home = new Home(deps.root, deps.step)
 	home.inspect(retry)
 	home.acquire(retry)
@@ -373,7 +390,10 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	if (plan.person) reasons.push(`This replaces both secrets (API_TOKEN and AGENT_TOKEN) of "${name}", which this checkout adopted, and deploys this checkout's code: whoever holds the old ones is signed out of /ui and the old agent key stops working.`)
 	if (exists && changed.length > 0 && plan.deploy) reasons.push(`This changes ${changed.map((key) => `${key} from ${record.vars[key]} to ${vars[key]}`).join(', ')}.`)
 	const person = plan.adopt || plan.person
-	if (person && (args.yes || !deps.interactive)) throw stop(`${plan.adopt ? 'Adopting a Worker' : 'Rotating the secrets of an adopted Worker'} needs a person to type its name at a terminal, so --yes does not do it.`, { args: argv.filter((arg) => arg !== '--yes'), terminal: true })
+	const what = plan.adopt ? 'Adopting a Worker' : 'Rotating the secrets of an adopted Worker'
+	if (person && (args.yes || !deps.interactive)) throw stop(`${what} needs a person to type its name at a terminal, so --yes does not do it.`, { args: argv.filter((arg) => arg !== '--yes'), terminal: true })
+	const sign = person ? agentSign(deps.env) : null
+	if (sign) throw stop(`${what} needs you to type its name in your own terminal, and ${sign} is set here, which shows an AI agent or CI runs this. A terminal an agent drives cannot be told from yours, so the setup does not ask here.`, { args: argv, terminal: true })
 	if (reasons.length > 0) {
 		for (const reason of reasons) say(`  ${reason}`)
 		if ((person || !args.yes) && (await deps.ask(`  Type the Worker name (${name}) to go on: `)).trim() !== name) throw stop('Not confirmed. Nothing was changed.', { args: argv.filter((arg) => arg !== '--yes'), terminal: true })
