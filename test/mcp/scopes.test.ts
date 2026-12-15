@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { serveMcp } from '../../src/mcp/serve'
 import { allTools } from '../../src/mcp/tools'
 import { captureLogs, withEnv } from '../helpers'
+import { META } from './corpus'
 import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
 
 const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
@@ -42,24 +43,29 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		expect(handed).toEqual([])
 	})
 
-	it('serves a caller only the tools its scopes allow: one that lacks sync is not listed the sync tool and cannot call it', async () => {
+	it.each(['legacy', 'modern'] as const)('serves a caller only the tools its scopes allow, in the %s era: one that lacks sync is not listed the sync tool and cannot call it', async (era) => {
 		const { handed, deploy } = recording(SPLIT_ENV)
-		const post = (method: string, params: Record<string, unknown>) =>
-			serveMcp(
+		const post = async (method: string, params: Record<string, unknown>) => {
+			const name = typeof params.name === 'string' ? { 'Mcp-Name': params.name } : {}
+			const response = await serveMcp(
 				new Request('https://example.test/v1/accounts/default/mcp', {
 					method: 'POST',
-					headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
-					body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+					headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(era === 'modern' ? { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...name } : { 'MCP-Protocol-Version': '2025-11-25' }) },
+					body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: era === 'modern' ? { ...params, _meta: META } : params }),
 				}),
 				deploy,
 				'default',
 				['read'], // no bearer carries this today, so only a direct call shows that the lookup is the caller's tools and not every tool
 			)
-		const listed = JSON.parse(/^data: (.*)$/m.exec(await (await post('tools/list', {})).text())?.[1] ?? 'null')
-		expect(listed.result.tools.map((tool: { name: string }) => tool.name)).not.toContain('sync')
-		const called = JSON.parse(/^data: (.*)$/m.exec(await (await post('tools/call', { name: 'sync', arguments: {} })).text())?.[1] ?? 'null')
+			const text = await response.text()
+			return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text)
+		}
+		const listed = await post('tools/list', {})
+		expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['account_status', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list'])
+		const called = await post('tools/call', { name: 'sync', arguments: {} })
 		expect(called.error).toEqual({ code: -32602, message: 'there is no such tool' })
-		expect(handed).toEqual([])
+		await post('tools/call', { name: 'account_status', arguments: {} })
+		expect(handed).toEqual([{ name: 'account.status', scopes: ['read'] }])
 	})
 
 	it('lists the tools the bearer\'s scopes allow, and only those', async () => {
