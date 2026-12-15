@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ROUTES } from '../src/api/routes'
 import { CLI_BUILD, CLI_SOURCE } from '../src/gen/cli-bundle'
 import { llmsText } from '../src/llms'
+import { PUBLIC_PATHS } from '../src/public'
 import { UI_ROUTES } from '../src/ui/handler'
 import spec from '../cli/spec.json'
 import { AGENT_TEST_TOKEN, asAgent, captureLogs, SPLIT_ENV, withEnv } from './helpers'
@@ -204,5 +205,49 @@ describe('the build id on authenticated answers', () => {
 		expect((await asAgent('/v1/accounts/default/nowhere')).headers.get('Wa-Cli-Build')).toBe(CLI_BUILD)
 		expect((await call('/v1/accounts/default/chats')).headers.get('Wa-Cli-Build')).toBeNull()
 		expect((await call('/v1/accounts/default/chats', { headers: { Authorization: 'Bearer nope' } })).headers.get('Wa-Cli-Build')).toBeNull()
+	})
+})
+
+const GATEWAY = import.meta.glob<string>('../src/gateway.ts', { eager: true, query: '?raw', import: 'default' })['../src/gateway.ts']!
+const returnsIn = (from: string, to: string) => {
+	const start = GATEWAY.indexOf(from)
+	const end = GATEWAY.indexOf(to, start)
+	expect([start, end].every((index) => index >= 0), `${from} ... ${to}`).toBe(true)
+	return GATEWAY.slice(start, end).split('\n').filter((line) => /\breturn\b/.test(line)).map((line) => line.trim().replace(/\s*\/\/ .*$/, ''))
+}
+
+describe('what can answer before the bearer check, by construction', () => {
+	it('is, in servePublic, one table whose paths are the ones probed above', () => {
+		expect([...PUBLIC_PATHS].sort()).toEqual([...PUBLIC].sort())
+	})
+
+	it('is, in the gateway, these branches and no other: a new one must be added here, and to the probe, on purpose', () => {
+		expect(returnsIn('async fetch(', 'return await serveApi(')).toEqual([
+			"if (pathname === '/ui' || pathname.startsWith('/ui/')) return handleUi(request, env)",
+			'if (published) return published',
+			"if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) return new Response(null, { status: 302, headers: { Location: '/ui' } })",
+		])
+		expect(returnsIn('async function serveApi(', 'const scopes = await bearerScopes(')).toEqual([
+			"if (!api) return errorResponse('internal', 'server misconfigured')",
+			"if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED)",
+			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth) })",
+			"if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED)",
+			'return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })',
+			"if (!(await holdsASecret(env, bearer))) return unauthorized(pathname)",
+			"return errorResponse('internal', 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why')",
+		])
+	})
+
+	it('answers 401 for a path no one listed, under every prefix, by every method', async () => {
+		const prefixes = ['/', '/v1/', '/v1/accounts/', '/v1/accounts/default/', '/v1/accounts/default/chats/', '/internal/', '/.well-known/', '/wa.mjs/', '/llms.txt/', '/static/', '/assets/']
+		for (const prefix of prefixes) {
+			for (const leaf of [crypto.randomUUID(), 'index.html', 'wa.mjs', 'llms.txt', 'x.txt']) {
+				for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS']) {
+					const path = `${prefix}${leaf}`
+					if (PUBLIC.includes(path)) continue
+					expect((await call(path, { method })).status, `${method} ${path}`).toBe(401)
+				}
+			}
+		}
 	})
 })

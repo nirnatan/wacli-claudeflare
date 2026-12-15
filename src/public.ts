@@ -1,8 +1,6 @@
 import { CLI_BUILD, CLI_SOURCE } from './gen/cli-bundle'
 import { llmsText } from './llms'
 
-export const CLI_PATH = '/wa.mjs'
-export const LLMS_PATHS: readonly string[] = ['/llms.txt', '/llm.txt'] // the owner wrote the second spelling
 export const BUILD_HEADER = 'Wa-Cli-Build'
 
 const COMMON = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, no-cache' } // no-cache: a client may keep it and must revalidate
@@ -39,18 +37,27 @@ function served(request: Request, body: string, type: string, etag: string, extr
 	return new Response(request.method === 'HEAD' ? null : body, { headers })
 }
 
+function llms(request: Request): Response {
+	const origin = documentOrigin(new URL(request.url))
+	if (origin === null) return new Response(BAD_HOST, { status: 400, headers: { ...COMMON, 'Content-Type': 'text/plain; charset=utf-8' } })
+	const body = llmsText(origin, CLI_BUILD)
+	return served(request, body, 'text/plain; charset=utf-8', `"${fnv1a(body)}"`)
+}
+
 /**
- * The three paths that answer without a token. Nothing here reads the Authorization header, a cookie or the environment, so the answer
- * is the same for every caller and holds nothing about any account. Returns null for any other request.
+ * The paths that answer without a token, and the only ones: `servePublic` reads this table and nothing else. Nothing here reads the
+ * Authorization header, a cookie or the environment, so the answer is the same for every caller and holds nothing about any account.
  */
+const PUBLIC: Readonly<Record<string, (request: Request) => Response>> = {
+	'/wa.mjs': (request) => served(request, CLI_SOURCE, 'text/javascript; charset=utf-8', `"${CLI_BUILD}"`, { 'Content-Disposition': 'attachment; filename="wa.mjs"' }),
+	'/llms.txt': llms,
+	'/llm.txt': llms, // the owner wrote this spelling
+}
+
+export const PUBLIC_PATHS: readonly string[] = Object.keys(PUBLIC)
+
+/** The answer for a public path to GET or HEAD, or null for any other request. */
 export function servePublic(request: Request, pathname: string): Response | null {
 	if (request.method !== 'GET' && request.method !== 'HEAD') return null
-	if (pathname === CLI_PATH) return served(request, CLI_SOURCE, 'text/javascript; charset=utf-8', `"${CLI_BUILD}"`, { 'Content-Disposition': 'attachment; filename="wa.mjs"' })
-	if (LLMS_PATHS.includes(pathname)) {
-		const origin = documentOrigin(new URL(request.url))
-		if (origin === null) return new Response(BAD_HOST, { status: 400, headers: { ...COMMON, 'Content-Type': 'text/plain; charset=utf-8' } })
-		const body = llmsText(origin, CLI_BUILD)
-		return served(request, body, 'text/plain; charset=utf-8', `"${fnv1a(body)}"`)
-	}
-	return null
+	return Object.hasOwn(PUBLIC, pathname) ? PUBLIC[pathname]!(request) : null
 }
