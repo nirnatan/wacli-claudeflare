@@ -6,12 +6,18 @@ It reads. It syncs. It has no way to send, pair or unlink, because the bearer it
 
 ## Install
 
-From a checkout, with Node 22 or later and no other install step (it uses Node's own `fetch` and `parseArgs`):
+Each deployment serves its own copy, one file, built together with that deployment's spec. It needs Node 22 or later and nothing else (it uses Node's own `fetch` and `parseArgs`). The address needs no token:
 
 ```bash
-node cli/wa.mjs --help
-npm link          # optional: puts `wa` on your PATH, from package.json "bin"
+curl -fsSL https://<your-worker>.workers.dev/wa.mjs -o wa.mjs
+node wa.mjs --help
 ```
+
+`https://<your-worker>.workers.dev/llms.txt` is the same journey written for an AI agent: hand an agent that one address.
+
+The file starts with `// wa build <id>`. The service puts the id of the copy it serves on every authenticated answer (`Wa-Cli-Build`), and a `wa` with another id prints one JSON line on stderr after its result, `{"notice":{"code":"cli_stale","message":"..."}}`, naming the `curl` command above. It never changes the exit code. A checkout has no id and says nothing. There is no `wa update`: the `curl` line is the update, and a program that replaces itself is more to trust than it earns.
+
+From a checkout, `node cli/wa.mjs --help` runs the same program from its sources, and `npm link` puts `wa` on your PATH (`package.json` `bin`). `npm run gen` builds the single file into `src/gen/wa.mjs` (`scripts/build-cli.mjs`: esbuild, the spec and the id inside, the same input giving the same bytes).
 
 It is not published to npm. That would need the package to stop being `private`, its dependencies to be split from the Worker's (the CLI has none), and `cli/spec.json` to ship with a version that matches the deployed service.
 
