@@ -7,6 +7,8 @@ import { readServiceMode } from './service-mode'
 import { bearerScopes, describeAuth, holdsASecret, readAuth, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
 import { serveMcp } from './mcp/serve'
+import { BUILD_HEADER, servePublic } from './public'
+import { CLI_BUILD } from './gen/cli-bundle'
 import { handleUi } from './ui/handler'
 import { describeError } from './wa/errors'
 
@@ -57,13 +59,17 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 		if (!ACCOUNT_NAME.test(account)) return errorResponse('not_found', 'there is no such route')
 		return serveMcp(request, env, account, scopes)
 	}
-	return apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
+	const answer = await apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
+	answer.headers.set(BUILD_HEADER, CLI_BUILD) // so a wa that is not the one this service serves can say so, with no request of its own
+	return answer
 }
 
 export default {
 	async fetch(request, env): Promise<Response> {
 		const { pathname } = new URL(request.url)
 		if (pathname === '/ui' || pathname.startsWith('/ui/')) return handleUi(request, env)
+		const published = servePublic(request, pathname)
+		if (published) return published
 		if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) return new Response(null, { status: 302, headers: { Location: '/ui' } }) // a browser opening the bare address
 		try {
 			return await serveApi(request, env, pathname)

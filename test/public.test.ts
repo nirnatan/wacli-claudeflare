@@ -1,0 +1,180 @@
+import { exports } from 'cloudflare:workers'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ROUTES } from '../src/api/routes'
+import { CLI_BUILD, CLI_SOURCE } from '../src/gen/cli-bundle'
+import { llmsText } from '../src/llms'
+import { UI_ROUTES } from '../src/ui/handler'
+import spec from '../cli/spec.json'
+import { AGENT_TEST_TOKEN, asAgent, captureLogs, SPLIT_ENV, withEnv } from './helpers'
+
+const call = (path: string, { host = 'wa.example.test', method = 'GET', headers = {} }: { host?: string; method?: string; headers?: Record<string, string> } = {}) =>
+	exports.default.fetch(new Request(`https://${host}${path}`, { method, headers, redirect: 'manual', ...(method === 'POST' || method === 'PUT' ? { body: '' } : {}) }))
+
+const CALLERS: Record<string, Record<string, string>> = {
+	'no token': {},
+	'the page password as a bearer': { Authorization: 'Bearer test-token' },
+	'a wrong bearer': { Authorization: 'Bearer nope' },
+	'the agent key': { Authorization: `Bearer ${AGENT_TEST_TOKEN}` },
+	'a session cookie': { Cookie: 'wa_session=1.abcdef' },
+}
+
+const PUBLIC = ['/wa.mjs', '/llms.txt', '/llm.txt']
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('GET /wa.mjs', () => {
+	it('serves the bundle the build made, as a JavaScript download, tagged with its build id', async () => {
+		const response = await call('/wa.mjs')
+		expect(response.status).toBe(200)
+		expect(await response.text()).toBe(CLI_SOURCE)
+		expect(CLI_SOURCE.startsWith(`#!/usr/bin/env node\n// wa build ${CLI_BUILD}`)).toBe(true)
+		expect(Object.fromEntries(response.headers)).toMatchObject({
+			'content-type': 'text/javascript; charset=utf-8',
+			'content-disposition': 'attachment; filename="wa.mjs"',
+			etag: `"${CLI_BUILD}"`,
+			'cache-control': 'public, no-cache',
+			'x-content-type-options': 'nosniff',
+		})
+		expect(response.headers.get('set-cookie')).toBeNull()
+	})
+
+	it('answers a client that holds the current copy with 304 and no body, however it spells the tag', async () => {
+		for (const header of [`"${CLI_BUILD}"`, `W/"${CLI_BUILD}"`, `"other", "${CLI_BUILD}"`]) {
+			const response = await call('/wa.mjs', { headers: { 'If-None-Match': header } })
+			expect([response.status, await response.text(), response.headers.get('etag')]).toEqual([304, '', `"${CLI_BUILD}"`])
+		}
+		expect((await call('/wa.mjs', { headers: { 'If-None-Match': '"stale"' } })).status).toBe(200)
+	})
+
+	it('answers HEAD with the headers and no body, and any other method with the API refusal', async () => {
+		const head = await call('/wa.mjs', { method: 'HEAD' })
+		expect([head.status, await head.text(), head.headers.get('etag')]).toEqual([200, '', `"${CLI_BUILD}"`])
+		for (const method of ['POST', 'PUT', 'DELETE']) expect((await call('/wa.mjs', { method })).status).toBe(401)
+	})
+})
+
+describe('GET /llms.txt and /llm.txt', () => {
+	it('serve one document, as text, with a tag that follows its body', async () => {
+		const [a, b] = await Promise.all([call('/llms.txt'), call('/llm.txt')])
+		expect(a.status).toBe(200)
+		expect(await a.text()).toBe(await b.text())
+		expect(a.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+		expect(a.headers.get('set-cookie')).toBeNull()
+		const etag = a.headers.get('etag')!
+		expect((await call('/llms.txt', { headers: { 'If-None-Match': etag } })).status).toBe(304)
+		expect((await call('/llms.txt', { host: 'other.example.test' })).headers.get('etag')).not.toBe(etag)
+	})
+
+	it('builds every link from the origin of the request, whatever the host', async () => {
+		for (const host of ['wa.example.test', 'my-worker.someone.workers.dev', 'wa.custom.example:8443']) {
+			const text = await (await call('/llms.txt', { host })).text()
+			const urls = [...text.matchAll(/https?:\/\/[^\s)`'"]+/g)].map((match) => new URL(match[0]).host)
+			expect(urls.length).toBeGreaterThan(5)
+			expect(new Set(urls)).toEqual(new Set([host]))
+			expect(text).toContain(`curl -fsSL https://${host}/wa.mjs -o wa.mjs`)
+			expect(text).toContain(`https://${host}/v1/accounts/default/mcp`)
+			expect(text).toContain(`https://${host}/ui`)
+		}
+	})
+
+	it('has the shape of the llms.txt convention: a title, a summary quote, sections', () => {
+		const lines = llmsText('https://x.test', CLI_BUILD).split('\n')
+		expect(lines[0]).toMatch(/^# \S/)
+		expect(lines[2]).toMatch(/^> \S/)
+		expect(lines.filter((line) => line.startsWith('## ')).length).toBeGreaterThanOrEqual(5)
+		expect(lines.filter((line) => line.startsWith('# ')).length).toBe(1)
+	})
+
+	it('lists every subcommand the spec has, in order, and quotes the spec\'s own instructions', () => {
+		const text = llmsText('https://x.test', CLI_BUILD)
+		const listed = [...text.matchAll(/^- `wa ([a-z ]+)`/gm)].map((match) => match[1]!)
+		expect(listed.slice(0, spec.commands.length)).toEqual(spec.commands.map((command) => command.name))
+		expect(listed.slice(spec.commands.length)).toEqual(['login'])
+		expect(text).toContain(spec.instructions)
+	})
+
+	it('holds no secret, nothing about this deployment, and stays short enough to read in one go', () => {
+		const text = llmsText('https://x.test', CLI_BUILD)
+		for (const secret of ['test-token', AGENT_TEST_TOKEN]) expect(text).not.toContain(secret)
+		expect(text).not.toMatch(/Bearer [A-Za-z0-9]{20,}/)
+		expect(text).not.toMatch(/\b\d{7,}\b/)
+		expect(Buffer.byteLength(text)).toBeLessThan(8000)
+	})
+})
+
+describe('the public paths answer the same to every caller and every deployment setting', () => {
+	it.each(PUBLIC)('%s', async (path) => {
+		const reference = await call(path)
+		const wanted = [reference.status, await reference.text(), reference.headers.get('etag'), reference.headers.get('content-type')]
+		for (const headers of Object.values(CALLERS)) {
+			const response = await call(path, { headers })
+			expect([response.status, await response.text(), response.headers.get('etag'), response.headers.get('content-type')]).toEqual(wanted)
+		}
+		for (const env of [SPLIT_ENV, withEnv({ SERVICE_MODE: 'read-send' }), withEnv({ AGENT_TOKEN: 'x' })]) {
+			const response = await (await import('../src/gateway')).default.fetch(new Request(`https://wa.example.test${path}`), env)
+			expect([response.status, await response.text()]).toEqual([wanted[0], wanted[1]])
+		}
+	})
+
+	it('write no log line: Cloudflare already logs the request', async () => {
+		const lines = captureLogs()
+		for (const path of PUBLIC) for (const headers of Object.values(CALLERS)) await call(path, { headers })
+		expect(lines).toEqual([])
+	})
+})
+
+const GUESSES = [
+	'/', '/wa', '/wa.js', '/cli', '/cli/wa.mjs', '/llms-full.txt', '/robots.txt', '/favicon.ico', '/sitemap.xml', '/.well-known/mcp.json', '/.well-known/ai-plugin.json', '/openapi.json',
+	'/health', '/status', '/version', '/v1', '/v1/', '/v1/version', '/v1/accounts', '/v1/accounts/', '/v1/accounts/default', '/internal', '/internal/handshake', '/mcp', '/ui/', '/ui/x', '/download/wa.mjs',
+]
+const concrete = (path: string) => path.replace(/:[a-z]+/g, 'x')
+const CANDIDATES = [
+	...GUESSES,
+	...PUBLIC,
+	...ROUTES.map((row) => `/v1/accounts/default${concrete(row.path)}`),
+	'/v1/accounts/default/mcp',
+	'/v1/accounts/default/auth/start',
+	...UI_ROUTES.map((row) => concrete(row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default'))),
+]
+
+describe('what answers without a token', () => {
+	it('is exactly this list: a path that joins it must be added here on purpose', async () => {
+		const open: string[] = []
+		for (const path of new Set(CANDIDATES)) {
+			for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH']) {
+				const response = await call(path, { method })
+				if (path.startsWith('/ui')) continue // the pages are checked below
+				if (response.status !== 401) open.push(`${method} ${path} ${response.status}`)
+			}
+		}
+		expect(open.sort()).toEqual([
+			'GET /llm.txt 200',
+			'GET /llms.txt 200',
+			'GET /wa.mjs 200',
+			'GET / 302',
+			'HEAD /llm.txt 200',
+			'HEAD /llms.txt 200',
+			'HEAD /wa.mjs 200',
+			'HEAD / 302',
+		].sort())
+	})
+
+	it('is, for the pages, the routes marked public, which hold nothing of an account', async () => {
+		const publicRoutes = UI_ROUTES.filter((row) => row.access === 'public').map((row) => `${row.method} ${row.pattern.source}`)
+		expect(publicRoutes.sort()).toEqual(['GET ^\\/ui$', 'POST ^\\/ui\\/login$', 'POST ^\\/ui\\/logout-session$'].sort())
+		for (const row of UI_ROUTES.filter((each) => each.access === 'session')) {
+			const path = concrete(row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default'))
+			const response = await call(path, { method: row.method })
+			expect(response.status, `${row.method} ${path}`).not.toBe(200)
+		}
+	})
+})
+
+describe('the build id on authenticated answers', () => {
+	it('is on an answer after the bearer check, a refusal of the router included, and never before it', async () => {
+		expect((await asAgent('/v1/accounts/default/chats')).headers.get('Wa-Cli-Build')).toBe(CLI_BUILD)
+		expect((await asAgent('/v1/accounts/default/nowhere')).headers.get('Wa-Cli-Build')).toBe(CLI_BUILD)
+		expect((await call('/v1/accounts/default/chats')).headers.get('Wa-Cli-Build')).toBeNull()
+		expect((await call('/v1/accounts/default/chats', { headers: { Authorization: 'Bearer nope' } })).headers.get('Wa-Cli-Build')).toBeNull()
+	})
+})
