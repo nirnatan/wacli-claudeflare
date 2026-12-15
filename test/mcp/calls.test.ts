@@ -9,7 +9,7 @@ import { FakeWhatsApp } from '../fake-whatsapp'
 import { captureLogs, later, seedAccount, seedPaired, useFake } from '../helpers'
 import { get, post, seedReadAccount, T } from '../read/fixture'
 import type { Seeded } from '../read/fixture'
-import { callTool, send } from './helpers'
+import { callTool, RESULT_NAMES, send } from './helpers'
 
 const ACCOUNT = 'mcp-calls'
 let k: Seeded
@@ -20,6 +20,57 @@ beforeAll(async () => {
 }, 30_000)
 
 const mcp = (name: string, args: Record<string, unknown> = {}) => callTool(name, args, { account: ACCOUNT })
+
+/** A sync over the fake that drains one queued message, and a second call right after it, which is held. */
+async function syncTwice(account: string) {
+	await seedPaired(account)
+	const wa = new FakeWhatsApp()
+	await useFake(account, wa, (socket) =>
+		later(() => {
+			socket.open()
+			socket.startQueue()
+			socket.deliver('messages.upsert', { ...upsert(message({ id: 'MCP1', text: 'over mcp' }))['messages.upsert'], type: 'append' })
+			socket.queueSent()
+		}),
+	)
+	await runInDurableObject(env.ACCOUNT.getByName(account), (instance: Account) => {
+		instance.sync.timing = { ...SYNC_TIMING, quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, pollMs: 10 }
+	})
+	const ran = await callTool('sync', {}, { account })
+	const held = await callTool('sync', {}, { account })
+	return { wa, ran, held }
+}
+
+/** Every key, and every string value, anywhere in a result. */
+function namesIn(value: unknown, into = new Set<string>()): Set<string> {
+	if (typeof value === 'string') into.add(value)
+	else if (Array.isArray(value)) for (const item of value) namesIn(item, into)
+	else if (typeof value === 'object' && value !== null)
+		for (const [key, item] of Object.entries(value)) {
+			into.add(key)
+			namesIn(item, into)
+		}
+	return into
+}
+
+describe('the result names a description may give in backticks', () => {
+	it('each appear in a real result of the tools, so a renamed or removed field fails the description guard\'s list', async () => {
+		const { ran, held } = await syncTwice('mcp-result-names')
+		const results = [ran, held, await callTool('account_status', {}, { account: 'mcp-result-names-unpaired' })]
+		for (const [tool, args] of [
+			['account_status', {}],
+			['chats_list', {}],
+			['chats_get', { chat: k.group }],
+			['chats_find', { name: 'annie' }], // a push name the owner saved over
+			['messages_list', { chat: k.group }],
+			['messages_since', { since: '2025-01-01T00:00:00Z', limit: 1 }],
+			['contacts_list', {}],
+		] as const)
+			results.push(await mcp(tool, args))
+		const seen = namesIn(results.map(({ value }) => value))
+		for (const name of RESULT_NAMES) expect(seen, name).toContain(name)
+	})
+})
 
 describe('a tool returns what its command returns, as REST does', () => {
 	const SINCE = new Date(T).toISOString()
@@ -200,23 +251,9 @@ describe('the sync tool', () => {
 	})
 
 	it('runs, and then holds a second call as a result and not an error', async () => {
-		await seedPaired('mcp-sync-ok')
-		const wa = new FakeWhatsApp()
-		await useFake('mcp-sync-ok', wa, (socket) =>
-			later(() => {
-				socket.open()
-				socket.startQueue()
-				socket.deliver('messages.upsert', { ...upsert(message({ id: 'MCP1', text: 'over mcp' }))['messages.upsert'], type: 'append' })
-				socket.queueSent()
-			}),
-		)
-		await runInDurableObject(env.ACCOUNT.getByName('mcp-sync-ok'), (instance: Account) => {
-			instance.sync.timing = { ...SYNC_TIMING, quietMs: 20, quietWithoutFlagMs: 50, deadlineMs: 5_000, pollMs: 10 }
-		})
-		const ran = await callTool('sync', {}, { account: 'mcp-sync-ok' })
+		const { wa, ran, held } = await syncTwice('mcp-sync-ok')
 		expect(ran.isError).toBe(false)
 		expect(ran.value).toMatchObject({ outcome: 'ok', ended: 'drained', messagesStored: 1 })
-		const held = await callTool('sync', {}, { account: 'mcp-sync-ok' })
 		expect(held.isError).toBe(false)
 		expect(held.value).toEqual({ outcome: 'held', lastRunEndedAt: expect.stringMatching(/Z$/), retryAfterMs: expect.any(Number) })
 		expect(wa.sockets).toHaveLength(1)

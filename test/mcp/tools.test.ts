@@ -5,6 +5,7 @@ import { AGENT_SCOPES, ALL_SCOPES } from '../../src/scopes'
 import { defineCommand, paramsOf } from '../../src/commands/define'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
+import { RESULT_NAMES } from './helpers'
 
 const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
 const byName = (name: string) => allTools().find((tool) => tool.definition.name === name)?.definition
@@ -132,8 +133,6 @@ describe('the input schema, from the command\'s valibot schema', () => {
 })
 
 describe('what the words a model reads name', () => {
-	// Fields and values of the results that a description names in backticks; a parameter is checked against the tool's own schema instead.
-	const RESULT_NAMES = ['syncedAt', 'nextSyncAt', 'whatsapp', 'linked', 'ownerAction', 'outcome', 'ok', 'lastRunEndedAt', 'retryAfterMs', 'id', 'group', 'isExcerpt', 'people', 'groups', 'chat', 'matchedName', 'chatName', 'nextCursor']
 	const listed = new Set(allTools().map((tool) => tool.definition.name))
 	const texts = allTools().map(({ definition }): [string, string, string[]] => {
 		const properties = (definition.inputSchema.properties ?? {}) as Record<string, { description?: string }>
