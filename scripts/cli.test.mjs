@@ -75,13 +75,55 @@ test('adds the Retry-After of a refusal when the body lacks it', async () => {
   assert.equal(JSON.parse(own.stderr).error.retryAfterSeconds, 60)
 })
 
-test('a held sync prints its answer on stdout and exits 6; a sync that ran exits 0', async () => {
+test('a held sync prints its answer on stdout and exits 0, so `wa sync && wa messages since` reads what is stored', async () => {
   const held = await call(['sync'], { body: '{"outcome":"held","retryAfterMs":90000}' })
   assert.equal(held.stdout, '{"outcome":"held","retryAfterMs":90000}\n')
   assert.equal(held.stderr, '')
-  assert.equal(held.exit, 6)
+  assert.equal(held.exit, 0)
   assert.equal((await call(['sync'], { body: '{"outcome":"ok"}' })).exit, 0)
-  assert.equal((await call(['account', 'status'], { body: '{"outcome":"held"}' })).exit, 0) // only a sync can be held
+})
+
+test('a 200 whose body is JSON but not one object is a cli_bad_response, never a crash', async () => {
+  for (const body of ['null', '[1]', '"text"', '5', 'true']) for (const argv of [['sync'], ['chats', 'list']]) {
+    const result = await call(argv, { body })
+    assert.deepEqual([result.exit, result.stdout], [7, ''], `${argv.join(' ')} ${body}`)
+    assert.equal(JSON.parse(result.stderr).error.code, 'cli_bad_response')
+  }
+})
+
+test('anything unexpected is cli_internal with exit 9, a fixed message and no stack', async () => {
+  const broken = { isTTY: false, [Symbol.asyncIterator]: () => ({ next: async () => { throw new TypeError(`boom ${TOKEN} at /secret/path.mjs:1:1`) } }) }
+  const result = await runCli(run, ['login', '--url', 'https://example.test', '--token-stdin'], { stdin: broken })
+  assert.equal(result.exit, 9)
+  assert.equal(result.stdout, '')
+  assert.deepEqual(JSON.parse(result.stderr), { error: { code: 'cli_internal', message: 'wa failed unexpectedly: this is a bug in wa, not a refusal from the service' } })
+})
+
+test("escapes C1 and bidi control characters from other people's text, and the JSON reads back the same", async () => {
+  const body = JSON.stringify({ items: [{ name: 'Ada\u202eevil\u2066x\u2069', text: 'a\u009b31mb\u0085c\u007f\u061c\u200e\u200f\u202a \u05e9\u05dc\u05d5\u05dd \ud83d\ude00\u200d' }] })
+  const result = await call(['chats', 'list'], { body })
+  assert.equal(result.exit, 0)
+  assert.equal(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(result.stdout), false)
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(body))
+  assert.ok(result.stdout.includes('\\u202e') && result.stdout.includes('\\u009b') && result.stdout.includes('\u05e9\u05dc\u05d5\u05dd \ud83d\ude00\u200d'))
+})
+
+test('a path parameter that is not one segment is refused before any request, and not echoed', async () => {
+  for (const { argv, flag } of [{ argv: ['messages', 'list', '--chat', '..', '--limit', '5'], flag: 'chat' }, { argv: ['messages', 'list', '--chat', '.'], flag: 'chat' }, { argv: ['chats', 'get', '--chat', '..'], flag: 'chat' }, { argv: ['messages', 'get', '--message', ''], flag: 'message' }]) {
+    const result = await call(argv, { body: REPLY })
+    assert.deepEqual([result.exit, result.stdout, result.requests.length], [2, '', 0], argv.join(' '))
+    assert.match(JSON.parse(result.stderr).error.message, new RegExp(`^--${flag} must be`))
+  }
+})
+
+test('an account that does not follow the service\'s rule is refused before any request', async () => {
+  for (const account of ['..', '.', 'a/b', 'Work', '0541234567', 'x'.repeat(33)]) {
+    const result = await call(['chats', 'list'], { body: REPLY }, { env: { WA_ACCOUNT: account } })
+    assert.deepEqual([result.exit, result.requests.length], [2, 0], account)
+    assert.equal(JSON.parse(result.stderr).error.code, 'cli_config')
+    assert.match(JSON.parse(result.stderr).error.message, /^WA_ACCOUNT is not an account name/)
+    if (account.length > 2) assert.equal(result.stderr.includes(account), false)
+  }
 })
 
 test('a 200 that is not JSON is a cli_bad_response, and the page is not printed', async () => {
@@ -143,8 +185,16 @@ test('a body that stalls after its headers is cut by the same timeout', { timeou
 
 test('usage errors are exit 2 in the same shape, name the flag and never the value', async () => {
   const cases = [
-    [['chats', 'list', '--bogus', 'x'], /--bogus is not a flag/],
+    [['chats', 'list', '--bogus', 'x'], /^an unknown flag was given: run wa <command> --help$/],
+    [['chats', 'list', '--no-limit'], /^an unknown flag was given/],
+    [['chats', 'list', '-x'], /^an unknown flag was given/],
     [['chats', 'list', '--limit'], /--limit needs a value/],
+    [['chats', 'list', '--limit', '--unread'], /--limit needs a value/],
+    [['chats', 'list', '--unread=true'], /--unread takes no value/],
+    [['chats', 'list', '--help=yes'], /--help takes no value/],
+    [['chats', 'list', '--limit', '3', '--limit', '4'], /--limit was given twice/],
+    [['chats', 'list', '--unread', '--no-unread'], /--unread was given twice/],
+    [['chats', 'list', '--', '--limit', '3'], /flags only/],
     [['chats', 'get'], /--chat is required/],
     [['chats', 'list', 'extra'], /flags only/],
     [['nonsense'], /no such command/],
@@ -160,6 +210,15 @@ test('usage errors are exit 2 in the same shape, name the flag and never the val
     assert.match(JSON.parse(result.stderr).error.message, message)
     assert.equal(JSON.parse(result.stderr).error.code, 'cli_usage')
     assert.equal(result.requests.length, 0)
+  }
+})
+
+test('never echoes what follows -- in a flag that is not the command\'s own', async () => {
+  for (const argv of [['chats', 'list', `--${TOKEN}`], ['chats', 'list', `--${TOKEN}=x`], ['chats', 'list', `--no-${TOKEN}`], ['chats', 'list', `-${TOKEN}`], ['login', `--${TOKEN}`], ['chats', 'list', '--limit', '1', `--${TOKEN}`]]) {
+    const result = await call(argv, { body: REPLY })
+    assert.equal(result.exit, 2, argv.join(' '))
+    assert.equal(everything(result).includes(TOKEN), false, argv.join(' '))
+    assert.equal(/0123456789abcdef/.test(result.stderr), false, argv.join(' '))
   }
 })
 

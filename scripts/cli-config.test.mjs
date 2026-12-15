@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -95,7 +95,7 @@ test('refuses a file that is not a JSON object', async () => {
 })
 
 test('sends the bearer only over https, or http to this machine, and never with a password in the URL', async () => {
-  const cases = [['http://example.test', /must be https/], ['ftp://example.test', /must be https/], ['https://user:pw@example.test', /user name or password/], ['not a url', /not a URL/]]
+  const cases = [['http://example.test', /must be https/], ['ftp://example.test', /must be https/], ['https://user:pw@example.test', /user name or password/], ['not a url', /not a URL/], ['https://example.test/?x=1', /origin only/], ['https://example.test/#x', /origin only/], ['https://example.test/prefix', /origin only/], ['https://example.test/v1/accounts/other/', /origin only/]]
   for (const [url, pattern] of cases) {
     const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: url, WA_TOKEN: TOKEN } })
     assert.equal(result.exit, 2, url)
@@ -106,6 +106,86 @@ test('sends the bearer only over https, or http to this machine, and never with 
     const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: url, WA_TOKEN: TOKEN } })
     assert.equal(JSON.parse(result.stderr).error.code, 'cli_network', url) // past the check, then refused by nothing listening
   }
+})
+
+test('refuses a base URL with a path, a query or a fragment in the file too', async () => {
+  const dir = scratch()
+  configFile(dir, { url: 'https://example.test/?x=1', token: TOKEN })
+  const result = await runCli(run, ['chats', 'list'], { env: { XDG_CONFIG_HOME: dir } })
+  assert.equal(result.exit, 2)
+  assert.match(message(result), /origin only/)
+})
+
+test('a base URL with a trailing slash or an empty query is its origin', async () => {
+  await withStub(async (stub) => {
+    for (const url of [`${stub.url}/`, `${stub.url}/?`, `${stub.url}/#`]) {
+      const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: url, WA_TOKEN: TOKEN } })
+      assert.equal(result.exit, 0, url)
+    }
+    assert.deepEqual(stub.requests.map((request) => request.url), Array(3).fill('/v1/accounts/default/chats'))
+  })
+})
+
+test('refuses a relative XDG_CONFIG_HOME, which would put the token under the working directory', async () => {
+  for (const argv of [['chats', 'list'], ['login', '--url', 'https://example.test', '--token-stdin'], ['config']]) {
+    const result = await runCli(run, argv, { env: { XDG_CONFIG_HOME: 'relative/dir' }, stdin: stdinOf(TOKEN) })
+    assert.equal(result.exit, 2, argv.join(' '))
+    assert.match(message(result), /XDG_CONFIG_HOME must be an absolute path/)
+  }
+  assert.equal(existsSync('relative'), false)
+})
+
+test('login does not follow a symlink planted at the old temporary name', async () => {
+  const dir = scratch()
+  mkdirSync(join(dir, 'wa-cli'), { mode: 0o700 })
+  const victim = join(scratch(), 'victim')
+  writeFileSync(victim, 'untouched')
+  const planted = join(dir, 'wa-cli', `config.json.${process.pid}.tmp`)
+  symlinkSync(victim, planted)
+  const result = await runCli(run, ['login', '--url', 'https://example.test', '--token-stdin'], { env: { XDG_CONFIG_HOME: dir }, stdin: stdinOf(TOKEN) })
+  assert.equal(result.exit, 0)
+  assert.equal(readFileSync(victim, 'utf8'), 'untouched')
+  assert.deepEqual(readdirSync(join(dir, 'wa-cli')).sort(), ['config.json', `config.json.${process.pid}.tmp`])
+})
+
+for (const mode of [0o770, 0o777, 0o1777, 0o720]) {
+  test(`login refuses a config directory with mode ${mode.toString(8)}, which others can write to, and writes nothing`, async () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'wa-cli'))
+    chmodSync(join(dir, 'wa-cli'), mode)
+    const result = await runCli(run, ['login', '--url', 'https://example.test', '--token-stdin'], { env: { XDG_CONFIG_HOME: dir }, stdin: stdinOf(TOKEN) })
+    assert.equal(result.exit, 2)
+    assert.match(message(result), /writable by you alone/)
+    assert.deepEqual(readdirSync(join(dir, 'wa-cli')), [])
+  })
+}
+
+test('login that cannot write is cli_config with the platform code, not a crash', async () => {
+  const dir = scratch()
+  chmodSync(dir, 0o500)
+  const result = await runCli(run, ['login', '--url', 'https://example.test', '--token-stdin'], { env: { XDG_CONFIG_HOME: dir }, stdin: stdinOf(TOKEN) })
+  chmodSync(dir, 0o700)
+  assert.equal(result.exit, 2)
+  assert.equal(JSON.parse(result.stderr).error.code, 'cli_config')
+  assert.match(message(result), /could not be written \(EACCES\)/)
+})
+
+test('login refuses an account name the service would refuse, without echoing it', async () => {
+  for (const account of ['..', 'Work', 'a/b', '0541234567']) {
+    const dir = scratch()
+    const result = await runCli(run, ['login', '--url', 'https://example.test', '--account', account, '--token-stdin'], { env: { XDG_CONFIG_HOME: dir }, stdin: stdinOf(TOKEN) })
+    assert.equal(result.exit, 2, account)
+    assert.match(message(result), /^--account is not an account name/)
+    assert.equal(existsSync(join(dir, 'wa-cli')), false)
+  }
+})
+
+test('refuses an account name from the file the service would refuse', async () => {
+  const dir = scratch()
+  configFile(dir, { url: 'https://example.test', account: '..', token: TOKEN })
+  const result = await runCli(run, ['chats', 'list'], { env: { XDG_CONFIG_HOME: dir } })
+  assert.equal(result.exit, 2)
+  assert.match(message(result), /^the account in .* is not an account name/)
 })
 
 test('refuses a token that is not one header value, without printing it', async () => {
@@ -140,7 +220,7 @@ test('login from a token file, and over an old file that others could read', asy
   assert.equal(statSync(old).mode & 0o777, 0o600)
   const config = JSON.parse(readFileSync(old, 'utf8'))
   assert.deepEqual(config, { url: 'https://example.test', account: 'default', token: TOKEN })
-  assert.equal(existsSync(`${old}.${process.pid}.tmp`), false)
+  assert.deepEqual(readdirSync(join(dir, 'wa-cli')), ['config.json'])
 })
 
 test('login refuses a typed token, a token argument, a missing source, two sources and a bad URL, and writes nothing', async () => {
@@ -170,7 +250,7 @@ test('login refuses a typed token, a token argument, a missing source, two sourc
 test('config says where each setting comes from and never shows the token', async () => {
   const dir = scratch()
   configFile(dir, { url: 'https://filed.test', account: 'filed', token: TOKEN })
-  const result = await runCli(run, ['config'], { env: { XDG_CONFIG_HOME: dir, WA_URL: 'https://env.test' } })
+  const result = await runCli(run, ['config'], { env: { XDG_CONFIG_HOME: dir, WA_URL: 'https://env.test/' } })
   assert.equal(result.exit, 0)
   const shown = JSON.parse(result.stdout)
   assert.deepEqual(shown, {
@@ -185,6 +265,21 @@ test('config says where each setting comes from and never shows the token', asyn
   assert.deepEqual([bare.fileState, bare.url, bare.account, bare.token], ['absent', { from: 'missing', value: null }, { from: 'default', value: 'default' }, { from: 'missing' }])
   const envToken = JSON.parse((await runCli(run, ['config'], { env: { XDG_CONFIG_HOME: scratch(), WA_TOKEN: TOKEN, WA_ACCOUNT: 'x' } })).stdout)
   assert.deepEqual([envToken.token, envToken.account], [{ from: 'env WA_TOKEN' }, { from: 'env WA_ACCOUNT', value: 'x' }])
+})
+
+test('config prints only the origin of a URL that passed the checks, and never a credential in one', async () => {
+  const shown = (env) => runCli(run, ['config'], { env: { XDG_CONFIG_HOME: scratch(), ...env } }).then((result) => JSON.parse(result.stdout))
+  assert.deepEqual((await shown({ WA_URL: 'https://host.test:8443/' })).url, { from: 'env WA_URL', value: 'https://host.test:8443' })
+  for (const url of [`https://user:${TOKEN}@host.test`, `https://host.test/?token=${TOKEN}`, `https://host.test/${TOKEN}`, `http://host.test/#${TOKEN}`]) {
+    const result = await runCli(run, ['config'], { env: { XDG_CONFIG_HOME: scratch(), WA_URL: url } })
+    assert.equal(result.exit, 0)
+    assert.equal(result.stdout.includes(TOKEN), false, url)
+    const { value, problem } = JSON.parse(result.stdout).url
+    assert.equal(value, null)
+    assert.equal(typeof problem, 'string')
+  }
+  const account = (await shown({ WA_ACCOUNT: '..' })).account
+  assert.deepEqual([account.value, typeof account.problem], [null, 'string'])
 })
 
 test('config reports a file others can read as unusable, and still shows no token', async () => {

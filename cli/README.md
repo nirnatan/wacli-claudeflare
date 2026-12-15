@@ -24,9 +24,9 @@ pbpaste | wa login --url https://<your-worker>.workers.dev --token-stdin     # f
 wa login --url https://<your-worker>.workers.dev --token-file ~/secret/agent-token
 ```
 
-`wa login` writes `$XDG_CONFIG_HOME/wa-cli/config.json` (else `~/.config/wa-cli/config.json`) in a directory only you can enter, with mode 600. It never prompts, and `wa config` shows where each setting comes from, never the token. A config file that other users can read is refused, not just warned about.
+`wa login` writes `$XDG_CONFIG_HOME/wa-cli/config.json` (else `~/.config/wa-cli/config.json`) in a directory only you can enter, with mode 600. It never prompts, and it does not test the token: run `wa account status` after it. `wa config` shows where each setting comes from, the URL's origin only, and never the token. A config file that other users can read is refused, not just warned about; so are a config directory that is not yours or that others can write to, and a relative `XDG_CONFIG_HOME`, which would put the token under the working directory.
 
-Or by environment, which wins over the file: `WA_URL` (base URL), `WA_ACCOUNT` (default `default`), `WA_TOKEN` (the agent token, `AGENT_TOKEN` on the service). Set `WA_TOKEN` from a secret store, not on a command line. The URL must be `https`, or `http` for localhost; the bearer is not sent in clear over a network.
+Or by environment, which wins over the file: `WA_URL` (base URL), `WA_ACCOUNT` (default `default`), `WA_TOKEN` (the agent token, `AGENT_TOKEN` on the service). Set `WA_TOKEN` from a secret store, not on a command line. The URL must be `https`, or `http` for localhost, so the bearer is not sent in clear over a network, and an origin only (`https://host[:port]`): a path, query or fragment would change every request's path. The account follows the service's own rule (1 to 32 lowercase letters, digits or hyphens, no run of 7 digits), checked before any request, so a name like `..` cannot reach another route.
 
 ## Commands
 
@@ -40,34 +40,38 @@ One subcommand for each MCP tool: the tool name with its first underscore a spac
 | `wa messages list`, `search`, `since`, `get` | `GET /chats/:chat/messages`, `POST /messages/search`, `GET /messages`, `GET /messages/:message` |
 | `wa contacts list` | `GET /contacts` |
 
-Flags are the command's parameters, named as the tool names them (`--chat`, `--since`, `--limit`, `--cursor`, `--unread` and `--no-unread`). `wa <command> --help` prints the tool's own description, each parameter's description and the route. `--timeout <seconds>` (default 90) is the only flag the CLI adds. Nothing pages for you: `nextCursor` is in the output, and a loop is the caller's.
+Flags are the command's parameters, named as the tool names them (`--chat`, `--since`, `--limit`, `--cursor`, `--unread` and `--no-unread`), each at most once. A value that starts with `-` is written `--query=-x`. An id in a path (`--chat`, `--message`) must be one segment: `.`, `..` and an empty value are refused before any request. `wa <command> --help` prints the tool's own description, each parameter's description and the route. `--timeout <seconds>` (default 90) is the only flag the CLI adds. Nothing pages for you: `nextCursor` is in the output, and a loop is the caller's.
 
-**Help cannot drift.** `cli/spec.json` is generated from the registry (`npm run gen:cli`: the descriptions and schemas the MCP tools use, and the route table), and `test/cli/spec.test.ts` fails when it is stale, so `npm test` catches a changed description or parameter. Help works offline: it reads that file, never the service. A CLI older than the deployed service can show an old description; the service answers in its own words either way.
+**Help cannot drift.** `cli/spec.json` is generated from the registry (`npm run gen:cli`: the descriptions and schemas the MCP tools use, and the route table), and `test/cli/spec.test.ts` fails when it is stale, so `npm test` catches a changed description or parameter. Help works offline: it reads that file, never the service. **A CLI older than the service** shows old help and knows old flags: a flag or command the service added is refused here (`an unknown flag was given`, `no such command`, exit 2) before any request, and a parameter the service dropped is refused by the service (exit 5). Pull the checkout to update. Nothing checks the versions: `GET /v1/version` reports the service's name, mode and Baileys version, and none of them is in `cli/spec.json`.
 
 ## Output
 
-- stdout: the service's response body as it came, plus a newline. One JSON document. Nothing else, no colour, no progress.
+- stdout: the service's response body as it came, plus a newline. One JSON document. Nothing else, no colour, no progress. One change: C1 control characters (U+0080 to U+009F, and DEL) and the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are written as `\u` escapes. JSON leaves them raw and a terminal obeys them; escaped, the document parses to the same data.
 - stderr: on any failure, one error object in the service's shape, `{"error":{"code","message"}}`, and stdout stays empty. A pipeline `wa ... | jq` then never feeds an error to `jq` as data, and the agent's shell shows stderr and the exit code. A budget refusal also carries `retryAfterSeconds`, taken from `Retry-After`.
 - The CLI's own codes start with `cli_` (`cli_usage`, `cli_config`, `cli_network`, `cli_timeout`, `cli_bad_response`), so they never collide with the service's. A Cloudflare error page is never printed, only its status.
 
 | Exit | Meaning |
 |---|---|
-| 0 | success |
+| 0 | success, a held `wa sync` too: its `outcome` is `held`, and the stored messages are as fresh as the last sync |
 | 1 | another refusal (for example 409) |
-| 2 | usage or configuration: a flag, a missing token or URL, a config file others can read |
+| 2 | usage or configuration: a flag, an id or account name that cannot be one, a missing token or URL, a config file others can read |
 | 3 | the token was refused (401) or may not do this (403) |
 | 4 | not found (404): an id or cursor the service does not know |
 | 5 | the service refused a parameter (400) |
-| 6 | the day's allowance is used (429), or `wa sync` was held (the answer is on stdout: read the stored messages instead) |
+| 6 | the day's allowance is used (429) |
 | 7 | no usable answer: unreachable, timed out, or something that is not the service's JSON |
 | 8 | the service failed (5xx) |
+| 9 | `wa` itself failed (`cli_internal`, a fixed message, no stack): a bug in `wa` |
 
 ## Three pipelines (made-up data)
+
+**`jq -r` prints other people's text raw.** It turns the escapes JSON keeps (ESC, BEL, and the C1 and bidirectional controls `wa` escapes) back into the characters a terminal obeys, so a message can move the cursor, retitle the window or reverse the line it is on. Before printing text with `-r`, strip control and bidirectional characters with `gsub`, as below (checked with jq 1.7.1; a newline or tab in a text becomes a space). Without `-r`, `jq` keeps them escaped.
 
 Unread chats, with their counts:
 
 ```bash
-wa chats list --unread --limit 200 | jq -r '.items[] | "\(.unreadCount)\t\(.name // "unnamed")"'
+wa chats list --unread --limit 200 \
+  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Bidi_Control}]"; " "); .items[] | "\(.unreadCount)\t\(.name // "unnamed" | safe)"'
 # 3	Book club
 # 1	Dana Levi
 ```
@@ -76,22 +80,22 @@ Today's messages in one chat, oldest first, as text lines:
 
 ```bash
 wa messages list --chat chat_12 --since "$(date -u +%Y-%m-%dT00:00:00Z)" --limit 200 \
-  | jq -r '.items | reverse[] | select(.text) | "\(.time[11:16]) \(.from.name // (if .from.me then "me" else "?" end)): \(.text)"'
+  | jq -r 'def safe: gsub("[\\p{Cc}\\p{Bidi_Control}]"; " "); .items | reverse[] | select(.text) | "\(.time[11:16]) \(.from.name // (if .from.me then "me" else "?" end) | safe): \(.text | safe)"'
 # 08:02 Dana Levi: are we still on for lunch?
 # 08:05 me: yes, noon
 ```
 
-How many incoming messages since a time (one page of 200 at most; `nextCursor` says there are more):
+How many incoming messages since a time (one page of 200 at most; `nextCursor` says there are more). No text is printed, so no `safe`:
 
 ```bash
-wa messages since --since 2026-12-15T00:00:00Z --incoming --limit 200 | jq '{count: (.items | length), more: (.nextCursor != null)}'
+wa messages since --since 2026-12-15T00:00:00Z --incoming --limit 200 | jq -c '{count: (.items | length), more: (.nextCursor != null)}'
 # {"count":14,"more":false}
 ```
 
-Branch on the exit code:
+Sync, then read; a held sync exits 0, so the read runs on what is stored:
 
 ```bash
-wa sync; [ $? -eq 6 ] && echo "held or out of budget: reading what is stored"
+wa sync >/dev/null && wa messages since --since 2026-12-15T00:00:00Z --incoming | jq '.items | length'
 ```
 
 ## Cautions

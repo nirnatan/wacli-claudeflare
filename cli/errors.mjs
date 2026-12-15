@@ -1,5 +1,5 @@
 /** What a script can branch on. The HTTP status of a refusal picks one; the rest are the CLI's own. */
-export const EXIT = { ok: 0, other: 1, usage: 2, auth: 3, notFound: 4, params: 5, budget: 6, network: 7, server: 8 }
+export const EXIT = { ok: 0, other: 1, usage: 2, auth: 3, notFound: 4, params: 5, budget: 6, network: 7, server: 8, internal: 9 }
 
 /** A failure to print as the service's own error shape and exit on. Its code never collides with a service code: the CLI's start with `cli_`. */
 export class Failure extends Error {

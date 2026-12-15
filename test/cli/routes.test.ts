@@ -45,10 +45,10 @@ function sampleOf(name: string, prop: Prop): { flag: string[]; wire: string | nu
 	return { flag: [`--${name}`, value], wire: value }
 }
 
-const run = async (argv: string[]): Promise<number> => {
+const run = async (argv: string[], env: Record<string, string> = {}): Promise<number> => {
 	const { run: main } = (await import(MAIN)) as { run: (argv: string[], ctx: unknown) => Promise<number> }
 	const noStdin = { isTTY: false, async *[Symbol.asyncIterator]() {} }
-	return main(argv, { env: { WA_URL: base, WA_TOKEN: TOKEN, XDG_CONFIG_HOME: '/nonexistent' }, platform: process.platform, stdin: noStdin, stdout: { write: () => undefined }, stderr: { write: () => undefined }, fetch: globalThis.fetch })
+	return main(argv, { env: { WA_URL: base, WA_TOKEN: TOKEN, XDG_CONFIG_HOME: '/nonexistent', ...env }, platform: process.platform, stdin: noStdin, stdout: { write: () => undefined }, stderr: { write: () => undefined }, fetch: globalThis.fetch })
 }
 
 describe('every command sends the request its route says', () => {
@@ -77,6 +77,25 @@ describe('every command sends the request its route says', () => {
 			}
 		})
 	}
+
+	const HOSTILE = ['.', '..', '', '%2e', '%2e%2e', '.%2e', '%2E.', '../x', 'a/../b', '/', '?x=1', '#x', '\\', '\\..', ' ', '\t..', '..\n', '%', '%00', '。', '．．']
+
+	it('never sends a path parameter or an account that leaves its route, whatever the value: refused before any request, or one segment of the route', async () => {
+		for (const route of ROUTES) {
+			const tool = allTools().find((candidate) => candidate.command === route.command)!
+			const words = tool.definition.name.replace('_', ' ').split(' ')
+			const segments = route.path.split('/').length + 3 // '', v1, accounts, the account
+			const pathKeys = [...route.path.matchAll(/:([a-z]+)/g)].map((match) => match[1]!)
+			const cases = [...pathKeys.flatMap((key) => HOSTILE.map((value) => ({ argv: [...words, `--${key}`, value], account: 'default' }))), ...HOSTILE.map((account) => ({ argv: [...words, ...pathKeys.flatMap((key) => [`--${key}`, 'chat_1'])], account }))]
+			for (const { argv, account } of cases) {
+				seen = []
+				const exit = await run(argv, { WA_ACCOUNT: account })
+				const pathname = seen[0] === undefined ? null : new URL(seen[0].url, base).pathname
+				const verdict = pathname === null ? `refused, exit ${exit}` : pathname.startsWith('/v1/accounts/default/') && pathname.split('/').length === segments ? 'one segment of its route' : `left its route: ${pathname}`
+				expect(['refused, exit 2', 'one segment of its route'], JSON.stringify({ argv, account })).toContain(verdict)
+			}
+		}
+	})
 
 	it('covers every route and every tool', () => {
 		expect(ROUTES.map((route) => route.command).sort()).toEqual(allTools().map((tool) => tool.command).sort())

@@ -45,7 +45,7 @@ test('every read command carries the note that names and texts are other people\
 test('lists the exit codes, and what each means, in every help', async () => {
   for (const argv of [['--help'], ['chats', 'list', '--help']]) {
     const { stdout } = await runCli(run, argv, { fetch: offline })
-    for (const code of [0, 1, 2, 3, 4, 5, 6, 7, 8]) assert.match(stdout, new RegExp(`^  ${code}  `, 'm'))
+    for (const code of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) assert.match(stdout, new RegExp(`^  ${code}  `, 'm'))
   }
 })
 
@@ -61,4 +61,22 @@ test('shows an enum, a boolean pair and a default', async () => {
 test('works with no configuration and says nothing of a token', async () => {
   const { stdout, stderr } = await runCli(run, ['--help'], { env: { WA_TOKEN: TOKEN }, fetch: offline })
   assert.equal(stdout.includes(TOKEN) || stderr.includes(TOKEN), false)
+})
+
+test('a held sync is a success in the help, and 6 is only the allowance', async () => {
+  const { stdout } = await runCli(run, ['--help'], { fetch: offline })
+  assert.match(stdout, /^ {2}6 {2}the day's allowance is used \(429/m)
+  assert.equal(/^ {2}6 .*held/m.test(stdout), false)
+  assert.match(stdout, /^ {2}0 .*held/m)
+})
+
+test('says that login does not test the token, and what a CLI older than the service does', async () => {
+  const { stdout } = await runCli(run, ['--help'], { fetch: offline })
+  assert.match(stdout, /login .*does not test the token/)
+  assert.match(stdout, /older than the service/)
+})
+
+test('the shipped spec holds only commands that read or sync', () => {
+  assert.ok(spec.commands.length > 0)
+  for (const command of spec.commands) assert.ok(['read', 'fetch'].includes(command.effect), `${command.name}: ${command.effect}`)
 })

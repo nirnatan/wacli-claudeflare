@@ -6,6 +6,13 @@ function valueOf(param, flag) {
   return flag
 }
 
+/** One path segment: `encodeURIComponent` leaves dots, and a URL parser resolves `.` and `..`, so either would reach another route. */
+function segment(param, value) {
+  const encoded = encodeURIComponent(value)
+  if (encoded === '' || encoded === '.' || encoded === '..') throw usage(`--${param.name} must be an id as the service printed it`)
+  return encoded
+}
+
 /** The request REST takes for this command: path parameters in the path, query parameters in the query, body parameters as one JSON object. */
 export function buildRequest(command, flags, { url, account, token }) {
   let path = command.path
@@ -18,7 +25,7 @@ export function buildRequest(command, flags, { url, account, token }) {
       continue
     }
     const value = param.type === 'boolean' ? flag : valueOf(param, flag)
-    if (param.in === 'path') path = path.replace(`:${param.name}`, encodeURIComponent(String(value)))
+    if (param.in === 'path') path = path.replace(`:${param.name}`, segment(param, String(value)))
     else if (param.in === 'query') query.set(param.name, String(value))
     else body[param.name] = value
   }
@@ -37,7 +44,9 @@ const parse = (text) => {
   }
 }
 
-const isRefusal = (parsed) => typeof parsed === 'object' && parsed !== null && typeof parsed.error === 'object' && parsed.error !== null && typeof parsed.error.code === 'string'
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isRefusal = (parsed) => isObject(parsed) && isObject(parsed.error) && typeof parsed.error.code === 'string'
 
 /** Why no answer came, by what the platform says and never by its message, which can quote the address. */
 function failedToReach(error, timeoutMs) {
@@ -47,11 +56,11 @@ function failedToReach(error, timeoutMs) {
 }
 
 /**
- * Sends it and says what to print where. A success is the service's body as it came (stdout, exit 0; a `sync` the service held is exit 6, since
- * the call did nothing). A refusal is the service's error object (stderr) with the exit its status gives. Anything that is not the service's JSON
- * is a `cli_` error: the body of an error page is never printed.
+ * Sends it and says what to print where. A success is the service's body as it came (stdout, exit 0, a held `sync` too: its `outcome` says so).
+ * A refusal is the service's error object (stderr) with the exit its status gives. Anything that is not the service's JSON object is a `cli_`
+ * error: the body of an error page is never printed.
  */
-export async function send(command, { url, init }, { fetch, timeoutMs }) {
+export async function send({ url, init }, { fetch, timeoutMs }) {
   let response
   let text
   try {
@@ -63,8 +72,8 @@ export async function send(command, { url, init }, { fetch, timeoutMs }) {
   const parsed = parse(text)
   const { status } = response
   if (status >= 200 && status < 300) {
-    if (parsed === undefined) throw new Failure('cli_bad_response', `the service answered ${status} with something that is not JSON`, EXIT.network)
-    return { stdout: text, exit: command.tool === 'sync' && parsed.outcome === 'held' ? EXIT.budget : EXIT.ok }
+    if (!isObject(parsed)) throw new Failure('cli_bad_response', `the service answered ${status} with something that is not one JSON object`, EXIT.network)
+    return { stdout: text, exit: EXIT.ok }
   }
   if (isRefusal(parsed)) {
     const retryAfter = Number.parseInt(response.headers.get('retry-after') ?? '', 10)
