@@ -52,17 +52,21 @@ class Stop extends Error {
 }
 const stop = (message, next) => new Stop(message, next)
 
-/** What wrangler's process sees: never a secret (wrangler lets the environment override a secrets file), never a debug log (it can print the upload), never a sign that an agent runs it. */
-export function childEnv(root, env) {
+/**
+ * What wrangler's process sees: never a secret (wrangler lets the environment override a secrets file), never a debug log (it can print the upload),
+ * never a sign that an agent runs it, and, once the setup has chosen one, the account: wrangler takes CLOUDFLARE_ACCOUNT_ID before its cached
+ * selection (`getActiveAccountId` in its cli.js), and only wrangler.jsonc's account_id before that, which the setup refuses unless it agrees.
+ */
+export function childEnv(root, env, account) {
 	const PATH = [env.PATH, join(root, 'node_modules', '.bin')].filter(Boolean).join(delimiter) // the checkout's wrangler only when none is first on PATH
 	const kept = Object.entries(env).filter(([key]) => !SECRET_NAMES.includes(key) && !AGENT_ENV.has(key) && key !== 'WRANGLER_LOG' && key !== 'WRANGLER_CI_OVERRIDE_NAME') // the last renames the Worker a deploy goes to
-	return { ...Object.fromEntries(kept), WRANGLER_LOG_SANITIZE: 'true', PATH }
+	return { ...Object.fromEntries(kept), WRANGLER_LOG_SANITIZE: 'true', PATH, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) }
 }
 
 export function spawnWrangler(root, env) {
-	return (args) =>
+	return (args, account) =>
 		new Promise((resolve) => {
-			const child = spawn('wrangler', args, { cwd: root, env: childEnv(root, env), stdio: ['ignore', 'pipe', 'pipe'] }) // no stdin: wrangler cannot prompt, and says yes to its own deploy warnings unless --strict
+			const child = spawn('wrangler', args, { cwd: root, env: childEnv(root, env, account), stdio: ['ignore', 'pipe', 'pipe'] }) // no stdin: wrangler cannot prompt, and says yes to its own deploy warnings unless --strict
 			let stdout = ''
 			let stderr = ''
 			child.stdout.on('data', (chunk) => (stdout += chunk))
@@ -332,8 +336,9 @@ function decide({ name, exists, record, kept, pending, update, rotate, adopt, ch
 async function installLocked(argv, args, deps, home, say, remember) {
 	const retry = { args: argv }
 	const step = (n, text) => say(`[${n}/6] ${text}`)
+	let account // every call after whoami goes to the account the setup chose and printed
 	const run = async (wranglerArgs) => {
-		const result = await deps.run(wranglerArgs)
+		const result = await deps.run(wranglerArgs, account)
 		deps.step()
 		return result
 	}
@@ -367,11 +372,13 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	}
 	if (who.code !== 0 || accounts === null) throw stop('wrangler is not signed in to Cloudflare.', { ...retry, first: 'run `npx wrangler login` (a free account is enough)' })
 	if (accounts.length > 1 && !deps.env.CLOUDFLARE_ACCOUNT_ID) throw stop('This login reaches more than one Cloudflare account.', { ...retry, first: 'set CLOUDFLARE_ACCOUNT_ID to the id of the one to use (`npx wrangler whoami` lists them)' })
-	const account = deps.env.CLOUDFLARE_ACCOUNT_ID ?? accounts[0]?.id
+	account = deps.env.CLOUDFLARE_ACCOUNT_ID ?? accounts[0]?.id
 	if (!account) throw stop('This login reaches no Cloudflare account.', { ...retry, first: 'check `npx wrangler whoami`' })
 	const accountName = accounts.find((entry) => entry.id === account)?.name
 	const where = `account ${accountName ? `"${accountName}" (${account})` : account}`
 	if (record && record.account !== account) throw stop(`This checkout owns "${record.name}" on another Cloudflare account (${record.account}).`, { ...retry, first: `set CLOUDFLARE_ACCOUNT_ID=${record.account}` })
+	const pinned = [...readFileSync(join(deps.root, 'wrangler.jsonc'), 'utf8').matchAll(/"account_id"\s*:\s*"([^"]*)"/g)].map((match) => match[1]).find((id) => id !== account)
+	if (pinned !== undefined) throw stop(`wrangler.jsonc sets account_id ${pinned}, which wrangler takes before anything the setup passes, so it would act on that account while the setup checks ${account}.`, { ...retry, first: 'remove account_id from wrangler.jsonc' })
 	say('  Node, dependencies and the Cloudflare login are fine.')
 
 	// 2. Is the name free, and whose is it?

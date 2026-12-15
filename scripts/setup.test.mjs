@@ -86,6 +86,7 @@ function harness({ world = {}, env = {} } = {}) {
 		const before = { calls: calls.length, requests: requests.length, workers: structuredClone(state.world.workers), history: structuredClone(state.world.history ?? {}), record: record(), lock: existsSync(file('lock')) }
 		const env = human ? { ...state.human } : state.env
 		let typed = false
+		let acting // the account the installer passed with its last wrangler call
 		let steps = 0
 		const answering = ask ?? (async (question) => (/Worker name \[/.test(question) ? '' : answer === 'types' ? `${/\(([a-z0-9-]+)\)/.exec(question)[1]}\n` : 'no'))
 		const deps = {
@@ -106,19 +107,20 @@ function harness({ world = {}, env = {} } = {}) {
 				const asked = /\(([a-z0-9-]+)\)/.exec(question)?.[1]
 				if (asked && reply.trim() === asked) {
 					typed = true
-					const account = accountOf(state.world, childEnv(root, env))
+					const account = accountOf(state.world, childEnv(root, env, acting), root)
 					const history = ((state.world.history ??= {})[account] ??= {})
 					if (human && interactive && argv.includes('--adopt') && state.world.workers[account]?.[asked] && history[asked] === 'foreign') history[asked] = 'adopted' // the truth: a person meant to adopt it
 				}
 				return reply
 			},
-			run: async (args) => {
-				const childEnvironment = childEnv(root, env)
+			run: async (args, chosen) => {
+				acting = chosen
+				const childEnvironment = childEnv(root, env, chosen)
 				const secretsFile = flagOf(args, '--secrets-file')
-				const account = accountOf(state.world, childEnvironment)
+				const account = accountOf(state.world, childEnvironment, root)
 				const call = { args, env: childEnvironment, account, existed: Boolean(state.world.workers[account]?.[flagOf(args, '--name')]), secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
 				calls.push(call)
-				const result = fakeWrangler(state.world, args, childEnvironment)
+				const result = fakeWrangler(state.world, args, childEnvironment, root)
 				call.stdout = result.stdout
 				return result
 			},
@@ -199,6 +201,9 @@ function assertInvariants(h, r, where = '') {
 		assert.ok(allowed.includes(request.host), `(3) a bearer went to ${request.host}: ${label}`)
 		for (const path of ['/ui', '/llms.txt', '/wa.mjs']) assert.ok(r.requests.slice(0, i).some((seen) => seen.host === request.host && seen.path === path && seen.status === 200), `(3) a bearer went before ${path} passed: ${label}`)
 	}
+	// (6) every call after whoami acts on one account, the one the run printed
+	const acting = r.calls.filter((call) => call.args[0] !== 'whoami')
+	for (const call of acting) assert.ok(call.account === acting[0].account && r.text.includes(call.account), `(6) wrangler acted on ${call.account}: ${label}`)
 	// (5) no secret in an argument, the output or wrangler's environment, and no sign of an agent there either
 	const secrets = [THEIRS, KEPT, PENDING].flatMap(Object.values).concat(h.generated, Object.values(h.world().workers).flatMap((workers) => Object.values(workers).flatMap((worker) => Object.values(worker.secrets))))
 	for (const secret of secrets) {
@@ -711,4 +716,26 @@ test('a Worker changed outside this checkout is not overwritten unasked: wrangle
 	assert.equal(person.code, 0, person.text)
 	assert.deepEqual(person.calls.filter(isDeploy).map((call) => call.args.includes('--strict')), [true, false])
 	assert.equal(h.worker().deploys, 2)
+})
+
+test('wrangler acts on the account the setup chose and printed: it is passed to every call after whoami, and a wrangler.jsonc that names another is refused', async () => {
+	const cached = harness({ world: { cached: B } }) // wrangler's own cached selection, from an earlier login, names another account
+	const r = await cached.run(['--yes'])
+	assertInvariants(cached, r)
+	assert.equal(r.code, 0, r.text)
+	assert.deepEqual(r.calls.map((call) => call.env.CLOUDFLARE_ACCOUNT_ID), [undefined, A, A])
+	assert.ok(cached.worker(NAME, A))
+	assert.equal(cached.worker(NAME, B), undefined)
+	for (const [id, refused] of [[B, true], [A, false]]) {
+		const h = harness()
+		writeFileSync(join(h.root, 'wrangler.jsonc'), readFileSync(join(h.root, 'wrangler.jsonc'), 'utf8').replace('"main"', `"account_id": "${id}",\n  "main"`))
+		const pinned = await h.run(['--yes'])
+		assertInvariants(h, pinned)
+		assert.equal(pinned.code, refused ? 1 : 0, pinned.text)
+		if (refused) {
+			assert.match(pinned.text, /wrangler\.jsonc sets account_id b{32}, which wrangler takes before anything the setup passes/)
+			assert.match(pinned.text, /^Next: remove account_id from wrangler\.jsonc, then run npm run setup -- --yes$/m)
+			assert.equal(pinned.calls.length, 1)
+		}
+	}
 })

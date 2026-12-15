@@ -7,14 +7,15 @@ import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const accountOf = (world, env) => env.CLOUDFLARE_ACCOUNT_ID ?? world.accounts[0]?.id
+/** wrangler's order (`getActiveAccountId`): wrangler.jsonc's account_id, then CLOUDFLARE_ACCOUNT_ID, then the selection it cached at its last login. */
+export const accountOf = (world, env, root) => /"account_id"\s*:\s*"([^"]*)"/.exec(root ? readFileSync(join(root, 'wrangler.jsonc'), 'utf8') : '')?.[1] ?? env.CLOUDFLARE_ACCOUNT_ID ?? world.cached ?? world.accounts[0]?.id
 
-export function fakeWrangler(world, args, env) {
+export function fakeWrangler(world, args, env, root) {
 	const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
 	const answer = (code, stdout = '', stderr = '') => ({ code, stdout, stderr })
 	const [command, sub] = args
 	if (command === 'whoami') return world.loggedIn ? answer(0, JSON.stringify({ loggedIn: true, accounts: world.accounts })) : answer(1, '', 'not authenticated')
-	const account = accountOf(world, env)
+	const account = accountOf(world, env, root)
 	const workers = (world.workers[account] ??= {})
 	const name = flag('--name')
 	if (command === 'deployments' && sub === 'list') {
@@ -46,7 +47,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const secretsFile = args.includes('--secrets-file') ? args[args.indexOf('--secrets-file') + 1] : undefined
 	const call = { args, stdin: readFileSync(0, 'utf8'), env: process.env, secretsFile: secretsFile && { mode: (statSync(secretsFile).mode & 0o777).toString(8), content: readFileSync(secretsFile, 'utf8') } }
 	appendFileSync(join(dir, 'calls.jsonl'), JSON.stringify(call) + '\n')
-	const { code, stdout, stderr } = fakeWrangler(world, args, process.env)
+	const { code, stdout, stderr } = fakeWrangler(world, args, process.env, process.cwd())
 	writeFileSync(join(dir, 'world.json'), JSON.stringify(world))
 	process.stdout.write(stdout)
 	process.stderr.write(stderr)
