@@ -87,6 +87,10 @@ describe('the input schema, from the command\'s valibot schema', () => {
 		}
 	})
 
+	it('takes no property it does not name, so a client can check a call before sending it', () => {
+		for (const { definition } of allTools()) expect(definition.inputSchema.additionalProperties, definition.name).toBe(false)
+	})
+
 	it('says which parameters are required, with the ones that have a default left out', () => {
 		expect(byName('chats_get')?.inputSchema.required).toEqual(['chat'])
 		expect(byName('messages_search')?.inputSchema.required).toEqual(['query'])

@@ -40,8 +40,14 @@ export class CommandError extends Error {
 /**
  * A command's parameters. Every command builds its object with this, so a missing key is refused in the service's words: valibot's own text
  * would be `Invalid key: Expected "phone" but received undefined`. Each entry's schema carries its own message for a wrong-typed value.
+ * A key the command does not take is refused, for REST and MCP alike, naming what it takes and never the key: a misspelt filter must not
+ * answer as if it were left out.
  */
-export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => v.object(entries, (issue) => `${String(issue.path?.[0]?.key)} is required`)
+export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => {
+	const names = Object.keys(entries)
+	const takesOnly = names.length === 0 ? 'this call takes no parameters' : `this call takes only the parameters ${names.join(', ')}`
+	return v.strictObject(entries, (issue) => (issue.expected === 'never' ? takesOnly : `${String(issue.path?.[0]?.key)} is required`)) // `never` is valibot's mark for a key the object does not have
+}
 
 export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
 

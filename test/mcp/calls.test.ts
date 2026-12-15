@@ -71,6 +71,16 @@ describe('what a failure looks like to a model', () => {
 		expect(value).toEqual({ error: { code, message: text } })
 	})
 
+	it.each([
+		['a key the tool does not take', 'chats_list', { limit: 2, bogus: 1 }, 'this call takes only the parameters kind, unread, cursor, limit'],
+		['a misspelt filter, which must not answer unfiltered', 'messages_since', { from: '2026-12-14T09:30:00Z' }, 'this call takes only the parameters since, after, incoming, cursor, limit'],
+		['any key to a tool that takes none', 'sync', { force: true }, 'this call takes no parameters'],
+	] as const)('refuses %s, naming what the tool takes and never the key', async (_what, tool, args, text) => {
+		const { isError, value } = await mcp(tool, args)
+		expect(isError).toBe(true)
+		expect(value).toEqual({ error: { code: 'params', message: text } })
+	})
+
 	it('refuses a connection check as forbidden, which is the scope check inside execute reached through MCP', async () => {
 		const { isError, value, reply } = await mcp('auth_status', { connect: true })
 		expect(reply.status).toBe(200)
