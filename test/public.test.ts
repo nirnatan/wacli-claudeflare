@@ -7,8 +7,8 @@ import { UI_ROUTES } from '../src/ui/handler'
 import spec from '../cli/spec.json'
 import { AGENT_TEST_TOKEN, asAgent, captureLogs, SPLIT_ENV, withEnv } from './helpers'
 
-const call = (path: string, { host = 'wa.example.test', method = 'GET', headers = {} }: { host?: string; method?: string; headers?: Record<string, string> } = {}) =>
-	exports.default.fetch(new Request(`https://${host}${path}`, { method, headers, redirect: 'manual', ...(method === 'POST' || method === 'PUT' ? { body: '' } : {}) }))
+const call = (path: string, { host = 'wa.example.test', scheme = 'https', method = 'GET', headers = {} }: { host?: string; scheme?: string; method?: string; headers?: Record<string, string> } = {}) =>
+	exports.default.fetch(new Request(`${scheme}://${host}${path}`, { method, headers, redirect: 'manual', ...(method === 'POST' || method === 'PUT' ? { body: '' } : {}) }))
 
 const CALLERS: Record<string, Record<string, string>> = {
 	'no token': {},
@@ -75,6 +75,34 @@ describe('GET /llms.txt and /llm.txt', () => {
 			expect(text).toContain(`https://${host}/v1/accounts/default/mcp`)
 			expect(text).toContain(`https://${host}/ui`)
 		}
+	})
+
+	it('refuses a host a shell would read as more than a name, with one fixed answer that holds no byte of it', async () => {
+		const hostile = ['wa.example.test$(id)', 'a;b.test', 'a&b.test', 'a`id`.test', 'a"b.test', 'a{b,c}.test', 'a*.test', "a'b.test", 'a(b).test', 'a!b.test', 'a=b.test', '[2001:db8::1]', 'a..b.test']
+		const answers = new Set<string>()
+		for (const host of hostile) {
+			for (const path of ['/llms.txt', '/llm.txt']) {
+				const request = { url: `https://${host}${path}`, method: 'GET', headers: new Headers() } as unknown as Request<unknown, IncomingRequestCfProperties> // workerd's Request refuses such a URL; WHATWG's URL, which the gateway reads it with, keeps it
+				expect(new URL(request.url).hostname).toBe(host)
+				const response = await (await import('../src/gateway')).default.fetch(request, SPLIT_ENV)
+				const text = await response.text()
+				expect([response.status, response.headers.get('content-type')], host).toEqual([400, 'text/plain; charset=utf-8'])
+				expect(text).not.toMatch(/[$;&`"{}*'()!=]|example|2001|\.\./)
+				expect(JSON.stringify([...response.headers])).not.toContain(host)
+				answers.add(`${text}${JSON.stringify([...response.headers])}`)
+			}
+		}
+		expect(answers.size).toBe(1)
+	})
+
+	it('writes https links for a plain-http request to any host but this machine, which keeps http', async () => {
+		const plain = await (await call('/llms.txt', { scheme: 'http' })).text()
+		expect(plain).toContain('curl -fsSL https://wa.example.test/wa.mjs -o wa.mjs')
+		expect(plain).not.toContain('http://')
+		for (const host of ['localhost:8788', '127.0.0.1:8788', '[::1]:8788']) {
+			expect(await (await call('/llms.txt', { scheme: 'http', host })).text()).toContain(`login --url http://${host} `)
+		}
+		expect(await (await call('/llms.txt', { host: 'xn--caf-dma.test' })).text()).toContain('https://xn--caf-dma.test/wa.mjs')
 	})
 
 	it('has the shape of the llms.txt convention: a title, a summary quote, sections', () => {

@@ -17,6 +17,22 @@ function fnv1a(text: string): string {
 	return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+const HOST_NAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+
+/**
+ * The origin llms.txt writes into the shell commands an agent runs, or null. It comes from the Host header, and the URL parser keeps
+ * $ ( ) ; & ` " { } * in a host, so only a plain name passes. Plain http is kept for this machine only: elsewhere the links are https, so the
+ * document never tells an agent to download code in clear, and a deployment that has no https fails the download instead.
+ */
+function documentOrigin(url: URL): string | null {
+	if (LOOPBACK.has(url.hostname)) return url.origin
+	if (!HOST_NAME.test(url.hostname)) return null
+	return `https://${url.host}`
+}
+
+const BAD_HOST = 'This address cannot be written into the document. Open /llms.txt by the host name of the deployment.\n'
+
 function served(request: Request, body: string, type: string, etag: string, extra: Record<string, string> = {}): Response {
 	const headers = { ...COMMON, ...extra, 'Content-Type': type, ETag: etag }
 	if (matches(request.headers.get('If-None-Match'), etag)) return new Response(null, { status: 304, headers })
@@ -31,7 +47,8 @@ export function servePublic(request: Request, pathname: string): Response | null
 	if (request.method !== 'GET' && request.method !== 'HEAD') return null
 	if (pathname === CLI_PATH) return served(request, CLI_SOURCE, 'text/javascript; charset=utf-8', `"${CLI_BUILD}"`, { 'Content-Disposition': 'attachment; filename="wa.mjs"' })
 	if (LLMS_PATHS.includes(pathname)) {
-		const origin = new URL(request.url).origin
+		const origin = documentOrigin(new URL(request.url))
+		if (origin === null) return new Response(BAD_HOST, { status: 400, headers: { ...COMMON, 'Content-Type': 'text/plain; charset=utf-8' } })
 		const body = llmsText(origin, CLI_BUILD)
 		return served(request, body, 'text/plain; charset=utf-8', `"${fnv1a(body)}"`)
 	}
