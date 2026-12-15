@@ -111,6 +111,8 @@ type Served =
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const isEncoded = (name: string): boolean => name.startsWith('=?base64?') && name.endsWith('?=') // the SDK decodes an Mcp-Name in this form before it compares it with the body's
+
 /** Whether a 2025 request passes what the SDK's 2025 transport checks before its server sees it: the Accept header, and the version header after the handshake. */
 function legacyTransportAccepts(request: Request, initialize: boolean): boolean {
 	const accept = request.headers.get('accept') ?? ''
@@ -128,7 +130,7 @@ function servedRequest(request: Request, body: unknown): Served | undefined {
 		const { message } = route
 		if (message.method === 'tools/list' && isSpecType.ListToolsRequest(message)) return { era: 'modern', id: message.id, method: 'tools/list' }
 		if (message.method === 'server/discover' && isSpecType.DiscoverRequest(message)) return { era: 'modern', id: message.id, method: 'server/discover' }
-		if (message.method === 'tools/call' && isSpecType.CallToolRequest(message) && request.headers.get('mcp-name') === message.params.name) return { era: 'modern', id: message.id, method: 'tools/call', name: message.params.name, args: message.params.arguments }
+		if (message.method === 'tools/call' && isSpecType.CallToolRequest(message) && request.headers.get('mcp-name') === message.params.name && !isEncoded(message.params.name)) return { era: 'modern', id: message.id, method: 'tools/call', name: message.params.name, args: message.params.arguments }
 		return undefined
 	}
 	if (route.kind !== 'legacy' || !isObject(body)) return undefined

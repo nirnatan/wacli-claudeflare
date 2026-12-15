@@ -43,7 +43,7 @@ describe('the endpoint against the SDK it answers for', () => {
 	it('hands the SDK what it refuses, and the methods not served here', async () => {
 		const handed = []
 		for (const c of CASES) if ((await endpoint(c)).reached) handed.push(c.name)
-		expect(handed).toEqual(expect.arrayContaining(['2025: tools/list, an unknown version header', '2025: Accept of JSON only', '2026: Mcp-Method disagrees', '2026: an unsupported version', '2026: subscriptions/listen', '2026: ping', '2025: initialize with no version']))
+		expect(handed).toEqual(expect.arrayContaining(['2025: tools/list, an unknown version header', '2025: Accept of JSON only', '2026: Mcp-Method disagrees', '2026: an unsupported version', '2026: subscriptions/listen', '2026: ping', '2025: initialize with no version', '2026: tools/call whose name and Mcp-Name are the same encoded value']))
 		expect(handed).not.toContain('2025: tools/list')
 		expect(handed).not.toContain('2026: tools/list')
 	})
