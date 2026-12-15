@@ -1,21 +1,19 @@
 // Bundles cli/ into one self-contained file the Worker serves at /wa.mjs, and into src/gen/cli-bundle.ts, which the Worker imports.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-/** A short hash of every file the bundle is made from, so the id needs no git and no network: the same sources give the same id. */
-export function buildIdOf(cliDir) {
-  const hash = createHash('sha256')
-  for (const name of readdirSync(cliDir).filter((file) => /\.(mjs|json)$/.test(file)).sort()) hash.update(`${name}\0`).update(readFileSync(`${cliDir}/${name}`)).update('\0')
-  return hash.digest('hex').slice(0, 12)
-}
+export const ID_PLACEHOLDER = '@@WA_BUILD_ID@@'
 
-/** Returns `{ code, id }`. Same input, same bytes. */
-export async function buildCli(cliDir = `${root}cli`) {
-  const id = buildIdOf(cliDir)
+/** The id of a bundle: a short hash of its bytes with the placeholder where the id goes, so a change to the sources, this script or esbuild changes it. */
+export const idOf = (template) => createHash('sha256').update(template).digest('hex').slice(0, 12)
+
+/** Returns `{ code, id }`. Same input, same bytes, wherever the sources live and whatever the working directory. `options` is for tests. */
+export async function buildCli(cliDir = `${root}cli`, options = {}) {
+  const id = ID_PLACEHOLDER
   const spec = readFileSync(`${cliDir}/spec.json`, 'utf8')
   const virtual = {
     'spec.mjs': `export const SPEC = ${JSON.stringify(JSON.parse(spec))}`, // the checkout reads the file; the bundle carries it
@@ -23,6 +21,7 @@ export async function buildCli(cliDir = `${root}cli`) {
   }
   const result = await build({
     entryPoints: [`${cliDir}/wa.mjs`],
+    absWorkingDir: cliDir, // esbuild names each module in a comment relative to this, so no folder above cli/ reaches the file
     bundle: true,
     write: false,
     format: 'esm',
@@ -31,6 +30,7 @@ export async function buildCli(cliDir = `${root}cli`) {
     legalComments: 'none',
     banner: { js: `// wa build ${id}: served by the service it talks to, at /wa.mjs` },
     logLevel: 'silent',
+    ...options,
     plugins: [
       {
         name: 'virtual',
@@ -41,7 +41,10 @@ export async function buildCli(cliDir = `${root}cli`) {
       },
     ],
   })
-  return { code: result.outputFiles[0].text, id }
+  const template = result.outputFiles[0].text
+  if (template.split(ID_PLACEHOLDER).length !== 3) throw new Error('the bundle must hold the id placeholder twice: in the banner and in build.mjs')
+  const stamped = idOf(template)
+  return { code: template.replaceAll(ID_PLACEHOLDER, stamped), id: stamped }
 }
 
 function writeIfChanged(path, content) { // `wrangler dev` watches src/, so an unconditional write would rebuild forever

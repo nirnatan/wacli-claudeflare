@@ -7,10 +7,20 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { programHelp } from '../cli/help.mjs'
 import { SPEC } from '../cli/spec.mjs'
-import { buildCli, buildIdOf } from './build-cli.mjs'
+import { buildCli, ID_PLACEHOLDER, idOf } from './build-cli.mjs'
 import { startStub, TOKEN } from './cli-stub.mjs'
 
 const CLI = new URL('../cli', import.meta.url).pathname
+const SCRIPT = new URL('./build-cli.mjs', import.meta.url).pathname
+
+async function output(command, args, options) {
+  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk })
+  const [exit] = await once(child, 'close')
+  assert.equal(exit, 0)
+  return stdout
+}
 
 async function runBundle(code, args, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'wa-bundle-'))
@@ -29,14 +39,34 @@ test('the same input gives the same bytes and the same id', async () => {
   const [first, second] = [await buildCli(), await buildCli()]
   assert.equal(first.code, second.code)
   assert.match(first.id, /^[0-9a-f]{12}$/)
-  assert.equal(first.id, buildIdOf(CLI))
 })
 
-test('a change to any source file changes the id and the bytes', async () => {
+test('the bytes do not depend on the working directory or on where the sources live', async () => {
+  const { code } = await buildCli()
+  const copy = join(mkdtempSync(join(tmpdir(), 'wa-elsewhere-')), 'deeper', 'cli')
+  cpSync(CLI, copy, { recursive: true })
+  const built = (cwd, dir) => output(process.execPath, ['--input-type=module', '-e', `const { buildCli } = await import(${JSON.stringify(SCRIPT)}); process.stdout.write((await buildCli(${JSON.stringify(dir)})).code)`], { cwd })
+  for (const [cwd, dir] of [['/', CLI], [tmpdir(), CLI], ['/', copy], [copy, copy]]) assert.equal(await built(cwd, dir), code, `from ${cwd}, sources in ${dir}`)
+  assert.equal(code.includes(tmpdir()), false)
+  assert.equal(code.includes(CLI), false)
+  assert.match(await output(process.execPath, [SCRIPT], { cwd: '/' }), /unchanged$/m, 'the script, run from elsewhere, writes what npm run gen wrote')
+})
+
+test('the id is a hash of the bytes the id is stamped into, so the same id means the same bytes', async () => {
+  const { code, id } = await buildCli()
+  assert.equal(code.split(id).length - 1, 2) // the banner and the constant
+  assert.equal(idOf(code.replaceAll(id, ID_PLACEHOLDER)), id)
+  const other = await buildCli(CLI, { minifyWhitespace: true }) // what a change to the build script or an esbuild bump does
+  assert.notEqual(other.id, id)
+})
+
+test('a change to a source that reaches the bundle changes the id and the bytes; a dropped comment changes neither', async () => {
   const copy = mkdtempSync(join(tmpdir(), 'wa-cli-copy-'))
   cpSync(CLI, copy, { recursive: true })
   const before = await buildCli(copy)
   writeFileSync(join(copy, 'help.mjs'), `${readFileSync(join(copy, 'help.mjs'), 'utf8')}\n// edited\n`)
+  assert.deepEqual(await buildCli(copy), before)
+  writeFileSync(join(copy, 'help.mjs'), readFileSync(join(copy, 'help.mjs'), 'utf8').replace("wa: the owner's", "wa (edited): the owner's"))
   const after = await buildCli(copy)
   assert.notEqual(after.id, before.id)
   assert.notEqual(after.code, before.code)
