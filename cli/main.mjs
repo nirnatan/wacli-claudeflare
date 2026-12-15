@@ -6,6 +6,7 @@ import { commandHelp, programHelp } from './help.mjs'
 import { buildRequest, send } from './request.mjs'
 import { SPEC } from './spec.mjs'
 
+const BUILD_ID = /^[0-9a-f]{12}$/
 const DEFAULT_TIMEOUT_SECONDS = 90 // a sync runs up to a minute
 
 /** `wa chats list`, `wa chats_list` and `wa sync` all name a command; the words after it are its flags. */
@@ -96,7 +97,15 @@ async function dispatch(argv, ctx) {
   if (positionals.length > 0) throw usage('flags only: write each value after its flag, as --limit 5')
   const timeoutMs = timeoutOf(values.timeout)
   const request = buildRequest(command, values, loadConfig(ctx))
-  return send(request, { fetch: ctx.fetch, timeoutMs })
+  const result = await send(request, { fetch: ctx.fetch, timeoutMs })
+  return { ...result, notice: staleNotice(ctx.build, result.build, request.url) }
+}
+
+/** Said once per run, as JSON on its own stderr line, and never changes the exit code. The header's value is echoed only when it is a build id. */
+function staleNotice(own, served, url) {
+  if (typeof own !== 'string' || typeof served !== 'string' || !BUILD_ID.test(served) || served === own) return undefined
+  const message = `this wa is build ${own} and the service serves build ${served}: download the matching one with curl -fsSL ${new URL(url).origin}/wa.mjs -o wa.mjs`
+  return JSON.stringify({ notice: { code: 'cli_stale', message } })
 }
 
 const INTERNAL = new Failure('cli_internal', 'wa failed unexpectedly: this is a bug in wa, not a refusal from the service', EXIT.internal) // never the error's own message, which can quote a value or a path
@@ -117,6 +126,6 @@ export async function run(argv, ctx) {
     result = { stderr: JSON.stringify({ error: { code: failure.code, message: failure.message } }), exit: failure.exit }
   }
   if (result.stdout !== undefined) ctx.stdout.write(escapeControls(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`))
-  if (result.stderr !== undefined) ctx.stderr.write(`${escapeControls(result.stderr)}\n`)
+  for (const line of [result.stderr, result.notice]) if (line !== undefined) ctx.stderr.write(`${escapeControls(line)}\n`)
   return result.exit
 }

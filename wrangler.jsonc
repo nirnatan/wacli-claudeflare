@@ -9,7 +9,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
   "secrets": { "required": ["API_TOKEN"] },
   "vars": { "SERVICE_MODE": "read-only", "SYNC_INTERVAL_MINUTES": "15", "ROWS_BUDGET": "70000" },
-  "build": { "command": "node scripts/extract-wasm.mjs" },
+  "build": { "command": "node scripts/extract-wasm.mjs && node scripts/build-cli.mjs" },
   "preview_urls": true,
   "previews": {
     "vars": { "SERVICE_MODE": "read-only", "SYNC_INTERVAL_MINUTES": "15", "ROWS_BUDGET": "70000" },

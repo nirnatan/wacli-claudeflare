@@ -4,7 +4,7 @@
   "type": "module",
   "bin": { "wa": "cli/wa.mjs" },
   "scripts": {
-    "gen": "node scripts/extract-wasm.mjs",
+    "gen": "node scripts/extract-wasm.mjs && node scripts/build-cli.mjs",
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
     "typecheck": "npm run gen && wrangler types && tsc --noEmit",
@@ -29,6 +29,7 @@
     "@types/node": "26.6.11",
     "@types/ws": "8.18.2",
     "@vitest/coverage-istanbul": "4.1.11",
+    "esbuild": "0.28.1",
     "jsqr": "1.4.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",

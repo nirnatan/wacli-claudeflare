@@ -1,5 +1,8 @@
 import { EXIT, Failure, exitForStatus, usage } from './errors.mjs'
 
+/** The header the service puts on every authenticated REST answer: the build id of the `wa` it serves at `/wa.mjs`. */
+export const BUILD_HEADER = 'Wa-Cli-Build'
+
 /** A flag's text as the service takes it. A number that does not read as one is sent as it is, and the service refuses it in its own words. */
 function valueOf(param, flag) {
   if (param.type === 'integer' && /^-?[0-9]+$/.test(flag)) return Number(flag)
@@ -73,12 +76,12 @@ export async function send({ url, init }, { fetch, timeoutMs }) {
   const { status } = response
   if (status >= 200 && status < 300) {
     if (!isObject(parsed)) throw new Failure('cli_bad_response', `the service answered ${status} with something that is not one JSON object`, EXIT.network)
-    return { stdout: text, exit: EXIT.ok }
+    return { stdout: text, exit: EXIT.ok, build: response.headers.get(BUILD_HEADER) }
   }
   if (isRefusal(parsed)) {
     const retryAfter = Number.parseInt(response.headers.get('retry-after') ?? '', 10)
     const withRetry = Number.isInteger(retryAfter) && parsed.error.retryAfterSeconds === undefined ? { error: { ...parsed.error, retryAfterSeconds: retryAfter } } : parsed
-    return { stderr: JSON.stringify(withRetry), exit: exitForStatus(status) }
+    return { stderr: JSON.stringify(withRetry), exit: exitForStatus(status), build: response.headers.get(BUILD_HEADER) }
   }
   throw new Failure('cli_bad_response', `the service answered ${status} with something that is not its error shape`, status >= 500 ? EXIT.server : EXIT.network)
 }
