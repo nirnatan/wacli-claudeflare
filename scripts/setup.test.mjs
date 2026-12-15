@@ -9,13 +9,14 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { runInNewContext } from 'node:vm'
-import { accountOf, fakeWrangler } from './setup-fake-wrangler.mjs'
+import { accountOf, CLI_BODY, fakeWrangler } from './setup-fake-wrangler.mjs'
 import { AGENT_RULES, agentSign, childEnv, httpsOrigin, main, spawnWrangler, terminalAsk, workerOrigin } from './setup.mjs'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const FAKE = join(REPO, 'scripts', 'setup-fake-wrangler.mjs')
-const CLI_BODY = 'console.log("wa")\n'
-const SHA = createHash('sha256').update(CLI_BODY).digest('hex')
+const sha = (text) => createHash('sha256').update(text).digest('hex')
+const ID = '0123456789abcdef'
+const TAG = `setup-${ID}`
 const NAME = 'wacli-claudeflare'
 const A = 'a'.repeat(32)
 const B = 'b'.repeat(32)
@@ -65,8 +66,8 @@ function harness({ world = {}, env = {} } = {}) {
 		const answer = (status, body = '') => (requests.push({ host: target.host, path: target.pathname, token, status }), new Response(body, { status }))
 		if (!worker || state.lag-- > 0) return answer(404)
 		const holds = (key) => token !== undefined && worker.secrets[key] === token
-		if (target.pathname === '/llms.txt') return answer(200, `# doc\n${state.world.wrongSha ? '0'.repeat(64) : SHA}  wa.mjs\n`)
-		if (target.pathname === '/wa.mjs') return answer(200, CLI_BODY)
+		if (target.pathname === '/llms.txt') return answer(200, `# doc\n${state.world.wrongSha ? '0'.repeat(64) : sha(worker.cli ?? CLI_BODY)}  wa.mjs\n`)
+		if (target.pathname === '/wa.mjs') return answer(200, worker.cli ?? CLI_BODY)
 		if (target.pathname === '/ui') return answer(200, '<html>')
 		if (target.pathname === '/v1/version') return holds('API_TOKEN') || holds('AGENT_TOKEN') ? answer(200, JSON.stringify({ auth: { mode: state.world.authMode ?? 'split' } })) : answer(401)
 		if (target.pathname === '/v1/accounts/default/status') return holds('AGENT_TOKEN') ? answer(200, '{}') : answer(401)
@@ -170,7 +171,7 @@ const writeFiles = (h, files) => {
 		else writeFileSync(h.file(name), text, { mode: 0o600 })
 	}
 }
-const owned = (overrides = {}) => ({ name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, url: ADDRESS, ...overrides })
+const owned = (overrides = {}) => ({ name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, known: true, id: ID, label: 'acme', url: ADDRESS, ...overrides })
 
 /** A rotate a person asked for: at their own terminal, by typing the Worker's name. */
 const confirmedRotate = (r) => r.argv.includes('--rotate') && r.human && r.interactive && r.typed
@@ -235,6 +236,7 @@ function doFirst(h, first) {
 	const lock = /delete (\S+)$/.exec(first)
 	if (lock) return rmSync(lock[1])
 	if (/register your subdomain/.test(first)) return void (h.world().deployFails = null)
+	if (/in place of YOUR-SUBDOMAIN/.test(first)) return // follow puts the subdomain into the command
 	if (/check your network/.test(first)) return void (h.world().listFails = null)
 	if (/npx wrangler login/.test(first)) return void (h.world().loggedIn = true)
 	const account = /^set CLOUDFLARE_ACCOUNT_ID=(\S+)$/.exec(first)
@@ -254,7 +256,7 @@ async function follow(h, r, where, limit = 6) {
 		const next = NEXT.exec(r.text)
 		assert.ok(next, `a stop with no next step: ${where}\n${r.text}`)
 		if (next[1]) doFirst(h, next[1])
-		const args = (next[2] ?? '').split(' ').filter(Boolean).map((arg) => arg.replace('<your-subdomain>', 'acme'))
+		const args = (next[2] ?? '').split(' ').filter(Boolean).map((arg) => (/in place of YOUR-SUBDOMAIN/.test(next[1]) ? arg.replace('YOUR-SUBDOMAIN', 'acme') : arg))
 		r = await h.run(args, { interactive: Boolean(next[3]) || r.interactive, human: Boolean(next[3]) || r.human }) // "in your own terminal" is a person's
 		assertInvariants(h, r, `${where} (following)`)
 	}
@@ -263,7 +265,7 @@ async function follow(h, r, where, limit = 6) {
 
 /** The table of states. A new state or flag goes in one of these lists, and every cell is run. */
 const WHERE = ['free', 'taken']
-const RECORDS = ['none', 'created', 'created-unfinished', 'created-wrong-url', 'adopted', 'malformed', 'other-name', 'other-account']
+const RECORDS = ['none', 'created', 'created-unfinished', 'unlanded-ours', 'unlanded-theirs', 'created-wrong-url', 'adopted', 'malformed', 'other-name', 'other-account']
 const PAIRS = ['none', 'kept', 'pending', 'both']
 const FLAGS = [[], ['--update'], ['--rotate'], ['--update', '--rotate'], ['--adopt']]
 const PEOPLE = [{ yes: true, interactive: false }, { yes: false, interactive: false }, { yes: true, interactive: true, human: true }, { yes: false, interactive: true, human: true }, { yes: false, interactive: true, human: true, answer: 'declines' }, { yes: false, interactive: true, answer: 'types' }] // the last: an agent driving a terminal
@@ -275,14 +277,16 @@ function cellOf(where, record, pair, n) {
 	const files = {}
 	if (pair === 'kept' || pair === 'both') files['secrets.env'] = envText(KEPT)
 	if (pair === 'pending' || pair === 'both') files['secrets.env.next'] = envText(PENDING)
-	const records = { created: owned(), 'created-unfinished': owned({ done: false, url: null }), 'created-wrong-url': owned({ url: 'https://evil.example' }), adopted: owned({ holdsKeys: false, url: null }), 'other-name': owned({ name: 'other-wa' }), 'other-account': owned({ account: B }) }
+	const unlanded = owned({ done: false, known: false, label: null, url: null }) // the first deploy failed: it may have landed
+	const records = { created: owned(), 'created-unfinished': owned({ done: false }), 'unlanded-ours': unlanded, 'unlanded-theirs': unlanded, 'created-wrong-url': owned({ url: `https://${NAME}.bcme.workers.dev` }), adopted: owned({ holdsKeys: false, label: null, url: null }), 'other-name': owned({ name: 'other-wa', url: 'https://other-wa.acme.workers.dev' }), 'other-account': owned({ account: B }) }
 	if (records[record]) files['install.json'] = JSON.stringify(records[record])
 	if (record === 'malformed') files['install.json'] = MALFORMED[n % MALFORMED.length]
 	if (Object.keys(files).length > 0) writeFiles(h, files)
 	const holdsKept = records[record]?.holdsKeys && records[record].name === NAME && records[record].account === A && files['secrets.env']
 	if (where === 'taken') {
-		h.world().workers[A] = { [NAME]: { secrets: { ...(holdsKept ? KEPT : THEIRS) }, vars: [], deploys: 0 } }
-		h.world().history = { [A]: { [NAME]: { created: 'created', 'created-unfinished': 'created', 'created-wrong-url': 'created', adopted: 'adopted' }[record] ?? 'foreign' } }
+		const kind = { created: 'created', 'created-unfinished': 'created', 'unlanded-ours': 'created', 'created-wrong-url': 'created', adopted: 'adopted' }[record] ?? 'foreign'
+		h.world().workers[A] = { [NAME]: { secrets: { ...(holdsKept ? KEPT : THEIRS) }, vars: [], deploys: 0, versions: [{ id: 'v0', annotations: kind === 'created' ? { 'workers/tag': TAG } : {} }] } }
+		h.world().history = { [A]: { [NAME]: kind } }
 	}
 	return h
 }
@@ -376,7 +380,9 @@ test('a free name: installs with a new pair, verifies with the keys at the print
 	assert.match(r.text, /Your service is at https:\/\/wacli-claudeflare\.acme\.workers\.dev/)
 	assert.match(r.text, /\/v1\/version with each key/)
 	assert.match(r.text, /Its key is the one line of \.install\/agent-token/)
-	assert.deepEqual(h.record(), { name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, url: ADDRESS })
+	assert.deepEqual(h.record(), { name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, known: true, id: h.record().id, label: 'acme', url: ADDRESS })
+	assert.match(h.record().id, /^[0-9a-f]{16}$/)
+	assert.equal(flagOf(r.calls.find(isDeploy).args, '--tag'), `setup-${h.record().id}`)
 	assert.equal(h.pair().API_TOKEN.length, 64)
 	for (const file of ['secrets.env', 'agent-token', 'install.json']) assert.equal(h.mode('.install', file), '600')
 	const again = await h.run(['--yes'])
@@ -530,16 +536,21 @@ test('keys go only to the address the deploy printed or a completed run recorded
 	for (const bad of ['https://evil.example', `https://${NAME}.acme.workers.dev.evil.example`, `https://x${NAME}.acme.workers.dev`, `https://${NAME}.a.b.workers.dev`, `http://${NAME}.acme.workers.dev`, `${ADDRESS}/`]) assert.equal(workerOrigin(NAME, bad), null, bad)
 	const quiet = harness({ world: { quiet: true } })
 	const first = await quiet.run(['--yes'])
-	assert.match(first.text, /^Next: run npm run setup -- --yes --url https:\/\/wacli-claudeflare\.<your-subdomain>\.workers\.dev$/m)
+	const placeholder = /^Next: find your workers\.dev subdomain in the Cloudflare dashboard \(Workers & Pages, "Your subdomain"\) and put it in place of YOUR-SUBDOMAIN, then run npm run setup -- --yes --url https:\/\/wacli-claudeflare\.YOUR-SUBDOMAIN\.workers\.dev$/m
+	assert.match(first.text, placeholder)
+	const copied = await quiet.run(['--yes', '--url', `https://${NAME}.YOUR-SUBDOMAIN.workers.dev`]) // the line copied as printed stops with the same line, not another
+	assert.match(copied.text, /--url still holds the placeholder YOUR-SUBDOMAIN/)
+	assert.match(copied.text, placeholder)
+	assert.equal(copied.requests.length, 0)
 	const withUrl = await quiet.run(['--yes', '--url', ADDRESS])
 	assertInvariants(quiet, withUrl)
 	assert.equal(withUrl.code, 0, withUrl.text)
 	assert.equal(withUrl.requests.some((request) => request.token), false)
 	assert.match(withUrl.text, /The keys were not checked: no deploy of this checkout printed this address.*node wa\.mjs login --url https:\/\/wacli-claudeflare\.acme\.workers\.dev --token-file \.install\/agent-token/)
-	const wrong = cellOf('taken', 'created-wrong-url', 'kept', 0)
+	const wrong = cellOf('taken', 'created-wrong-url', 'kept', 0) // its url names another workers.dev label than the one its first deploy printed
 	const r = await wrong.run(['--yes'])
 	assert.equal(r.requests.length, 0)
-	assert.match(r.text, /No address is known/)
+	assert.match(r.text, /install\.json is not a record this setup wrote/)
 })
 
 test('every folder and file in .install/ gets its owner-only mode back, and a link or a folder in place of a file stops the run', async () => {
@@ -635,7 +646,7 @@ const fetchFor = (world) => async (url, init = {}) => {
 	const worker = world().workers[A]?.[target.hostname.split('.')[0]]
 	if (!worker || target.host !== `${NAME}.acme.workers.dev`) return new Response('', { status: 404 })
 	const holds = (key) => token !== undefined && worker.secrets[key] === token
-	const body = { '/llms.txt': `${SHA}  wa.mjs\n`, '/wa.mjs': CLI_BODY, '/ui': '<html>' }[target.pathname]
+	const body = { '/llms.txt': `${sha(worker.cli)}  wa.mjs\n`, '/wa.mjs': worker.cli, '/ui': '<html>' }[target.pathname]
 	if (body !== undefined) return new Response(body, { status: 200 })
 	if (target.pathname === '/v1/version') return new Response(JSON.stringify({ auth: { mode: 'split' } }), { status: holds('API_TOKEN') || holds('AGENT_TOKEN') ? 200 : 401 })
 	return new Response('{}', { status: holds('AGENT_TOKEN') ? 200 : 401 })
@@ -684,7 +695,7 @@ test('adopting, and rotating an adopted Worker, are refused at a terminal wherev
 			assertInvariants(h, r, JSON.stringify(sign))
 			assert.equal(r.code, 1, JSON.stringify(sign))
 			assert.match(r.text, /is set here, which shows an AI agent or CI runs this\. A terminal an agent drives cannot be told from yours/)
-			assert.deepEqual(h.record(), record === 'none' ? null : owned({ holdsKeys: false, url: null }))
+			assert.deepEqual(h.record(), record === 'none' ? null : owned({ holdsKeys: false, label: null, url: null }))
 			assert.equal(r.calls.filter(isDeploy).length, 0)
 		}
 	}
@@ -738,4 +749,68 @@ test('wrangler acts on the account the setup chose and printed: it is passed to 
 			assert.equal(pinned.calls.length, 1)
 		}
 	}
+})
+
+test('a failed first deploy whose name someone else then takes is not deployed over; one that landed is known by its tag', async () => {
+	for (const [lands, taker] of [[false, 'someone else'], [true, null]]) {
+		const h = harness()
+		h.world().deployFails = lands ? 'after-upload' : 'Network connection lost'
+		const failed = await h.run(['--yes'])
+		assert.equal(failed.code, 1)
+		assert.deepEqual({ known: h.record().known, done: h.record().done }, { known: false, done: false })
+		h.world().deployFails = null
+		if (taker) {
+			h.world().workers[A] = { [NAME]: { secrets: { ...THEIRS }, versions: [{ id: 'v9', annotations: {} }] } }
+			h.world().history = { [A]: { [NAME]: 'foreign' } }
+		}
+		const next = await h.run(['--yes'])
+		assertInvariants(h, next)
+		if (taker) {
+			assert.equal(next.code, 1)
+			assert.equal(next.calls.filter(isDeploy).length, 0)
+			assert.deepEqual(h.worker().secrets, THEIRS)
+			assert.match(next.text, /no deploy of this checkout is known to have reached it: the last one did not finish, and none of its recent versions carries this install's tag \(setup-[0-9a-f]{16}\)\. Either that deploy landed without saying so, or someone else made a Worker of this name since/)
+			assert.match(next.text, /^Next: move \S+install\.json away, then run npm run setup -- --adopt --name wacli-claudeflare in your own terminal, without --yes$/m)
+			h.world().versionsFail = 'Authentication error [code: 10000]'
+			assert.match((await h.run(['--yes'])).text, /its versions could not be read/)
+		} else {
+			assert.equal(next.code, 0, next.text)
+			assert.match(next.text, /It carries this install's tag \(setup-[0-9a-f]{16}\): the last deploy reached it\./)
+			assert.equal(h.record().known, true)
+		}
+	}
+})
+
+test('keys that fail on a run that deploys nothing lead to --rotate, with what it costs, not to the same command again', async () => {
+	const h = harness()
+	assert.equal((await h.run(['--yes'])).code, 0)
+	h.worker().secrets = { ...THEIRS } // someone set other secrets on the Worker
+	const r = await h.run(['--yes'])
+	assertInvariants(h, r)
+	assert.equal(r.code, 1)
+	assert.match(r.text, /Running the same command again changes nothing\. --rotate sets a new pair: it signs everyone out of \/ui, and the agent key you gave out stops working until you give the new one\./)
+	assert.match(r.text, /^Next: run npm run setup -- --yes --rotate$/m)
+	assert.equal((await follow(h, r, 'keys fail')).code, 0)
+	assert.deepEqual({ ...h.worker().secrets }, h.pair())
+})
+
+test('the keys go only to a Worker that serves this checkout\'s own build of wa.mjs; another build is said, not failed', async () => {
+	const h = harness()
+	assert.equal((await h.run(['--yes'])).code, 0)
+	writeFileSync(join(h.root, 'src', 'gen', 'cli-bundle.ts'), `export const CLI_SHA256 = "${sha('console.log("wa 2")\n')}"\n`) // a git pull and a build, no deploy yet
+	h.world().build = 'console.log("wa 2")\n'
+	const pulled = await h.run(['--yes'])
+	assertInvariants(h, pulled)
+	assert.equal(pulled.code, 0, pulled.text)
+	assert.equal(pulled.requests.some((request) => request.token), false)
+	assert.match(pulled.text, /The keys were not checked: the Worker serves another build of wa\.mjs than this checkout holds/)
+	const updated = await h.run(['--yes', '--update'])
+	assert.equal(updated.code, 0, updated.text)
+	assert.ok(updated.requests.some((request) => request.token))
+	const other = harness() // a deploy whose address serves a build other than the one it just made
+	other.world().build = 'console.log("wa 2")\n'
+	const fetch = async (url, init) => (new URL(url).pathname === '/wa.mjs' ? new Response(CLI_BODY) : new URL(url).pathname === '/llms.txt' ? new Response(`${sha(CLI_BODY)}  wa.mjs\n`) : new Response('<html>'))
+	const r = await other.run(['--yes'], { fetch })
+	assert.equal(r.code, 1)
+	assert.match(r.text, /\/wa\.mjs is not the build this run deployed/)
 })

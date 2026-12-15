@@ -3,12 +3,15 @@
 // kept apart from the installer's files: for each Worker, whether it was someone else's (`foreign`), made by a deploy of this checkout to a free
 // name (`created`), adopted by a person who typed its name (`adopted`), or given a pair by such a person's rotate (`rotated`). Run as a script, it
 // keeps the world in FAKE_WRANGLER_DIR/world.json and records every call, with its stdin and environment, in calls.jsonl.
-import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** wrangler's order (`getActiveAccountId`): wrangler.jsonc's account_id, then CLOUDFLARE_ACCOUNT_ID, then the selection it cached at its last login. */
 export const accountOf = (world, env, root) => /"account_id"\s*:\s*"([^"]*)"/.exec(root ? readFileSync(join(root, 'wrangler.jsonc'), 'utf8') : '')?.[1] ?? env.CLOUDFLARE_ACCOUNT_ID ?? world.cached ?? world.accounts[0]?.id
+
+export const CLI_BODY = 'console.log("wa")\n'
 
 export function fakeWrangler(world, args, env, root) {
 	const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
@@ -22,6 +25,10 @@ export function fakeWrangler(world, args, env, root) {
 		if (world.listFails) return answer(1, '', world.listFails)
 		return workers[name] ? answer(0, '[]') : answer(1, '', `A request to the Cloudflare API failed. This Worker does not exist on your account. [code: ${world.missingCode ?? 10007}]`)
 	}
+	if (command === 'versions' && sub === 'list') {
+		if (world.versionsFail) return answer(1, '', world.versionsFail)
+		return workers[name] ? answer(0, JSON.stringify((workers[name].versions ?? []).slice(-10), null, 2)) : answer(1, '', 'This Worker does not exist on your account. [code: 10007]')
+	}
 	if (command === 'deploy') {
 		const secretsFile = flag('--secrets-file')
 		if (world.deployFails === 'subdomain') return answer(1, '', 'You need to register a workers.dev subdomain before publishing to workers.dev')
@@ -33,6 +40,12 @@ export function fakeWrangler(world, args, env, root) {
 		workers[name] ??= { secrets: {} }
 		if (secretsFile) for (const line of readFileSync(secretsFile, 'utf8').split('\n').filter(Boolean)) workers[name].secrets[line.split('=')[0]] = line.slice(line.indexOf('=') + 1)
 		workers[name].vars = args.filter((arg, i) => args[i - 1] === '--var')
+		workers[name].versions = [...(workers[name].versions ?? []), { id: `v${workers[name].versions?.length ?? 0}`, annotations: flag('--tag') ? { 'workers/tag': flag('--tag') } : {} }]
+		workers[name].cli = world.build ?? CLI_BODY
+		if (root) { // wrangler.jsonc's build.command writes the bundle the deploy uploads, with its digest
+			mkdirSync(join(root, 'src', 'gen'), { recursive: true })
+			writeFileSync(join(root, 'src', 'gen', 'cli-bundle.ts'), `export const CLI_SHA256 = "${createHash('sha256').update(workers[name].cli).digest('hex')}"\n`)
+		}
 		workers[name].deploys = (workers[name].deploys ?? 0) + 1
 		if (world.deployFails === 'after-upload') return answer(1, `Uploaded ${name}\n`, 'The connection was reset before the triggers were deployed') // Cloudflare took it; wrangler reports a failure
 		return answer(0, `Uploaded ${name}\n${world.quiet ? `No targets deployed for ${name}\n` : `Deployed ${name} triggers\n  https://${name}.${world.subdomains[account]}.workers.dev\n`}`)

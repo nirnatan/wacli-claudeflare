@@ -131,6 +131,8 @@ export function httpsOrigin(text) {
 /** The only address the keys go to: the form wrangler prints for this Worker's workers.dev route (`subdomainDeploy` in its cli.js). A custom domain is not supported. */
 export const workerOrigin = (name, text) => (typeof text === 'string' && new RegExp(`^https://${name}\\.[a-z0-9-]+\\.workers\\.dev$`).test(text) ? text : null)
 const printedOrigin = (name, output) => workerOrigin(name, new RegExp(`^\\s*(https://${name}\\.[a-z0-9-]+\\.workers\\.dev)\\s*$`, 'm').exec(output)?.[1])
+const labelOf = (name, origin) => origin.slice(`https://${name}.`.length, -'.workers.dev'.length)
+const tagOf = (id) => `setup-${id}` // the --tag every deploy of this install carries; wrangler's `versions list --json` shows it as annotations["workers/tag"]
 
 /** A record this setup wrote, or null: anything else is malformed. */
 export function parseRecord(text) {
@@ -141,7 +143,8 @@ export function parseRecord(text) {
 		return null
 	}
 	const ok = typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.name === 'string' && NAME_RULE.test(value.name) && typeof value.account === 'string' && value.account !== ''
-		&& typeof value.holdsKeys === 'boolean' && typeof value.done === 'boolean' && (value.url === null || typeof value.url === 'string')
+		&& typeof value.holdsKeys === 'boolean' && typeof value.done === 'boolean' && typeof value.known === 'boolean' && typeof value.id === 'string' && /^[0-9a-f]{16}$/.test(value.id)
+		&& (value.label === null ? value.url === null : typeof value.label === 'string' && /^[a-z0-9-]+$/.test(value.label) && (value.url === null || value.url === `https://${value.name}.${value.label}.workers.dev`))
 		&& typeof value.vars === 'object' && value.vars !== null && Object.values(SETTINGS).every((setting) => typeof value.vars[setting.var] === 'string' && setting.check(value.vars[setting.var]))
 	return ok ? value : null
 }
@@ -308,6 +311,20 @@ function dryRun(args, deps, say) {
 	return 0
 }
 
+/**
+ * A Worker exists under the name of a record whose deploy is not known to have landed: the last one failed or was cut. It is this install's only
+ * when one of its versions carries this install's tag; otherwise someone else may have made it since, so nothing is deployed to it.
+ */
+async function claimOrStop(run, name, record, state, say) {
+	const listed = await run(['versions', 'list', '--name', name, '--json'])
+	let tags = null
+	try {
+		tags = JSON.parse(listed.stdout).map((version) => version.annotations?.['workers/tag'])
+	} catch {}
+	if (listed.code === 0 && tags?.includes(tagOf(record.id))) return say(`  It carries this install's tag (${tagOf(record.id)}): the last deploy reached it.`)
+	throw stop(`A Worker named "${name}" exists, and no deploy of this checkout is known to have reached it: the last one did not finish, and ${tags ? `none of its recent versions carries this install's tag (${tagOf(record.id)})` : 'its versions could not be read'}. Either that deploy landed without saying so, or someone else made a Worker of this name since. Nothing was deployed. Look at "${name}" in the Cloudflare dashboard (Workers & Pages, its Deployments): if it is not yours, move ${state} away and run with --name and another name; if it is, adopt it.`, { args: ['--adopt', '--name', name], terminal: true, first: `move ${state} away` })
+}
+
 /** What this run does, from what Cloudflare and `.install/` hold and the flags. A Worker that exists and is not owned is never deployed to. */
 function decide({ name, exists, record, kept, pending, update, rotate, adopt, changed, argv }) {
 	const without = (flag) => argv.filter((arg) => arg !== flag)
@@ -359,7 +376,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	name ??= configName(deps.root)
 	if (!NAME_RULE.test(name)) throw stop('The Worker name must be lowercase letters, digits and hyphens, at most 63 characters, not starting or ending with a hyphen.', { args: argv.filter((arg, i) => arg !== '--name' && argv[i - 1] !== '--name') })
 	const urlArg = args.url === undefined ? null : httpsOrigin(args.url)
-	if (args.url !== undefined && urlArg === null) throw stop('--url must be an https address with a plain host name and nothing after it, such as https://<name>.<your-subdomain>.workers.dev', { args: argv.filter((arg, i) => arg !== '--url' && argv[i - 1] !== '--url') })
+	if (args.url !== undefined && urlArg === null) throw stop(`--url must be an https address with a plain host name and nothing after it, such as https://${name}.YOUR-SUBDOMAIN.workers.dev with your workers.dev subdomain in place of YOUR-SUBDOMAIN`, { args: argv.filter((arg, i) => arg !== '--url' && argv[i - 1] !== '--url') })
 	for (const [flag, setting] of Object.entries(SETTINGS)) if (args[flag] !== undefined && !setting.check(args[flag])) throw stop(`--${flag} must be ${setting.rule}.`, { args: argv.filter((arg, i) => arg !== `--${flag}` && argv[i - 1] !== `--${flag}`) })
 	if (record && record.name !== name) throw stop(`This checkout owns "${record.name}", and one checkout holds one install. Use another clone for "${name}", or continue with "${record.name}".`, { args: argv.filter((arg, i) => arg !== '--name' && argv[i - 1] !== '--name') })
 
@@ -386,8 +403,11 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	const probe = await run(['deployments', 'list', '--name', name, '--json'])
 	const exists = probe.code === 0
 	if (!exists && !FREE.test(probe.stdout + probe.stderr)) throw stop(`Could not tell whether a Worker named "${name}" exists, so nothing was deployed:\n${tail(probe.stdout + probe.stderr)}`, { ...retry, first: 'check your network and that `npx wrangler whoami` works with this account' })
+	if (exists && record && !record.known) await claimOrStop(run, name, record, home.state, say)
 	const vars = { ...defaults, ...record?.vars }
 	for (const [flag, setting] of Object.entries(SETTINGS)) if (args[flag] !== undefined) vars[setting.var] = args[flag]
+	const id = record?.id ?? randomBytes(8).toString('hex')
+	const save = (fields) => home.saveRecord({ name, account, vars, id, label: record?.label ?? null, url: record?.url ?? null, ...fields })
 	const changed = record ? Object.keys(vars).filter((key) => record.vars[key] !== vars[key]) : []
 	const plan = decide({ name, exists, record, kept: kept !== null, pending: pending !== null, update: args.update === true, rotate: args.rotate === true, adopt: args.adopt === true, changed: changed.length > 0, argv })
 	if (plan.refuse) throw stop(plan.refuse, plan.next)
@@ -408,7 +428,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	}
 	if (plan.adopt) {
 		home.setAside(say)
-		home.saveRecord({ name, account, vars, holdsKeys: false, done: true, url: null })
+		save({ holdsKeys: false, done: true, known: true, label: null, url: null })
 		say(`\nAdopted "${name}". Run \`npm run setup -- --update\` to deploy this checkout's code to it (its secrets are kept), or \`npm run setup -- --rotate\` at a terminal to set a pair this checkout holds.`)
 		return 0
 	}
@@ -439,8 +459,8 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	if (!plan.deploy) step(4, 'Deploy (already done: skipped)')
 	else {
 		step(4, `Deploying "${name}" to ${where} with ${shownVars(vars)}`)
-		home.saveRecord({ name, account, vars, holdsKeys, done: false, url: record?.url ?? null }) // before the deploy: a deploy Cloudflare took but wrangler reported as failed is still this checkout's
-		const deployWith = (strict) => run(['deploy', '--name', name, ...Object.entries(vars).flatMap(([key, value]) => ['--var', `${key}:${value}`]), ...(file ? ['--secrets-file', file] : []), ...(strict ? ['--strict'] : [])])
+		save({ holdsKeys, done: false, known: exists }) // before the deploy, so a deploy Cloudflare took but wrangler reported as failed is still this checkout's; on a free name it is not known to have landed until wrangler says so or its tag is seen
+		const deployWith = (strict) => run(['deploy', '--name', name, '--tag', tagOf(id), ...Object.entries(vars).flatMap(([key, value]) => ['--var', `${key}:${value}`]), ...(file ? ['--secrets-file', file] : []), ...(strict ? ['--strict'] : [])])
 		let deploy = await deployWith(true)
 		output = deploy.stdout + deploy.stderr
 		if (deploy.code !== 0 && STRICT_STOP.test(output)) {
@@ -456,11 +476,9 @@ async function installLocked(argv, args, deps, home, say, remember) {
 			if (/required secrets have not been set/i.test(output)) throw stop(`wrangler deploy failed:\n${tail(output)}\nThe Worker holds none of the required secrets.`, { args: ['--rotate'], terminal: !holdsKeys })
 			throw stop(`wrangler deploy failed:\n${tail(output)}\nThe next run deploys again${file ? ' with the same secrets' : ''}, whether or not Cloudflare took this one.`, plan.person ? { args: argv, terminal: true } : retry)
 		}
-		if (file === home.pending) {
-			holdsKeys = true // the deploy took the pair: the Worker holds it now
-			home.saveRecord({ name, account, vars, holdsKeys, done: false, url: record?.url ?? null })
-			home.promote()
-		}
+		if (file === home.pending) holdsKeys = true // the deploy took the pair: the Worker holds it now
+		save({ holdsKeys, done: false, known: true })
+		if (file === home.pending) home.promote()
 		say('  Deployed.')
 	}
 
@@ -468,15 +486,19 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	const printed = plan.deploy ? printedOrigin(name, output) : null
 	const keysTo = plan.deploy ? printed : record.done ? workerOrigin(name, record.url) : null
 	const origin = keysTo ?? urlArg
-	if (!origin) throw stop(`No address is known: ${plan.deploy ? 'wrangler\'s output named no workers.dev address' : '.install/install.json holds none'}. The keys are not sent to an address given by hand; the public checks can run there.`, { args: [...argv.filter((arg, i) => arg !== '--url' && argv[i - 1] !== '--url'), '--url', `https://${name}.<your-subdomain>.workers.dev`] })
+	const withUrl = [...argv.filter((arg, i) => arg !== '--url' && argv[i - 1] !== '--url'), '--url', `https://${name}.YOUR-SUBDOMAIN.workers.dev`]
+	const findSubdomain = 'find your workers.dev subdomain in the Cloudflare dashboard (Workers & Pages, "Your subdomain") and put it in place of YOUR-SUBDOMAIN'
+	if (!origin) throw stop(`No address is known: ${plan.deploy ? 'wrangler\'s output named no workers.dev address' : '.install/install.json holds none'}. The keys are not sent to an address given by hand; the public checks can run there.`, { args: withUrl, first: findSubdomain })
+	if (origin === urlArg && urlArg.includes('.your-subdomain.')) throw stop('--url still holds the placeholder YOUR-SUBDOMAIN.', { args: withUrl, first: findSubdomain })
 	if (urlArg && keysTo && urlArg !== keysTo) say(`  --url is used only when no address is known; checking ${keysTo}.`)
 	const keptNow = home.read(home.secrets)
 	const pair = holdsKeys && keptNow !== null ? validSecrets(parseEnvFile(keptNow), home.secrets, retry) : null
 	step(5, `Waiting for ${origin} to answer`)
-	const problems = await verify(deps, origin, keysTo ? pair : null, say)
-	if (problems.length > 0) throw stop(`The deployment did not pass:\n  ${problems.join('\n  ')}${!plan.deploy && pair && keysTo ? '\nIf the keys keep failing, the Worker holds other secrets: --rotate sets a pair this checkout holds.' : ''}`, plan.person ? { args: argv, terminal: true } : retry)
+	const result = await verify(deps, origin, keysTo ? pair : null, { digest: localDigest(deps.root), deployed: plan.deploy }, say)
+	const otherKeys = !plan.deploy && result.keys // the Worker answers as this checkout's build, and does not take the pair this checkout holds
+	if (result.problems.length > 0) throw stop(`The deployment did not pass:\n  ${result.problems.join('\n  ')}${otherKeys ? '\nThe Worker answers as this service and does not take the keys this checkout holds: someone set other secrets on it. Running the same command again changes nothing. --rotate sets a new pair: it signs everyone out of /ui, and the agent key you gave out stops working until you give the new one.' : ''}`, otherKeys ? { args: [...argv.filter((arg) => arg !== '--rotate'), '--rotate'] } : plan.person ? { args: argv, terminal: true } : retry)
 	if (pair) home.write(home.agentKey, `${pair.AGENT_TOKEN}\n`) // the file `wa login --token-file` reads
-	home.saveRecord({ name, account, vars, holdsKeys, done: true, url: printed ?? workerOrigin(name, record?.url) })
+	save({ holdsKeys, done: true, known: true, ...(printed ? { label: labelOf(name, printed), url: printed } : {}) })
 
 	// 6. Done
 	step(6, 'Done')
@@ -485,6 +507,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	say(pair ? '  The page password is API_TOKEN in .install/secrets.env. Never paste it into a chat.' : `  This checkout does not hold the page password: it is the API_TOKEN the Worker had before. Run \`npm run setup -- --rotate\`${holdsKeys ? '' : ' in your own terminal'} to set a pair this checkout holds.`)
 	say(`  Give an agent:    ${origin}/llms.txt`)
 	if (pair) say('  Its key is the one line of .install/agent-token: give the agent that file, or its content through the agent\'s secret setting. Never paste it into a chat.')
+	if (pair && keysTo && result.otherBuild) say('  The keys were not checked: the Worker serves another build of wa.mjs than this checkout holds (normal after a git pull, before an update). `npm run setup -- --update` deploys this checkout\'s code and checks them.')
 	if (pair && !keysTo) say(`  The keys were not checked: no deploy of this checkout printed this address, and a key goes only to such an address. Check them with the CLI: \`node wa.mjs login --url ${origin} --token-file .install/agent-token\`, then \`node wa.mjs account status\`.`)
 	if (!pair) say('  The keys were not checked: this checkout does not hold them. Only /ui, /llms.txt and /wa.mjs were checked.')
 	say(vars.SERVICE_MODE === 'read-send'
@@ -493,21 +516,25 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	return 0
 }
 
+/** The digest of the wa.mjs this checkout last built (wrangler.jsonc's build.command writes it on every deploy), or null. */
+const localDigest = (root) => /export const CLI_SHA256 = "([0-9a-f]{64})"/.exec(existsSync(join(root, 'src', 'gen', 'cli-bundle.ts')) ? readFileSync(join(root, 'src', 'gen', 'cli-bundle.ts'), 'utf8') : '')?.[1] ?? null
+
 /** Polls until every check passes or the time is up. A deploy is answered by the old and the new version side by side for about a minute (AGENTS.md), so a failing check is retried. */
-async function verify(deps, origin, secrets, say) {
+async function verify(deps, origin, secrets, build, say) {
 	const until = deps.now() + VERIFY_MS
-	let problems = []
+	let result
 	for (;;) {
-		problems = await checks(deps, origin, secrets)
-		if (problems.length === 0) break
+		result = await checks(deps, origin, secrets, build)
+		if (result.problems.length === 0) break
 		if (deps.now() + VERIFY_EVERY_MS > until) break
 		await deps.sleep(VERIFY_EVERY_MS)
 	}
-	say(problems.length > 0 ? '  Not yet.' : secrets ? '  /ui, /llms.txt, /wa.mjs (with its sha256), /v1/version with each key and /status with the agent key all answer as they should.' : '  /ui, /llms.txt and /wa.mjs (with its sha256) answer as they should.')
-	return problems
+	say(result.problems.length > 0 ? '  Not yet.' : result.keys ? '  /ui, /llms.txt, /wa.mjs (this checkout\'s build), /v1/version with each key and /status with the agent key all answer as they should.' : '  /ui, /llms.txt and /wa.mjs answer as they should.')
+	return result
 }
 
-async function checks(deps, origin, secrets) {
+/** `{ problems, keys, otherBuild }`: `keys` when the keys were sent (and `problems` then are theirs), `otherBuild` when the Worker serves a wa.mjs this checkout did not build, so no key was sent. */
+async function checks(deps, origin, secrets, build) {
 	const problems = []
 	const get = async (path, token) => {
 		try {
@@ -523,9 +550,14 @@ async function checks(deps, origin, secrets) {
 	if (llms.status !== 200) problems.push(`/llms.txt answered ${llms.status}`)
 	if (cli.status !== 200) problems.push(`/wa.mjs answered ${cli.status}`)
 	if (ui.status !== 200) problems.push(`/ui answered ${ui.status}`)
-	const published = /([0-9a-f]{64})  wa\.mjs/.exec(llms.text)?.[1]
-	if (llms.status === 200 && cli.status === 200 && published !== createHash('sha256').update(cli.text).digest('hex')) problems.push('/wa.mjs does not match the sha256 that /llms.txt names')
-	if (problems.length > 0 || !secrets) return problems // no key leaves before the address answers as this service
+	const served = createHash('sha256').update(cli.text).digest('hex')
+	if (llms.status === 200 && cli.status === 200 && /([0-9a-f]{64})  wa\.mjs/.exec(llms.text)?.[1] !== served) problems.push('/wa.mjs does not match the sha256 that /llms.txt names')
+	if (problems.length > 0) return { problems, keys: false, otherBuild: false }
+	if (served !== build.digest) { // the same host's own digest proves nothing; this checkout's build does
+		if (build.deployed) return { problems: ['/wa.mjs is not the build this run deployed (its sha256 differs from src/gen/cli-bundle.ts)'], keys: false, otherBuild: false }
+		return { problems: [], keys: false, otherBuild: true }
+	}
+	if (!secrets) return { problems, keys: false, otherBuild: false } // no key leaves before the address answers as this checkout's build
 	for (const [label, token] of [['the page password', secrets.API_TOKEN], ['the agent key', secrets.AGENT_TOKEN]]) {
 		const res = await get('/v1/version', token)
 		let mode
@@ -538,7 +570,7 @@ async function checks(deps, origin, secrets) {
 	if (status.status !== 200) problems.push(`/status with the agent key answered ${status.status} (want 200)`)
 	const asApi = await get('/v1/accounts/default/status', secrets.API_TOKEN)
 	if (asApi.status !== 401) problems.push(`/status with the page password answered ${asApi.status} (want 401: it must not be an API key)`)
-	return problems
+	return { problems, keys: true, otherBuild: false }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2), { ask: terminalAsk(process.stdin, process.stdout) })
