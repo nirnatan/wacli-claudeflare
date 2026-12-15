@@ -14,7 +14,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 - A Cloudflare account on the Free plan, and a `workers.dev` subdomain registered on it (Cloudflare dashboard, Workers & Pages, "Your subdomain").
 - Node 22 or later, and `git`.
 - A phone with WhatsApp.
-- A terminal, or an AI agent you trust with your Cloudflare login. An agent runs the setup with `--yes`, which installs on a free name or deploys to the Worker this checkout owns, and prints the account and the Worker name before it deploys. Adopting a Worker and rotating the secrets of an adopted one need you, at a terminal: `--yes` does not do them. The setup hides from wrangler that an agent runs it, because wrangler otherwise registers a `workers.dev` subdomain on its own, named after the folder; without a subdomain the deploy stops and says where to register one.
+- A terminal, or an AI agent you trust with your Cloudflare login. An agent runs the setup with `--yes`, which installs on a free name or deploys to the Worker this checkout owns, and prints the account and the Worker name before it deploys. Adopting a Worker, rotating the secrets of an adopted one, and replacing changes someone made to your Worker outside this checkout take you typing the Worker's name in your own terminal. Typing the name is a confirmation, not proof that a person typed it: an agent can drive a terminal. So the setup refuses those steps under `--yes`, without a terminal, and wherever CI or one of wrangler's own signs of an AI agent is set (`CLAUDECODE`, `CODEX_THREAD_ID` and the others wrangler checks). An agent it does not recognise is not stopped by this. The setup hides from wrangler that an agent runs it, because wrangler otherwise registers a `workers.dev` subdomain on its own, named after the folder; without a subdomain the deploy stops and says where to register one.
 
 macOS and Linux are the tested systems. Windows is untested.
 
@@ -39,13 +39,13 @@ Options go after `--`, for example `npm run setup -- --name my-whatsapp --interv
 | `--interval` | Minutes between syncs, 1 to 1440 (default 15). |
 | `--budget` | Rows a day the sync may write, 2001 to 100000 (default 70000; Cloudflare allows 100,000 for the whole account). |
 | `--update` | Deploy the current code to the Worker this checkout owns, keeping its secrets. |
-| `--rotate` | Make two new secrets and set them. For an adopted Worker it asks you to type the name, each time until one rotate completes. |
-| `--adopt` | Record an existing Worker as this checkout's, deploying nothing (see "Adopt"). Needs you at a terminal. |
+| `--rotate` | Make two new secrets and set them. For an adopted Worker it asks you to type the name in your own terminal, each time until one rotate completes. |
+| `--adopt` | Record an existing Worker as this checkout's, deploying nothing (see "Adopt"). You type its name in your own terminal; refused where an agent or CI shows. |
 | `--url` | Where to run the public checks when no address is known. The keys are never sent there. |
 | `--yes` | Confirm without asking. Required when there is no terminal. |
 | `--dry-run` | Print what it would do and reach nothing. |
 
-Your choices are saved in `.install/` (ignored by git). `.install/install.json` is what makes a Worker this checkout's: the setup deploys only to a free name or to the Worker that file names, on the account it names. They are not in `wrangler.jsonc`, so a later `git pull` never conflicts. Every deploy prints the three settings it sends, and a run that would change one asks first. One checkout holds one install: for a second Worker, use a second clone.
+Your choices are saved in `.install/` (ignored by git). `.install/install.json` is what makes a Worker this checkout's: the setup deploys only to a free name or to the Worker that file names, on the account it names. Every wrangler call after the login check is told that account, and a `wrangler.jsonc` whose `account_id` names another account is refused. Every deploy carries this install's tag (`setup-<id>`), so a deploy that failed but landed can be told from a Worker someone else made under the same name. They are not in `wrangler.jsonc`, so a later `git pull` never conflicts. Every deploy prints the three settings it sends, and a run that would change one asks first. One checkout holds one install: for a second Worker, use a second clone.
 
 ## Pair your phone
 
@@ -89,15 +89,20 @@ If you installed from another clone, or lost `.install/`, this checkout does not
 npm run setup -- --adopt --name <name>
 ```
 
-It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `npm run setup -- --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
+It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. It is refused under `--yes`, without a terminal, and where CI or an agent's variable is set: run it yourself, outside the agent. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `npm run setup -- --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
 
 ## What the setup never does
 
-- Deploy to a Worker that exists and that `.install/install.json` does not name. No flag does it.
+Unless you edit the files in `.install/` by hand:
+
+- Deploy to a Worker that exists and that `.install/install.json` does not name, or one it names whose first deploy is not known to have landed there (wrangler said so, or the Worker carries this install's tag). No flag does it.
 - Send a secrets file to a Worker this checkout did not create, unless you typed its name for a `--rotate`.
-- Send a key anywhere but the Worker's own `https://<name>.<subdomain>.workers.dev` address, and only after `/ui`, `/llms.txt` and `/wa.mjs` answered there. A custom domain is not supported. Redirects are not followed.
+- Overwrite changes made to your Worker in the dashboard, through the API, or with a secret one of the settings would replace, unless you typed its name to replace them: wrangler runs with `--strict`.
+- Send a key anywhere but the Worker's own `https://<name>.<subdomain>.workers.dev` address, and only after `/ui` and `/llms.txt` answered there and `/wa.mjs` was this checkout's own build. A custom domain is not supported. Redirects are not followed.
 - Print a secret, put one on a command line, or give wrangler one in its environment.
 - Delete a secrets file, or write anything under `--dry-run`.
+
+What remains: if a Worker this checkout installed is deleted and someone on your account makes a new one under the same name, the next `--update` deploys over it (and a `--rotate` replaces its secrets), because nothing tells the two apart once a deploy has landed. And wrangler still answers yes on its own when a Worker's last deployment was split across versions (a gradual deployment); `--strict` does not cover that question.
 
 ## Remove
 
