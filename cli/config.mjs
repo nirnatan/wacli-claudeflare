@@ -129,15 +129,14 @@ export function writeConfig({ env, platform }, { url, account, token }) {
     if (uid !== process.getuid() || (mode & 0o022) !== 0) throw config(`${directory} must be yours and writable by you alone: run chmod 700 on it`)
   }
   const temporary = join(directory, `.config.${randomBytes(12).toString('hex')}.tmp`)
-  let created = false
   try {
     writeFileSync(temporary, `${JSON.stringify({ url, account, token }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-    created = true
     chmodSync(temporary, 0o600)
     renameSync(temporary, path)
   } catch (error) {
-    if (created) rmSync(temporary, { force: true })
     throw unwritable(path, error)
+  } finally {
+    rmSync(temporary, { force: true }) // a write that failed after the open leaves a partial file; after the rename there is none
   }
   return path
 }

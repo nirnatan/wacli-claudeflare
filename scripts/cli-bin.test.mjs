@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { accessSync, constants, mkdtempSync, readFileSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -65,4 +65,16 @@ test('a reader that has gone away is not an error: no stack trace, nothing on st
   child.stderr.on('data', (chunk) => { stderr += chunk })
   await once(child, 'close')
   assert.equal(stderr, '')
+})
+
+test('a login whose write fails after the temporary file was created leaves no file behind', { skip: process.platform === 'win32' }, async () => {
+  const environment = env({})
+  const child = spawn('/bin/sh', ['-c', 'ulimit -f 0; exec "$0" "$@"', process.execPath, BIN, 'login', '--url', 'https://example.test', '--token-stdin'], { env: environment, stdio: ['pipe', 'pipe', 'pipe'] }) // no byte may be written to a file: the open succeeds and the write fails
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  child.stdin.end(TOKEN)
+  const [code] = await once(child, 'close')
+  assert.equal(code, 2)
+  assert.match(JSON.parse(stderr).error.message, /could not be written \(EFBIG\)$/)
+  assert.deepEqual(readdirSync(join(environment.XDG_CONFIG_HOME, 'wa-cli')), [])
 })
