@@ -140,6 +140,13 @@ describe('GET /chats/:chat', () => {
 		})
 	})
 
+	it('says members=true of a chat with no group details is still no group, and refuses a members that is not true or false', async () => {
+		expect((await json(await get(ACCOUNT, `/chats/${k.ann}?members=true`))).item.group).toBeNull()
+		const res = await get(ACCOUNT, `/chats/${k.group}?members=maybe`)
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'members must be true or false'))
+	})
+
 	it('returns a one-to-one chat with no group', async () => {
 		expect(await json(await get(ACCOUNT, `/chats/${k.ann}`))).toEqual({ item: { ...ann(), altJid: ANN, group: null }, syncedAt: iso(SYNCED_AT) })
 	})
