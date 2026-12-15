@@ -1,0 +1,95 @@
+import spec from '../cli/spec.json'
+
+interface SpecCommand {
+	readonly name: string
+	readonly description: string
+}
+
+const summaryOf = (description: string): string => {
+	const sentence = description.split('. ')[0]!.replace(/\.$/, '')
+	return sentence.length <= 100 ? sentence : `${sentence.slice(0, sentence.lastIndexOf(' ', 100))}...`
+}
+
+/**
+ * The document for an agent given only this deployment's address (https://llmstxt.org). Public: it carries the origin of the request, the
+ * CLI's build id and digest and what the spec holds, and nothing about this deployment's state, secrets or accounts.
+ */
+export function llmsText(origin: string, build: string, sha256: string): string {
+	const commands = (spec.commands as readonly SpecCommand[]).map((command) => `- \`wa ${command.name}\`: ${summaryOf(command.description)}.`)
+	return `# wacli-claudeflare
+
+> A WhatsApp service on Cloudflare Workers. It keeps a copy of the owner's WhatsApp chats and messages and answers read queries over REST, a command-line client (\`wa\`) and MCP. With any key you can read and sync. You cannot pair, unlink or send.
+
+Address of this service: ${origin}
+
+You work beside its owner. Do the steps in order. Where it says "ask the owner", stop and ask.
+
+## 1. Connect the WhatsApp account (the owner does this)
+
+- Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \`API_TOKEN\`), and pair by QR code or pairing code.
+- Never ask for that password in the chat, and never type it anywhere. If the owner offers it, decline and send them to the page.
+- Pairing, cancelling and unlinking exist only on those pages.
+- The owner can pair while you do steps 2 and 3. Once you hold the key, run \`node wa.mjs account status\`. \`whatsapp\` reads \`linked\` when it worked. If it does not, \`ownerAction\` says what to tell the owner.
+
+## 2. Get your key (the owner does this once)
+
+- Your key is the Worker secret \`AGENT_TOKEN\`: a separate secret that carries \`read\` and \`sync\` only. It must be at least 32 characters and differ from the page password.
+- Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \`AGENT_TOKEN\` first.
+- Setting it changes the deployment: from then on the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
+- To set it, the owner runs this in the folder of their deployment. The value goes into a file and to Cloudflare, not into the chat or the shell history:
+\`\`\`
+openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token
+npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token
+\`\`\`
+- If \`wrangler secret put\` is refused because the latest version is not deployed, stop and tell the owner. Never take wrangler's offer to deploy the latest version first, and never use \`wrangler versions secret put\`: both start from the newest uploaded version, which may be code that was never released.
+- Never print the token, put it in a command line, or paste it into a message.
+- If you cannot read the owner's files (you run in a sandbox or in the cloud), the owner gives you the key through your host's own secret or environment setting, as \`WA_TOKEN\`, with \`WA_URL\` set to \`${origin}\`. Never ask for it in the conversation. If your host has no such setting, tell the owner and stop.
+
+## 3. Download and configure the CLI
+
+\`wa\` is one file that needs Node 22 or later and nothing else. This deployment serves its own copy, build ${build}:
+
+\`\`\`
+curl -fsSL ${origin}/wa.mjs -o wa.mjs
+echo "${sha256}  wa.mjs" | shasum -a 256 -c
+node wa.mjs login --url ${origin} --token-file ~/wa-agent-token && rm ~/wa-agent-token
+node wa.mjs account status
+\`\`\`
+
+- The second line must print \`wa.mjs: OK\` (where \`shasum\` is missing, use \`sha256sum -c\`). The digest comes from the same build as this page, so it proves the download is whole and is the build named here, not that the service is honest.
+- \`login\` copies the token into \`wa\`'s configuration file, readable by you alone, so the token file is deleted once it succeeds.
+- In this document \`wa\` means \`node wa.mjs\`. Until the account is linked, \`sync\` fails with \`conflict\` (exit 1) and reads are empty: tell the owner, there is nothing to fix.
+- Without a file, \`wa\` reads \`WA_URL\` and \`WA_TOKEN\` from the environment (no \`login\` needed), or takes the token on a pipe: \`... | node wa.mjs login --url ${origin} --token-stdin\`. The token is never a flag.
+- \`node wa.mjs --help\` lists everything. \`node wa.mjs <command> --help\` gives one command's flags and route. Do not guess flags.
+- If \`wa\` prints a \`cli_stale\` notice on stderr, download \`${origin}/wa.mjs\` again.
+- Every command prints one JSON document on stdout. A failure is a JSON error on stderr and a non-zero exit: 2 usage or configuration, 3 the key was refused, 4 not found, 5 a parameter was refused, 6 the day's allowance is used, 7 no usable answer, 8 the service failed.
+
+Commands:
+
+${commands.join('\n')}
+- \`wa login\`, \`wa config\`: write and show the configuration (never the token).
+
+Pipelines (print fields you choose, with \`jq -c\`, so other people's text is not turned back into raw control characters):
+
+\`\`\`
+node wa.mjs chats list --unread --limit 50 | jq -c '.items[] | {id, name, unreadCount}'
+node wa.mjs messages list --chat <chat id> --limit 20 | jq -c '.items[] | {time, from: .from.name, text}'
+node wa.mjs sync > /dev/null && node wa.mjs messages since --since "$(date -u +%Y-%m-%dT00:00:00Z)" --incoming | jq '.items | length'
+\`\`\`
+
+## MCP, as an alternative
+
+Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \`Authorization: Bearer <AGENT_TOKEN>\`. The tools are the commands above with underscores (\`chats_list\`).
+
+## Rules
+
+- ${spec.instructions}
+- A result is as fresh as its \`syncedAt\`. \`sync\` brings in what arrived since; it also tells senders their messages were delivered, so do not run it in a loop.
+- Ids and cursors are opaque, and an id can be reused after a deletion. Take them from a result you just read.
+- You cannot send. If asked to, tell the owner it is not possible with this key.
+
+## Optional
+
+- ${origin}/llms.txt is this page. ${origin}/wa.mjs is the CLI.
+`
+}

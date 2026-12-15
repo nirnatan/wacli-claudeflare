@@ -34,7 +34,7 @@ interface Context {
 	readonly now: number
 }
 
-interface Route {
+export interface Route {
 	readonly method: 'GET' | 'POST'
 	readonly pattern: RegExp
 	readonly access: 'public' | 'session'
@@ -78,7 +78,7 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
 
-const ROUTES: Route[] = [
+export const UI_ROUTES: readonly Route[] = [
 	{
 		method: 'GET',
 		pattern: /^\/ui$/,
@@ -152,7 +152,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 		return reply(500, noticePage({ title: 'Server misconfigured', text: 'This deploy is misconfigured, so the pages are closed. Its owner can read why from GET /v1/version with the API token.', signedIn: false })) // a visitor is not told which secret is wrong
 	}
 	const url = new URL(request.url)
-	const route = ROUTES.find(({ method, pattern }) => method === request.method && pattern.test(url.pathname))
+	const route = UI_ROUTES.find(({ method, pattern }) => method === request.method && pattern.test(url.pathname))
 	if (!route) return reply(404, noticePage({ title: 'Not found', text: 'There is no such page.', signedIn: false }))
 	const posting = request.method === 'POST'
 	if (posting && !sameOrigin(request, url.origin)) return reply(403, noticePage({ title: 'Forbidden', text: 'This request did not come from this site.', signedIn: false }))

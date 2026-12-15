@@ -44,10 +44,13 @@ export default defineConfig({
 				test: {
 					name: 'unit-gateway',
 					include: ['test/**/*.test.ts'],
-					exclude: ['test/ws-shim.test.ts', 'test/handshake.test.ts'],
+					exclude: ['test/ws-shim.test.ts', 'test/handshake.test.ts', 'test/cli/**'],
 					setupFiles: ['./test/production-limits.ts'],
 					testTimeout: 30_000, // the first request cold-starts the Worker
 				},
+			},
+			{
+				test: { name: 'unit-cli', include: ['test/cli/**/*.test.ts'], environment: 'node' }, // reads the registry in Node to check the CLI's checked-in spec
 			},
 			{
 				plugins: [workers()],
