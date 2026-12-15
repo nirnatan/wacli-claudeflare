@@ -107,6 +107,13 @@ describe('the endpoint', () => {
 		expect(response.status).toBe(405)
 	})
 
+	it('wants what the revisions say a client sends: an Accept of both types, and JSON as the content type', async () => {
+		const json = { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-11-25' }
+		const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+		expect((await bare({ method: 'POST', body, headers: { ...json, Accept: 'application/json' } })).status).toBe(406)
+		expect((await bare({ method: 'POST', body, headers: { 'MCP-Protocol-Version': '2025-11-25', Accept: 'application/json, text/event-stream' } })).status).toBe(415)
+	})
+
 	it('answers a body that is not JSON with a JSON-RPC parse error', async () => {
 		const reply = await send('tools/list', {}, { rawBody: '{ not json', era: 'legacy' })
 		expect(reply.status).toBe(400)
