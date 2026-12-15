@@ -114,6 +114,7 @@ describe('what a failure looks like to a model', () => {
 		['a malformed message id', 'messages_get', { message: 'msg_SECRET' }, 'not_found', 'there is no such message'],
 		['a limit out of range', 'chats_list', { limit: 500 }, 'params', 'limit must be a whole number from 1 to 200'],
 		['a missing parameter', 'chats_get', {}, 'params', 'chat is required'],
+		['null for an optional argument', 'chats_list', { limit: null }, 'params', 'limit must be a whole number from 1 to 200'], // accepted as absent only once a real client sends it
 		['a time that does not exist', 'messages_since', { since: '2026-02-30T00:00:00Z' }, 'params', 'since must be a date and a time that exist'],
 		['a time that is not ISO', 'messages_since', { since: 'yesterday' }, 'params', 'since must be an ISO 8601 time in UTC ending in Z'], // one rule, not the existence check beside it
 		['a foreign cursor', 'contacts_list', { cursor: 'SECRETCURSOR' }, 'not_found', 'there is no such page: the cursor was not made by this list'],
