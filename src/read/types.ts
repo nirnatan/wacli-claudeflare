@@ -11,14 +11,15 @@ import type { SyncErrorCode, SyncOutcome } from '../wa/sync-state'
 export type IsoTime = string
 
 /**
- * Someone in a conversation. In a message view a field the store does not know is left out, never null: `{ me: true }` is the account's
- * owner, whose JID and name the store does not keep, and `{ me: false }` is a sender the store cannot name.
+ * Someone in a conversation. In a message view a field the store does not know is left out, never null or false: `{ me: true }` is the
+ * account's owner, whose JID and name the store does not keep, and `{}` is a sender the store cannot name.
  */
-export interface Person {
-	jid?: string
-	name?: string // the saved name, else the verified business name, else the name the person gave WhatsApp, across both forms of the person
-	me: boolean
-}
+export type Person =
+	| { me: true }
+	| {
+			jid?: string
+			name?: string // the saved name, else the verified business name, else the name the person gave WhatsApp, across both forms of the person
+	  }
 
 export interface ChatView {
 	id: string // chat_<n>

@@ -45,7 +45,7 @@ describe('GET /messages', () => {
 		const since = await inbox(ACCOUNT, `since=${iso(T)}&limit=200`)
 		for (const item of listed.items) expect(since.items.find((m: { id: string }) => m.id === item.id)).toEqual({ ...item, chatName: 'Ann Example' })
 		const long = since.items.find((m: { id: string }) => m.id === k.m.long)
-		expect(long).toMatchObject({ isExcerpt: true, from: { name: 'Bob P', me: false } })
+		expect(long).toMatchObject({ isExcerpt: true, from: { name: 'Bob P' } })
 		expect(long.text.length).toBeLessThanOrEqual(TEXT_BOUND + 1)
 		expect(since.items.map((m: { id: string }) => m.id)).toEqual(order(k))
 	})
@@ -127,9 +127,9 @@ describe('GET /messages', () => {
 
 	it('names a sender it knows and leaves out the one it does not, as every list does', async () => {
 		const body = await inbox(ACCOUNT, `since=${iso(T + 12_000)}&limit=2`)
-		expect(body.items.map((m: { from: object }) => m.from)).toEqual([{ jid: BOB, name: 'Bob P', me: false }, { jid: '86420864208642@lid', me: false }])
+		expect(body.items.map((m: { from: object }) => m.from)).toEqual([{ jid: BOB, name: 'Bob P' }, { jid: '86420864208642@lid' }])
 		const ann = (await inbox(ACCOUNT, `since=${iso(T)}&limit=200`)).items.find((m: { id: string }) => m.id === k.m.hello)
-		expect(ann.from).toEqual({ jid: ANN_LID, name: 'Ann Example', me: false })
+		expect(ann.from).toEqual({ jid: ANN_LID, name: 'Ann Example' })
 	})
 
 	it.each([

@@ -78,17 +78,17 @@ describe('the names of chats', () => {
 describe('who sent a message', () => {
 	it('is nobody for an incoming group message that names no sender', async () => {
 		const item = (await json(await get(ACCOUNT, `/messages/${ids.unsigned}`))).item
-		expect(item.from).toEqual({ me: false })
+		expect(item.from).toEqual({})
 		expect(item).not.toHaveProperty('chatName')
 	})
 
 	it('is the newsletter itself for a post in one', async () => {
-		expect((await json(await get(ACCOUNT, `/messages/${ids.newsletterChat}`))).item).toEqual(expect.objectContaining({ from: { jid: NEWSLETTER, me: false } }))
+		expect((await json(await get(ACCOUNT, `/messages/${ids.newsletterChat}`))).item).toEqual(expect.objectContaining({ from: { jid: NEWSLETTER } }))
 	})
 
 	it('is nobody, and the chat has no name, for a message whose chat is gone', async () => {
 		const item = (await json(await get(ACCOUNT, `/messages/${ids.orphan}`))).item
-		expect(item.from).toEqual({ me: false })
+		expect(item.from).toEqual({})
 		expect(item).not.toHaveProperty('chatName')
 	})
 })
@@ -96,7 +96,7 @@ describe('who sent a message', () => {
 describe('media details', () => {
 	it('leaves media out of a list when the store knows only its size, and messages.get gives the size', async () => {
 		const listed = (await json(await get(ACCOUNT, `/chats/chat_${ids.groupE}/messages`))).items.find((m: { id: string }) => m.id === ids.sizeOnly)
-		expect(listed).toEqual({ id: ids.sizeOnly, chat: `chat_${ids.groupE}`, time: new Date(T + 3).toISOString(), from: { jid: PN_C, me: false }, kind: 'sticker' })
+		expect(listed).toEqual({ id: ids.sizeOnly, chat: `chat_${ids.groupE}`, time: new Date(T + 3).toISOString(), from: { jid: PN_C }, kind: 'sticker' })
 		expect((await json(await get(ACCOUNT, `/messages/${ids.sizeOnly}`))).item.media).toEqual({ size: 99 })
 	})
 })

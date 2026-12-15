@@ -60,7 +60,7 @@ const given = <T>(value: T | null): T | undefined => value ?? undefined
 
 const me = (): Person => ({ me: true })
 
-const someone = (jid: string | null, name: string | null): Person => ({ jid: given(jid), name: given(name), me: false })
+const someone = (jid: string | null, name: string | null): Person => ({ jid: given(jid), name: given(name) })
 
 const quoteKey = (chatId: number, waId: string): string => `${chatId}:${waId}`
 
