@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { run } from '../cli/main.mjs'
+import { runCli, startStub, TOKEN } from './cli-stub.mjs'
+
+const REPLY = '{"items":[{"id":"chat_a","name":"Ada"}],"nextCursor":null,"syncedAt":"2026-12-14T09:30:00.000Z"}'
+
+async function call(argv, answer, { env = {}, timeout } = {}) {
+  const stub = await startStub(() => answer)
+  try {
+    const result = await runCli(run, timeout ? [...argv, '--timeout', timeout] : argv, { env: { WA_URL: stub.url, WA_TOKEN: TOKEN, ...env } })
+    return { ...result, requests: stub.requests }
+  } finally {
+    await stub.close()
+  }
+}
+
+const everything = (result) => `${result.stdout}${result.stderr}${JSON.stringify(result.requests?.map((request) => request.body) ?? [])}`
+
+test('prints the service body as it came, once, and nothing on stderr', async () => {
+  const result = await call(['chats', 'list'], { body: REPLY })
+  assert.equal(result.stdout, `${REPLY}\n`)
+  assert.equal(result.stderr, '')
+  assert.equal(result.exit, 0)
+  assert.deepEqual(JSON.parse(result.stdout).items[0].name, 'Ada')
+})
+
+test('sends the bearer, says what it accepts, and never prints the token', async () => {
+  const result = await call(['chats', 'list'], { body: REPLY })
+  const [request] = result.requests
+  assert.equal(request.headers.authorization, `Bearer ${TOKEN}`)
+  assert.equal(request.headers.accept, 'application/json')
+  assert.equal(everything(result).includes(TOKEN), false)
+})
+
+test('accepts a tool name with its underscore', async () => {
+  const result = await call(['chats_list', '--limit', '3'], { body: REPLY })
+  assert.equal(result.requests[0].url, '/v1/accounts/default/chats?limit=3')
+  assert.equal(result.exit, 0)
+})
+
+test('sends a boolean flag as true, and --no- as false, and leaves it out when not given', async () => {
+  assert.equal((await call(['chats', 'list', '--unread'], { body: REPLY })).requests[0].url, '/v1/accounts/default/chats?unread=true')
+  assert.equal((await call(['chats', 'list', '--no-unread'], { body: REPLY })).requests[0].url, '/v1/accounts/default/chats?unread=false')
+  assert.equal((await call(['chats', 'list'], { body: REPLY })).requests[0].url, '/v1/accounts/default/chats')
+})
+
+test('escapes an id in the path and a name in the query, and uses the configured account', async () => {
+  const result = await call(['chats', 'get', '--chat', 'a/b?c'], { body: '{"item":{}}' }, { env: { WA_ACCOUNT: 'work' } })
+  assert.equal(result.requests[0].url, '/v1/accounts/work/chats/a%2Fb%3Fc')
+})
+
+test('sends a number as a number in a body, and text that is not one as text for the service to refuse', async () => {
+  const sent = await call(['chats', 'find', '--name', 'Ada L', '--limit', '5'], { body: '{}' })
+  assert.deepEqual(JSON.parse(sent.requests[0].body), { name: 'Ada L', limit: 5 })
+  assert.equal(sent.requests[0].headers['content-type'], 'application/json')
+  const text = await call(['chats', 'find', '--name', 'Ada', '--limit', 'many'], { body: '{}' })
+  assert.deepEqual(JSON.parse(text.requests[0].body), { name: 'Ada', limit: 'many' })
+})
+
+for (const [status, code, exit] of [[401, 'unauthorized', 3], [403, 'forbidden', 3], [404, 'not_found', 4], [400, 'params', 5], [429, 'budget', 6], [409, 'conflict', 1], [500, 'internal', 8], [502, 'upstream', 8], [504, 'timeout', 8]]) {
+  test(`${status} ${code} is the service's error object on stderr and exit ${exit}`, async () => {
+    const body = JSON.stringify({ error: { code, message: 'the service says so' } })
+    const result = await call(['chats', 'list'], { status, body })
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr, `${body}\n`)
+    assert.equal(result.exit, exit)
+  })
+}
+
+test('adds the Retry-After of a refusal when the body lacks it', async () => {
+  const result = await call(['sync'], { status: 429, headers: { 'Retry-After': '3600' }, body: '{"error":{"code":"budget","message":"used"}}' })
+  assert.deepEqual(JSON.parse(result.stderr), { error: { code: 'budget', message: 'used', retryAfterSeconds: 3600 } })
+  const own = await call(['sync'], { status: 429, headers: { 'Retry-After': '3600' }, body: '{"error":{"code":"budget","message":"used","retryAfterSeconds":60}}' })
+  assert.equal(JSON.parse(own.stderr).error.retryAfterSeconds, 60)
+})
+
+test('a held sync prints its answer on stdout and exits 6; a sync that ran exits 0', async () => {
+  const held = await call(['sync'], { body: '{"outcome":"held","retryAfterMs":90000}' })
+  assert.equal(held.stdout, '{"outcome":"held","retryAfterMs":90000}\n')
+  assert.equal(held.stderr, '')
+  assert.equal(held.exit, 6)
+  assert.equal((await call(['sync'], { body: '{"outcome":"ok"}' })).exit, 0)
+  assert.equal((await call(['account', 'status'], { body: '{"outcome":"held"}' })).exit, 0) // only a sync can be held
+})
+
+test('a 200 that is not JSON is a cli_bad_response, and the page is not printed', async () => {
+  const result = await call(['chats', 'list'], { headers: { 'Content-Type': 'text/html' }, body: '<html>Error 1102 SECRET-PAGE</html>' })
+  assert.equal(result.stdout, '')
+  assert.equal(JSON.parse(result.stderr).error.code, 'cli_bad_response')
+  assert.equal(result.stderr.includes('SECRET-PAGE'), false)
+  assert.equal(result.exit, 7)
+})
+
+test("an error page from Cloudflare is exit 8 for a 5xx and 7 for a 4xx, in the service's shape with a cli_ code", async () => {
+  const page = await call(['chats', 'list'], { status: 503, body: '<html>Error 1102</html>' })
+  assert.equal(JSON.parse(page.stderr).error.code, 'cli_bad_response')
+  assert.equal(page.exit, 8)
+  assert.equal((await call(['chats', 'list'], { status: 403, body: '<html>blocked</html>' })).exit, 7)
+  assert.equal((await call(['chats', 'list'], { status: 500, body: '{"oops":true}' })).exit, 8) // JSON, but not the service's error shape
+})
+
+test('does not follow a redirect with the bearer', async () => {
+  const other = await startStub(() => ({ body: REPLY }))
+  try {
+    const result = await call(['chats', 'list'], { status: 302, headers: { Location: `${other.url}/stolen` }, body: '' })
+    assert.equal(other.requests.length, 0)
+    assert.equal(result.exit, 7)
+  } finally {
+    await other.close()
+  }
+})
+
+test('an unreachable service is cli_network, exit 7, and the message holds no address and no token', async () => {
+  const stub = await startStub(() => ({ body: '{}' }))
+  const url = stub.url
+  await stub.close()
+  const result = await runCli(run, ['chats', 'list'], { env: { WA_URL: url, WA_TOKEN: TOKEN } })
+  assert.equal(JSON.parse(result.stderr).error.code, 'cli_network')
+  assert.equal(result.exit, 7)
+  assert.equal(result.stderr.includes(url), false)
+  assert.equal(result.stderr.includes(TOKEN), false)
+  assert.equal(result.stdout, '')
+})
+
+test('a service that does not answer is cli_timeout, exit 7, after the time given', { timeout: 10_000 }, async () => {
+  const started = Date.now()
+  const result = await call(['chats', 'list'], null, { timeout: '0.3' })
+  assert.equal(JSON.parse(result.stderr).error.code, 'cli_timeout')
+  assert.equal(result.exit, 7)
+  assert.ok(Date.now() - started < 5000)
+})
+
+test('a body that stalls after its headers is cut by the same timeout', { timeout: 10_000 }, async () => {
+  const alive = setInterval(() => {}, 1000) // the timeout's own timer does not keep the loop running; a real socket would
+  const slow = await runCli(run, ['chats', 'list', '--timeout', '0.3'], {
+    env: { WA_URL: 'http://127.0.0.1:9', WA_TOKEN: TOKEN },
+    fetch: async (_url, init) => ({ status: 200, headers: new Headers(), text: () => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason instanceof Error ? init.signal.reason : new Error('aborted')))) }),
+  })
+  clearInterval(alive)
+  assert.equal(JSON.parse(slow.stderr).error.code, 'cli_timeout')
+})
+
+test('usage errors are exit 2 in the same shape, name the flag and never the value', async () => {
+  const cases = [
+    [['chats', 'list', '--bogus', 'x'], /--bogus is not a flag/],
+    [['chats', 'list', '--limit'], /--limit needs a value/],
+    [['chats', 'get'], /--chat is required/],
+    [['chats', 'list', 'extra'], /flags only/],
+    [['nonsense'], /no such command/],
+    [['chats'], /chats needs one of: list, get, lookup, find/],
+    [['chats', 'list', '--timeout', '0'], /--timeout takes a number/],
+    [['chats', 'list', '--timeout', 'soon'], /--timeout takes a number/],
+    [['config', 'extra'], /takes no arguments/],
+  ]
+  for (const [argv, message] of cases) {
+    const result = await call(argv, { body: REPLY })
+    assert.equal(result.exit, 2, argv.join(' '))
+    assert.equal(result.stdout, '')
+    assert.match(JSON.parse(result.stderr).error.message, message)
+    assert.equal(JSON.parse(result.stderr).error.code, 'cli_usage')
+    assert.equal(result.requests.length, 0)
+  }
+})
+
+test('refuses the token as a flag without echoing it', async () => {
+  for (const argv of [['chats', 'list', '--token', 'sekret-value'], ['chats', 'list', '--token=sekret-value']]) {
+    const result = await call(argv, { body: REPLY })
+    assert.equal(result.exit, 2)
+    assert.match(result.stderr, /never a flag/)
+    assert.equal(result.stderr.includes('sekret-value'), false)
+  }
+})
+
+test('never prints the token, whatever happens', async () => {
+  const answers = [{ body: REPLY }, { status: 401, body: '{"error":{"code":"unauthorized","message":"no"}}' }, { status: 502, body: '<html></html>' }, { body: 'not json' }]
+  for (const answer of answers) for (const argv of [['chats', 'list'], ['sync'], ['--help'], ['chats', 'list', '--help'], ['config'], ['chats', 'list', '--bogus']]) {
+    assert.equal(everything(await call(argv, answer)).includes(TOKEN), false, argv.join(' '))
+  }
+})
