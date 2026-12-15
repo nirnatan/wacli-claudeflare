@@ -69,10 +69,12 @@ const ERROR_NAME = /^[A-Za-z]{1,40}$/
  * and one `unexpected` line naming only the error's class: the SDK's own messages quote header values the caller sent.
  */
 export async function handleMcp(factory: () => McpServer, request: Request, body: unknown): Promise<Response> {
-	let failed: string | undefined
-	const handler = createMcpHandler(factory, { legacy: 'stateless', maxSubscriptions: 0, onerror: (error) => (failed ??= ERROR_NAME.test(error.name) ? error.name : 'Error') })
-	const response = await handler.fetch(request, { parsedBody: body })
-	if (response.status >= 500) log(unexpectedLine('mcp', `the MCP handler failed with ${failed ?? 'no error reported'}`)) // the hook also hears refusals (406, 415), which are the caller's and get no line
+	let failed = 'Error'
+	const onerror = (error: Error) => {
+		failed = ERROR_NAME.test(error.name) ? error.name : 'Error' // the SDK reports before it answers 500, so this is the failure's class
+	}
+	const response = await createMcpHandler(factory, { legacy: 'stateless', maxSubscriptions: 0, onerror }).fetch(request, { parsedBody: body })
+	if (response.status >= 500) log(unexpectedLine('mcp', `the MCP handler failed with ${failed}`)) // the hook also hears refusals (406, 415), which are the caller's and get no line
 	return response
 }
 

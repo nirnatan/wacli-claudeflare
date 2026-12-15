@@ -25,7 +25,7 @@ export const withStore = <T>(body: (store: AuthStore, sql: Sql) => T | Promise<T
 
 interface ApiInit {
 	method?: string
-	body?: string
+	body?: string | Uint8Array<ArrayBuffer> // bytes for a body that is not text
 	token?: string | null // null sends no Authorization header
 	env?: Env // serves the request from the gateway with this env instead of the test Worker's
 	headers?: Record<string, string>

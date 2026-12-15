@@ -127,6 +127,12 @@ describe('the endpoint', () => {
 		expect(reply.status).toBe(413)
 	})
 
+	it('answers a body that is not UTF-8 with a JSON-RPC parse error', async () => {
+		const response = await api(MCP_PATH(), { method: 'POST', body: new Uint8Array([0x7b, 0xff, 0x7d]), token: AGENT_TEST_TOKEN, env: SPLIT_ENV, headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' } })
+		expect(response.status).toBe(400)
+		expect(await response.json()).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body must be UTF-8' } })
+	})
+
 	it('refuses a batch before any call in it runs, with no command line', async () => {
 		const lines = captureLogs()
 		const call = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'chats_find', arguments: { name: 'ann' } } })
@@ -234,6 +240,14 @@ describe('a failure inside the SDK', () => {
 		expect(await response.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' } })
 		expect(lines).toEqual([{ kind: 'unexpected', surface: 'mcp', outcome: 'error', error: { code: 'internal', message: 'the MCP handler failed with TypeError' } }])
 		expect(lines.methods).toEqual(['error'])
+	})
+
+	it('names no class it cannot trust as a word', async () => {
+		const lines = captureLogs()
+		await handleMcp(() => {
+			throw Object.assign(new Error('lost'), { name: 'name from 15550001111' })
+		}, request(), LIST)
+		expect(lines).toEqual([expect.objectContaining({ kind: 'unexpected', error: { code: 'internal', message: 'the MCP handler failed with Error' } })])
 	})
 
 	it('writes nothing for a refusal the SDK reports to the same hook, which is the caller\'s', async () => {
