@@ -198,5 +198,5 @@ describe('the inbox with incoming only, when almost every message is the owner\'
 		} while (cursor)
 		expect(seen).toEqual(incoming.map((id) => messageKey(id as MessageId)))
 		expect(pages).toBe(101) // 100,000 messages at 1,000 a page, and a last one that reads none: a page that stops at the bound cannot know it read the last
-	})
+	}, 120_000) // 101 object calls over the 100,000-message fixture; one loaded full run took over 30 s
 })
