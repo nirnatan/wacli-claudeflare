@@ -257,7 +257,7 @@ describe('GET /chats/:chat/messages', () => {
 		expect(body.chat).toEqual(ann())
 		expect(body.nextCursor).toBeNull()
 		expect(body.syncedAt).toBe(iso(SYNCED_AT))
-		const person = { jid: ANN_LID, name: 'Ann Example', me: false }
+		const person = { jid: ANN_LID, name: 'Ann Example' }
 		const base = { chat: k.ann } // absent means none: no edit, revoke, media, quote or reaction
 		expect(body.items).toEqual([
 			{ ...base, id: k.m.ghost, time: iso(T + 8_500), from: person, kind: 'text', text: 'about that oops', quoted: { id: k.m.revoked, from: person } }, // a revoked quote has no text
@@ -311,17 +311,17 @@ describe('GET /chats/:chat/messages', () => {
 			return { chat: chatKey(chatId), quoted: messageKey(quoted.id) }
 		})
 		const [reply] = (await json(await get(account, `/chats/${ids.chat}/messages`))).items
-		expect(reply.quoted).toEqual({ id: ids.quoted, text: `${LONG_TEXT.slice(0, 300)}…`, isExcerpt: true, from: { jid: BOB, me: false } })
+		expect(reply.quoted).toEqual({ id: ids.quoted, text: `${LONG_TEXT.slice(0, 300)}…`, isExcerpt: true, from: { jid: BOB } })
 	})
 
 	it('names the senders of a group, and what a reply quotes', async () => {
 		const body = await json(await get(ACCOUNT, `/chats/${k.group}/messages`))
 		const bySender = Object.fromEntries(body.items.map((m: { id: string; from: unknown }) => [m.id, m.from]))
-		expect(bySender[k.m.who]).toEqual({ jid: ANN_LID, name: 'Ann Example', me: false })
-		expect(bySender[k.m.drive]).toEqual({ jid: BOB, name: 'Bob P', me: false })
-		expect(bySender[k.m.count]).toEqual({ jid: STRANGER_LID, me: false })
+		expect(bySender[k.m.who]).toEqual({ jid: ANN_LID, name: 'Ann Example' })
+		expect(bySender[k.m.drive]).toEqual({ jid: BOB, name: 'Bob P' })
+		expect(bySender[k.m.count]).toEqual({ jid: STRANGER_LID })
 		const drive = body.items.find((m: { id: string }) => m.id === k.m.drive)
-		expect(drive.quoted).toEqual({ id: k.m.who, text: 'who is driving', from: { jid: ANN_LID, name: 'Ann Example', me: false } })
+		expect(drive.quoted).toEqual({ id: k.m.who, text: 'who is driving', from: { jid: ANN_LID, name: 'Ann Example' } })
 		expect(body.chat).toMatchObject({ id: k.group, kind: 'group', name: 'Trip planning' })
 	})
 
@@ -465,15 +465,15 @@ describe('GET /messages/:message', () => {
 		expect(body.syncedAt).toBe(iso(SYNCED_AT))
 		expect(body.item).toMatchObject({ id: k.m.quoting, chat: k.ann, chatName: 'Ann Example', text: 'which picnic?', quoted: { id: k.m.hello } })
 		expect(body.item.reactions).toEqual([
-			{ emoji: '👍', by: { jid: ANN_LID, name: 'Ann Example', me: false }, time: iso(T + 7_500) },
+			{ emoji: '👍', by: { jid: ANN_LID, name: 'Ann Example' }, time: iso(T + 7_500) },
 			{ emoji: '❤️', by: { me: true }, time: iso(T + 7_600) },
 		])
 	})
 
 	it('names each reactor, from either form of the person, with the time', async () => {
 		expect((await json(await get(ACCOUNT, `/messages/${k.m.hello}`))).item.reactions).toEqual([
-			{ emoji: '😂', by: { jid: ANN, name: 'Ann Example', me: false }, time: iso(T + 500) }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
-			{ emoji: '🙏', by: { me: false } }, // one with no key and no time; the empty reaction after it was a removal and is not shown
+			{ emoji: '😂', by: { jid: ANN, name: 'Ann Example' }, time: iso(T + 500) }, // a one-to-one reaction names its reactor in remoteJid, and the contact answers to either form
+			{ emoji: '🙏', by: {} }, // one with no key and no time; the empty reaction after it was a removal and is not shown
 		])
 	})
 
@@ -491,11 +491,11 @@ describe('GET /messages/:message', () => {
 		expect((await json(await post(account, '/messages/search', { query: 'picnic' }))).items[0].reactions).toEqual(counted)
 		const listed = await json(await get(account, `/chats/${(await json(await get(account, '/chats'))).items[0].id}/messages`))
 		expect(listed.items[0].reactions).toEqual(counted)
-		expect((await json(await get(account, `/messages/${id}`))).item.reactions.map((r: { emoji: string; by: { me: boolean } }) => [r.emoji, r.by.me])).toEqual([['❤️', false], ['👍', false], ['👍', false], ['👍', true]])
+		expect((await json(await get(account, `/messages/${id}`))).item.reactions.map((r: { emoji: string; by: { me?: true } }) => [r.emoji, r.by.me === true])).toEqual([['❤️', false], ['👍', false], ['👍', false], ['👍', true]])
 	})
 
 	it('carries what a page leaves out: the media size and nothing for what is absent', async () => {
-		expect((await json(await get(ACCOUNT, `/messages/${k.m.photo}`))).item).toEqual({ id: k.m.photo, chat: k.ann, chatName: 'Ann Example', time: iso(T + 6_000), from: { jid: ANN_LID, name: 'Ann Example', me: false }, kind: 'image', text: 'the park gate', media: { mime: 'image/jpeg', size: 2_048 } })
+		expect((await json(await get(ACCOUNT, `/messages/${k.m.photo}`))).item).toEqual({ id: k.m.photo, chat: k.ann, chatName: 'Ann Example', time: iso(T + 6_000), from: { jid: ANN_LID, name: 'Ann Example' }, kind: 'image', text: 'the park gate', media: { mime: 'image/jpeg', size: 2_048 } })
 	})
 
 	it.each([['msg_1'], ['msg_0'], ['msg_x'], ['chat_1'], ['search'], ['msg_99999999999999999999']])('answers not_found for %s, and never quotes it', async (id) => {

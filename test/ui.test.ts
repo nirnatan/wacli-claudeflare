@@ -5,6 +5,7 @@ import { realConsole } from '../src/log'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
+import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 
 const PHONE = '15550001111'
 const PAIRED_AT = Date.UTC(2026, 11, 13, 10, 30)
@@ -214,7 +215,7 @@ describe('routing', () => {
 		const unknown = await api('/uix', { token: null })
 		expect(unknown.status).toBe(401)
 		expect(unknown.headers.get('Content-Security-Policy')).toBeNull()
-		expect(await (await api('/v1/accounts/ui-v1/status')).json()).toEqual({ state: { kind: 'unpaired' }, sync: expect.any(Object) })
+		expect(await (await api('/v1/accounts/ui-v1/status')).json()).toMatchObject({ whatsapp: 'not_linked' })
 	})
 })
 
@@ -549,6 +550,33 @@ describe('paired account', () => {
 		await seedPaired(name, jid, PAIRED_AT)
 		const page = await readPage(await ui(`/ui/accounts/${name}`, { cookie: await signIn() }))
 		expect(page.text).toContain(`<strong>${shown}</strong>`)
+	})
+
+	it('shows the sync\'s health from what the account stored, and warns of failures and a spent budget', async () => {
+		const next = Date.now() + 3_600_000
+		await seedPaired('ui-health', JID, PAIRED_AT)
+		await seedAccount('ui-health', (_store, sql) =>
+			new SyncStateStore(sql).save({
+				...INITIAL_SYNC_STATE,
+				lastAttemptAt: PAIRED_AT,
+				lastOutcome: 'failed',
+				lastError: { code: 'timeout', message: 'no answer' },
+				consecutiveFailures: 2,
+				nextSyncAt: next,
+				newestMessageAt: PAIRED_AT - 60_000,
+				budgetDay: new Date().toISOString().slice(0, 10),
+				budgetRows: 60_000,
+			}),
+		)
+		const page = (await readPage(await ui('/ui/accounts/ui-health', { cookie: await signIn() }))).text
+		expect(page).toContain('<h2>Sync</h2>')
+		expect(page).toContain(`<p>Last sync: failed, ended ${new Date(PAIRED_AT).toISOString()}, error timeout.</p>`)
+		expect(page).toContain(`<p>Next sync: ${new Date(next).toISOString()}, every 15 minutes.</p>`)
+		expect(page).toContain('<p class="error">Consecutive failures: 2.</p>')
+		expect(page).toMatch(/<p class="error">Rows written today: 60,0\d\d of 70,000 \(86%\)\.<\/p>/) // opening the object may charge a few rows
+		expect(page).toMatch(/<p>Database: \d+ kB of 1 GB \(0%\)\.<\/p>/)
+		expect(page).toContain(`<p>Newest message: ${new Date(PAIRED_AT - 60_000).toISOString()}.</p>`)
+		expect(page).not.toContain('no answer')
 	})
 
 	it('reports a session WhatsApp did not accept', async () => {

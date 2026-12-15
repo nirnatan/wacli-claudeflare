@@ -23,7 +23,7 @@ interface FailureCodes {
 }
 
 type Level = 'warn' | 'error'
-export type Surface = 'api' | 'page'
+export type Surface = 'api' | 'page' | 'mcp'
 
 /** Cloudflare's issue detection counts error-level logs, so a caller's mistake is a warning and only a real failure is an error. */
 const LEVEL = {

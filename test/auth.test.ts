@@ -27,7 +27,8 @@ describe('which scope each command needs', () => {
 	// The reviewable record: a new command, or a changed effect, has to be written here. No bearer carries `admin`.
 	const NEEDS: Record<CommandName, Scope> = {
 		'auth.start': 'admin',
-		'auth.status': 'read', // the one session command a reader may call; `connect` inside it asks for admin
+		'auth.status': 'admin', // the pages' view, with the pairing QR or code; an agent reads account.status
+		'account.status': 'read',
 		'auth.cancel': 'admin',
 		'auth.logout': 'admin',
 		'chats.list': 'read',
@@ -46,10 +47,10 @@ describe('which scope each command needs', () => {
 		expect(commandNamed(name as CommandName).scope).toBe(scope)
 	})
 
-	it('gives every effect a scope, and no effect other than session a command that lowers it', () => {
+	it('gives every effect a scope, and no command a scope other than its effect\'s', () => {
 		expect(SCOPE_OF_EFFECT).toEqual({ read: 'read', fetch: 'sync', outbound: 'send', session: 'admin', local: 'admin' } satisfies Record<CommandEffect, Scope>)
 		const lowered = (Object.keys(NEEDS) as CommandName[]).filter((name) => commandNamed(name).scope !== SCOPE_OF_EFFECT[commandNamed(name).effect])
-		expect(lowered).toEqual(['auth.status'])
+		expect(lowered).toEqual([])
 	})
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
@@ -108,20 +109,20 @@ describe('Account.execute with the scopes of the caller', () => {
 	})
 
 	it('lets every other registered command past the scope check for the scopes a bearer carries', async () => {
-		const names = ['auth.status', 'chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'sync'] as const
+		const names = ['account.status', 'chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'sync'] as const
 		for (const name of names) expect(await run('scope-agent', name, {}, AGENT_SCOPES), name).not.toMatchObject({ code: 'forbidden' })
 	})
 
 	it('does not unlink a paired account for a bearer, and does for the pages', async () => {
 		await seedPaired('scope-logout')
 		expect(await run('scope-logout', 'auth.logout', { force: true }, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
-		expect(await run('scope-logout', 'auth.status', {}, AGENT_SCOPES)).toMatchObject({ ok: true, value: { state: { kind: 'paired' } } })
+		expect(await run('scope-logout', 'account.status', {}, AGENT_SCOPES)).toMatchObject({ ok: true, value: { whatsapp: 'linked' } })
 		expect(await run('scope-logout', 'auth.logout', { force: true }, ALL_SCOPES)).toMatchObject({ ok: true })
 	})
 
-	it('refuses a connection check to a reader, and answers the status without one', async () => {
-		expect(await run('scope-connect', 'auth.status', { connect: true }, AGENT_SCOPES)).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot open a connection; use the pages' })
-		expect(await run('scope-connect', 'auth.status', { connect: false }, AGENT_SCOPES)).toMatchObject({ ok: true })
+	it('refuses the pages\' status, with its pairing QR or code and its connection check, to the scopes a bearer carries', async () => {
+		expect(await run('scope-connect', 'auth.status', {}, AGENT_SCOPES)).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot pair or unlink the account; use the pages' })
+		expect(await run('scope-connect', 'auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true, value: { state: { kind: 'unpaired' } } })
 	})
 
 	it('refuses a caller whose scopes are not a list, since RPC checks no type', async () => {
@@ -282,7 +283,7 @@ describe('every route, with each kind of bearer', () => {
 })
 
 describe('the scopes the gateway hands the account', () => {
-	// The MCP endpoint will make the same call, and needs the same test: no REST route reaches a command that needs more than an agent holds,
+	// The MCP endpoint makes the same call and has the same test (test/mcp/scopes.test.ts): no REST route reaches a command that needs more than an agent holds,
 	// so a gateway that granted every scope to every bearer passed every other test.
 	const recording = (deploy: Env) => {
 		const handed: unknown[] = []
@@ -305,17 +306,18 @@ describe('the scopes the gateway hands the account', () => {
 })
 
 describe('the options a command takes, and the scope each needs', () => {
-	// An option that does more than its command's scope allows must be checked inside `run`, as `auth.status` checks `connect`. A new option is written here first.
+	// An option that does more than its command's scope allows must be checked inside `run`. A new option is written here first.
 	const OPTIONS: Record<CommandName, Record<string, Scope>> = {
 		'auth.start': { method: 'admin', phone: 'admin' },
-		'auth.status': { connect: 'admin', drawQr: 'read' },
+		'auth.status': { connect: 'admin', drawQr: 'admin' },
+		'account.status': {},
 		'auth.cancel': {},
 		'auth.logout': { force: 'admin' },
 		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
 		'chats.get': { chat: 'read' },
 		'chats.lookup': { phone: 'read' },
 		'chats.find': { name: 'read', limit: 'read' },
-		'messages.list': { chat: 'read', cursor: 'read', limit: 'read' },
+		'messages.list': { chat: 'read', since: 'read', cursor: 'read', limit: 'read' },
 		'messages.search': { query: 'read', chat: 'read', cursor: 'read', limit: 'read' },
 		'messages.since': { since: 'read', after: 'read', incoming: 'read', cursor: 'read', limit: 'read' },
 		'messages.get': { message: 'read' },
@@ -329,9 +331,9 @@ describe('the options a command takes, and the scope each needs', () => {
 		expect(keysOf(commandNamed(name).params as Schema)).toEqual(Object.keys(OPTIONS[name]).sort())
 	})
 
-	it('has one option that needs more than its command, and the command refuses it to a reader', () => {
+	it('has no option that needs more than its command', () => {
 		const above = Object.entries(OPTIONS).flatMap(([name, options]) => Object.entries(options).filter(([, scope]) => scope !== commandNamed(name as CommandName).scope).map(([option]) => `${name} ${option}`))
-		expect(above).toEqual(['auth.status connect']) // refused to a bearer in 'refuses a connection check to a reader'
+		expect(above).toEqual([])
 	})
 })
 

@@ -42,7 +42,7 @@ describe('rows read on 100,000 messages', () => {
 	it('is at most 60 for a page of 50 messages in a chat, a big chat or a small one', () =>
 		inObject((sql) => {
 			for (const chatId of [big, small]) {
-				const page = rowsOf(sql, () => listMessages(sql, { chatId, after: null, limit: 50 }))
+				const page = rowsOf(sql, () => listMessages(sql, { chatId, after: null, since: null, limit: 50 }))
 				expect(page.value.items).toHaveLength(50)
 				expect(page.read).toBeLessThanOrEqual(60)
 			}

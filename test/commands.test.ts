@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, asPages, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { asPages, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { inObject } from './ui-helpers'
 
-const status = (account = 'acct') => api(`/v1/accounts/${account}/status`)
+const status = (account = 'acct') => asPages(account, 'auth.status') // the pages' view; REST's GET /status is the agent's (test/account-status.test.ts)
 // Pairing, cancelling and logging out are the pages' commands: no REST route reaches them (test/auth.test.ts).
 const start = (body: unknown, account = 'acct') => asPages(account, 'auth.start', body)
 const cancel = (account = 'acct') => asPages(account, 'auth.cancel')

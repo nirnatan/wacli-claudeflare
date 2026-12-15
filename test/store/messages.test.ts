@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { messageCursor, SECOND_SLOT, waTimestampMs } from '../../src/store/ids'
 import { deleteChat, deleteChatMessages, deleteMessages, editMessage, getMessage, getMessageByKey, getMessageRaw, getMessagesByWaIds, insertMessage, listMessages, raiseMessageStatus, revokeMessage, setMessageReactions } from '../../src/store/messages'
 import { searchMessages } from '../../src/store/search'
-import type { ChatId, MessageId } from '../../src/store/types'
+import type { ChatId, EpochMs, MessageId } from '../../src/store/types'
 import { getChat } from '../../src/store/chats'
 import { aChat, expectIndexMatchesText, ms, prng, rowsOf, text, withStore } from './helpers'
 
@@ -161,7 +161,28 @@ describe('insertMessage', () => {
 			expect(getMessageRaw(sql, other)).toBeNull()
 			expect(getMessageRaw(sql, 12345 as MessageId)).toBeNull()
 			expect(getMessage(sql, id)).not.toHaveProperty('raw')
-			expect(listMessages(sql, { chatId: chat, after: null, limit: 10 }).items[0]).not.toHaveProperty('raw')
+			expect(listMessages(sql, { chatId: chat, after: null, since: null, limit: 10 }).items[0]).not.toHaveProperty('raw')
+		}))
+})
+
+describe('a chat\'s messages since a time', () => {
+	it('keeps the messages stamped at or after it, its own second split by the stamp, and reads one row past it', () =>
+		withStore((sql) => {
+			const chat = aChat(sql)
+			const other = aChat(sql, '15550002222@s.whatsapp.net')
+			const waIds = (since: number | null, limit = 10) => listMessages(sql, { chatId: chat, after: null, since: since as EpochMs | null, limit }).items.map((m) => m.waId)
+			insertMessage(sql, text(chat, 'older', T - 120_000, 'two minutes before'))
+			insertMessage(sql, text(chat, 'old', T - 60_000, 'a minute before'))
+			insertMessage(sql, text(chat, 'early', T + 200, 'in the second, before the time'))
+			insertMessage(sql, text(chat, 'at', T + 500, 'at the time'))
+			insertMessage(sql, text(chat, 'late', T + 2_000, 'after it'))
+			insertMessage(sql, text(other, 'elsewhere', T + 3_000, 'another chat'))
+			expect(waIds(T + 500)).toEqual(['late', 'at'])
+			expect(waIds(null)).toEqual(['late', 'at', 'early', 'old', 'older'])
+			expect(waIds(T + 10_000)).toEqual([])
+			const first = listMessages(sql, { chatId: chat, after: null, since: (T + 500) as EpochMs, limit: 1 })
+			expect(listMessages(sql, { chatId: chat, after: messageCursor.decode(first.nextCursor ?? ''), since: (T + 500) as EpochMs, limit: 1 }).items.map((m) => m.waId)).toEqual(['at']) // a page keeps the window
+			expect([rowsOf(sql, () => waIds(T + 500)).read, rowsOf(sql, () => waIds(T + 10_000)).read, rowsOf(sql, () => waIds(null)).read]).toEqual([4, 1, 5]) // late, at, early (which `ts` drops) and the one row that ends the range; an empty window reads only that row
 		}))
 })
 
@@ -372,7 +393,7 @@ describe('deleting', () => {
 			for (let i = 0; i < 250; i++) insertMessage(sql, text(a, `M${i}`, T + i * 1000, i % 5 === 0 ? null : `wipe this ${i}`))
 			const keep = insertMessage(sql, text(b, 'M0', T, 'wipe not this')).id
 			expect(deleteChatMessages(sql, a)).toBe(250)
-			expect(listMessages(sql, { chatId: a, after: null, limit: 10 }).items).toEqual([])
+			expect(listMessages(sql, { chatId: a, after: null, since: null, limit: 10 }).items).toEqual([])
 			expect(found(sql, null, 'wipe')).toEqual([keep])
 			expect(sql.all('SELECT id FROM chats')).toHaveLength(2)
 			expect(deleteChatMessages(sql, a)).toBe(0)
@@ -434,7 +455,7 @@ describe('listMessages', () => {
 		const pages: number[][] = []
 		let after: MessageId | null = null
 		do {
-			const page = listMessages(sql, { chatId, after, limit })
+			const page = listMessages(sql, { chatId, after, since: null, limit })
 			pages.push(page.items.map((m) => m.id))
 			after = page.nextCursor === null ? null : messageCursor.decode(page.nextCursor)
 			expect(page.nextCursor === null || after !== null).toBe(true)
@@ -456,7 +477,7 @@ describe('listMessages', () => {
 	it('ends on an exact multiple of the page size without an empty page, and has no page for an empty chat', () =>
 		withStore((sql) => {
 			const chat = aChat(sql)
-			expect(listMessages(sql, { chatId: chat, after: null, limit: 50 })).toEqual({ items: [], nextCursor: null })
+			expect(listMessages(sql, { chatId: chat, after: null, since: null, limit: 50 })).toEqual({ items: [], nextCursor: null })
 			for (let i = 0; i < 100; i++) insertMessage(sql, text(chat, `M${i}`, T + i * 1000, 'x'))
 			expect(walk(sql, chat, 50).map((p) => p.length)).toEqual([50, 50])
 		}))

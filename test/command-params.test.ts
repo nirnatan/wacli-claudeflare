@@ -14,6 +14,7 @@ const EVERY: Record<CommandName, true> = {
 	'auth.status': true,
 	'auth.cancel': true,
 	'auth.logout': true,
+	'account.status': true,
 	sync: true,
 	'chats.list': true,
 	'chats.get': true,
@@ -35,7 +36,7 @@ const WRONG: unknown[] = [
 ]
 const TRACES = /1555|meet|noon|mill|note|Invalid|undefined|<(jid|digits|secret|code)>/ // valibot's own words, and log's masks, which mark something sensitive put in a line
 
-type ObjectSchema = v.ObjectSchema<v.ObjectEntries, v.ErrorMessage<v.ObjectIssue> | undefined>
+type ObjectSchema = v.StrictObjectSchema<v.ObjectEntries, v.ErrorMessage<v.StrictObjectIssue> | undefined>
 type Schema = ObjectSchema | v.VariantSchema<string, ObjectSchema[], v.ErrorMessage<v.VariantIssue> | undefined>
 
 /** Each object a command takes, with the discriminator of a variant already set to its option's value, and the keys left to fill. */
@@ -55,7 +56,8 @@ const CALLS = (Object.keys(EVERY) as CommandName[]).flatMap((name) =>
 	shapesOf(commandNamed(name).params as Schema).flatMap(({ base, keys, required }) =>
 		keys
 			.flatMap((key) => WRONG.map((value): Call => [name, `${key} as ${Array.isArray(value) ? 'array' : typeof value}`, { ...base, [key]: value }]))
-			.concat(required.map((key): Call => [name, `${key} missing`, base])),
+			.concat(required.map((key): Call => [name, `${key} missing`, base]))
+			.concat([[name, 'a key it does not take', { ...base, 'meet at noon 15550001111': 1 }]]), // a misspelt filter must be told, not read as left out
 	),
 )
 
@@ -65,8 +67,16 @@ afterEach(() => {
 
 describe('what a refused parameter says, for every command', () => {
 	it('walks every parameter of every command, both options of a variant included', () => {
-		expect(new Set(CALLS.map(([name]) => name))).toEqual(new Set(Object.keys(EVERY).filter((name) => !['sync', 'auth.cancel'].includes(name)))) // these two take no parameter
+		expect(new Set(CALLS.map(([name]) => name))).toEqual(new Set(Object.keys(EVERY)))
 		expect(CALLS.filter(([name]) => name === 'auth.start').map(([, what]) => what)).toEqual(expect.arrayContaining(['phone as number', 'phone missing', 'method as object']))
+	})
+
+	it('names what a command takes when it is sent a key it does not take', async () => {
+		const run = (name: CommandName, params: Record<string, unknown>) =>
+			runInDurableObject(env.ACCOUNT.getByName('command-params'), (instance: Account) => instance.execute(name, params, ALL_SCOPES))
+		expect(await run('chats.list', { limit: 2, bogus: 1 })).toEqual({ ok: false, code: 'params', error: 'this call takes only the parameters kind, unread, cursor, limit' })
+		expect(await run('messages.since', { from: '2026-12-14T09:30:00Z' })).toMatchObject({ ok: false, code: 'params', error: 'this call takes only the parameters since, after, incoming, cursor, limit' })
+		expect(await run('sync', { force: true })).toEqual({ ok: false, code: 'params', error: 'this call takes no parameters' })
 	})
 
 	it.each(CALLS)('%s with %s is refused in the service\'s own words, quoting nothing sent, in the answer and the log line', (name, _what, params) =>

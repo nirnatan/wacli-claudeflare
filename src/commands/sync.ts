@@ -14,7 +14,8 @@ export const syncCommands = {
 	// `fetch`, so read-only mode allows it: a service that never syncs has nothing to read. Every run still makes WhatsApp tell senders their messages were delivered.
 	sync: defineCommand({
 		effect: 'fetch',
-		description: `Connects to WhatsApp, stores what arrived since the last run, and disconnects; a run takes a few seconds, and the service also runs one on its own schedule (\`nextSyncAt\`). Called within ${SYNC_TIMING.commandCooldownMs / 60_000} minutes of the end of a sync you asked for that ended with \`outcome: "ok"\`, it runs nothing and answers \`outcome: "held"\` with \`lastRunEndedAt\`, when that sync ended, and \`retryAfterMs\`, how long until a sync can run again: the stored messages are as fresh as that sync, so read them. A scheduled run never holds a call. Each run tells senders that their messages were delivered.`,
+		tool: 'sync',
+		description: `Syncs WhatsApp now: connects, stores what arrived since the last sync, and disconnects, in a few seconds; the service also syncs on its own schedule (\`nextSyncAt\` in account_status). Within ${SYNC_TIMING.commandCooldownMs / 60_000} minutes of a sync you asked for that ended \`ok\`, it runs nothing and answers \`outcome: "held"\` with \`lastRunEndedAt\` and \`retryAfterMs\`, how long until a sync can run again: the stored messages are as fresh as that sync, so read them. Each sync tells senders their messages were delivered.`,
 		params: paramsOf({}),
 		run: async ({ sync }) => {
 			const report = await sync.run('command')

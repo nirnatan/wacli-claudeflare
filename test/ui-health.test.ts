@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { accountPage } from '../src/ui/views'
+import type { SyncStatus } from '../src/wa/sync'
+import { JID } from './helpers'
+
+const T = Date.UTC(2026, 11, 14, 9, 30)
+const IDLE: SyncStatus = {
+	lastSuccessAt: null,
+	lastAttemptAt: null,
+	lastOutcome: null,
+	lastError: null,
+	consecutiveFailures: 0,
+	interruptedRuns: 0,
+	running: null,
+	nextSyncAt: null,
+	newestMessageAt: null,
+	intervalMinutes: 15,
+	budget: { day: '2026-12-14', rows: 0, limit: 70_000, left: 70_000 },
+	databaseSize: 4_096,
+}
+
+/** The sync section of a paired account's page, one line per paragraph. */
+const health = (sync: Partial<SyncStatus>): string[] => {
+	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync } }, { mode: 'read-only' }, { mode: 'split' }).text
+	const section = /<h2>Sync<\/h2>(.*?)<h2>/s.exec(page)?.[1] ?? ''
+	return Array.from(section.matchAll(/<p( class="error")?>(.*?)<\/p>/gs), ([, warn, text]) => `${warn === undefined ? '' : 'WARN '}${text}`)
+}
+
+describe('the sync section of the account page', () => {
+	it('says what a fresh account has: no run yet, nothing scheduled, the day\'s rows, the database and no message', () => {
+		expect(health({})).toEqual([
+			'No sync has run yet.',
+			'Next sync: not scheduled, every 15 minutes.',
+			'Rows written today: 0 of 70,000 (0%).',
+			'Database: 4 kB of 1 GB (0%).',
+			'Newest message: none stored.',
+		])
+	})
+
+	it('names the last outcome, when it ended and its error code, never its message, and warns of failures in a row', () => {
+		const lines = health({
+			lastAttemptAt: T,
+			lastOutcome: 'failed',
+			lastError: { code: 'upstream', message: 'a message with +15550001111 in it' },
+			consecutiveFailures: 3,
+			nextSyncAt: T + 900_000,
+			newestMessageAt: T - 60_000,
+		})
+		expect(lines).toEqual([
+			'Last sync: failed, ended 2026-12-14T09:30:00.000Z, error upstream.',
+			'Next sync: 2026-12-14T09:45:00.000Z, every 15 minutes.',
+			'WARN Consecutive failures: 3.',
+			'Rows written today: 0 of 70,000 (0%).',
+			'Database: 4 kB of 1 GB (0%).',
+			'Newest message: 2026-12-14T09:29:00.000Z.',
+		])
+		expect(lines.join(' ')).not.toContain('5550001111')
+	})
+
+	it('says an interrupted run started, not ended, and counts interrupted runs without a warning', () => {
+		expect(health({ lastAttemptAt: T, lastOutcome: 'interrupted', lastError: { code: 'interrupted', message: 'cut' }, interruptedRuns: 2 }).slice(0, 3)).toEqual([
+			'Last sync: interrupted, started 2026-12-14T09:30:00.000Z, error interrupted.',
+			'Next sync: not scheduled, every 15 minutes.',
+			'Interrupted runs: 2.',
+		])
+	})
+
+	it('says a run is in flight, and gives the last outcome no time, because the recorded one is this run\'s start', () => {
+		expect(health({ lastAttemptAt: T, lastOutcome: 'ok', running: { since: T, trigger: 'alarm' } }).slice(0, 2)).toEqual([
+			'A sync is running, since 2026-12-14T09:30:00.000Z.',
+			'Last sync: ok.',
+		])
+	})
+
+	it.each([
+		['at 80% of the day\'s rows', { rows: 56_000, limit: 70_000, left: 14_000 }, 'Rows written today: 56,000 of 70,000 (80%).'],
+		['above 80% of the day\'s rows', { rows: 56_001, limit: 70_000, left: 13_999 }, 'WARN Rows written today: 56,001 of 70,000 (80%).'],
+	])('warns of the budget only %s', (_when, budget, line) => {
+		expect(health({ budget: { day: '2026-12-14', ...budget } })).toContain(line)
+	})
+
+	it.each([
+		['at 80% of the 1 GB cap', 800_000_000, 'Database: 800.0 MB of 1 GB (80%).'],
+		['above 80% of the cap', 800_000_001, 'WARN Database: 800.0 MB of 1 GB (80%).'],
+		['at the cap', 1_000_000_000, 'WARN Database: 1.00 GB of 1 GB (100%).'],
+	])('warns of the database size only %s', (_when, databaseSize, line) => {
+		expect(health({ databaseSize })).toContain(line)
+	})
+
+	it('is not on the page of an account that is not paired', () => {
+		const page = accountPage('default', { state: { kind: 'unpaired' }, sync: IDLE }, { mode: 'read-only' }, { mode: 'split' }).text
+		expect(page).not.toContain('<h2>Sync</h2>')
+	})
+})

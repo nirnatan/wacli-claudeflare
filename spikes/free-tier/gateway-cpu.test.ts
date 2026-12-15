@@ -11,12 +11,20 @@ import { realConsole } from '../src/log' // the console guard drops a plain cons
 
 const QR = `2@${'r'.repeat(140)},${'n'.repeat(43)}=,${'i'.repeat(43)}=,${'a'.repeat(43)}=` // the shape and length of a real WhatsApp QR
 const offered = (): StatusResult => ({ state: { kind: 'pairing', method: 'qr', startedAt: 0 }, pairing: { stage: 'offered', offer: { method: 'qr', qr: QR } } })
-const accountAnswering = (status: () => StatusResult): Env =>
+const accountAnswering = (status: () => unknown): Env =>
 	({ ...env, ACCOUNT: { getByName: () => ({ execute: async () => ({ ok: true, value: status() }) }) } }) as unknown as Env
 
 const drawnOnce = withQrSvg(offered())
 const after = accountAnswering(() => drawnOnce)
 const before = accountAnswering(() => withQrSvg(offered())) // a fresh offer each load, so this draws in the gateway every time, as the old page did
+const T = Date.UTC(2026, 11, 14, 9, 30)
+const paired = accountAnswering(() => ({
+	state: { kind: 'paired', jid: '15550001111@s.whatsapp.net', pairedAt: T },
+	sync: {
+		lastSuccessAt: T, lastAttemptAt: T, lastOutcome: 'failed', lastError: { code: 'upstream', message: 'x' }, consecutiveFailures: 2, interruptedRuns: 1,
+		running: null, nextSyncAt: T + 900_000, newestMessageAt: T, intervalMinutes: 15, budget: { day: '2026-12-14', rows: 60_000, limit: 70_000, left: 10_000 }, databaseSize: 850_000_000,
+	},
+}))
 
 async function time(label: string, run: () => Promise<unknown>): Promise<void> {
 	const started = performance.now()
@@ -35,4 +43,5 @@ it('times the QR page in the gateway', async () => {
 	await time('after: the account sends the drawing', load(after)) // first, so its first load does not inherit a warm QR encoder
 	await time('before: the gateway draws on every load', load(before))
 	await time('the drawing alone, now done once per QR', async () => withQrSvg(offered()))
+	await time('the paired page with its sync section', load(paired))
 })

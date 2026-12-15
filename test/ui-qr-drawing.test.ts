@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { encode } from 'uqr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, later, useFake } from './helpers'
+import { asPages, captureLogs, later, useFake } from './helpers'
 import { decodeQr, inObject, post, readPage, signIn, ui } from './ui-helpers'
 
 vi.mock('uqr', async (original) => {
@@ -68,7 +68,7 @@ describe('where the QR is drawn', () => {
 		for (let load = 0; load < 20; load++) expect(decodeQr(await (await ui(`/ui/accounts/${name}`, { cookie })).text())).toBe('ref-1')
 		expect(draws).toHaveBeenCalledTimes(1)
 
-		const status = await (await api(`/v1/accounts/${name}/status`)).json()
+		const status = await (await asPages(name, 'auth.status')).json() // the pages' status without drawQr: an API client draws from the text
 		expect(status).toMatchObject({ pairing: { stage: 'offered', offer: { method: 'qr', qr: 'ref-1' } } })
 		expect(JSON.stringify(status)).not.toContain('svg')
 		expect(draws).toHaveBeenCalledTimes(1)

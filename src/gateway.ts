@@ -2,10 +2,11 @@ import { log, unexpectedLine } from './log' // first, so its console guard is in
 import { Account } from './account'
 import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
-import { DEFAULT_ACCOUNT } from './account-name'
+import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
 import { bearerScopes, describeAuth, holdsASecret, readAuth, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
+import { serveMcp } from './mcp/serve'
 import { handleUi } from './ui/handler'
 import { describeError } from './wa/errors'
 
@@ -19,6 +20,14 @@ function bearerToken(request: Request): string {
 }
 
 const UNAUTHORIZED = 'a valid bearer token is required'
+const MCP_PATH = /^\/v1\/accounts\/([^/]+)\/mcp$/
+
+/** The 401 of the account routes. On the MCP endpoint it names the scheme and no authorization server (`resource_metadata`), so a client holding a static token has no OAuth flow to start. */
+function unauthorized(pathname: string): Response {
+	const response = errorResponse('unauthorized', UNAUTHORIZED)
+	if (MCP_PATH.test(pathname)) response.headers.set('WWW-Authenticate', 'Bearer')
+	return response
+}
 
 async function serveApi(request: Request, env: Env, pathname: string): Promise<Response> {
 	const { api } = secretsOf(env)
@@ -37,11 +46,17 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 		return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })
 	}
 	if (auth.mode === 'misconfigured') {
-		if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED) // what every deploy answers a stranger
+		if (!(await holdsASecret(env, bearer))) return unauthorized(pathname) // what every deploy answers a stranger
 		return errorResponse('internal', 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why')
 	}
 	const scopes = await bearerScopes(env, bearer)
-	if (scopes.length === 0) return errorResponse('unauthorized', UNAUTHORIZED)
+	if (scopes.length === 0) return unauthorized(pathname)
+	const mcp = MCP_PATH.exec(pathname)
+	if (mcp) {
+		const account = mcp[1] as string // the pattern has the one group
+		if (!ACCOUNT_NAME.test(account)) return errorResponse('not_found', 'there is no such route')
+		return serveMcp(request, env, account, scopes)
+	}
 	return apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
 }
 

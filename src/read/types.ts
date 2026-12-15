@@ -1,4 +1,5 @@
 import type { ChatKind, MessageKind } from '../store/types'
+import type { SyncErrorCode, SyncOutcome } from '../wa/sync-state'
 
 /**
  * What the read commands return, written once for the REST routes, the MCP tools (PR 8b) and the tests.
@@ -10,14 +11,15 @@ import type { ChatKind, MessageKind } from '../store/types'
 export type IsoTime = string
 
 /**
- * Someone in a conversation. In a message view a field the store does not know is left out, never null: `{ me: true }` is the account's
- * owner, whose JID and name the store does not keep, and `{ me: false }` is a sender the store cannot name.
+ * Someone in a conversation. In a message view a field the store does not know is left out, never null or false: `{ me: true }` is the
+ * account's owner, whose JID and name the store does not keep, and `{}` is a sender the store cannot name.
  */
-export interface Person {
-	jid?: string
-	name?: string // the saved name, else the verified business name, else the name the person gave WhatsApp, across both forms of the person
-	me: boolean
-}
+export type Person =
+	| { me: true }
+	| {
+			jid?: string
+			name?: string // the saved name, else the verified business name, else the name the person gave WhatsApp, across both forms of the person
+	  }
 
 export interface ChatView {
 	id: string // chat_<n>
@@ -157,3 +159,15 @@ export type MessagesSearchResult = Listed<SearchHit>
 export type MessagesSinceResult = Listed<MessageInChat>
 export type MessagesGetResult = One<MessageDetail>
 export type ContactsListResult = Listed<ContactView>
+
+/**
+ * Where the account stands, as an agent needs it: whether WhatsApp still delivers to this service, and how fresh the store is (`syncedAt`).
+ * It carries no pairing QR or code, no budget and no database size: those are the owner's, on the pages.
+ */
+export interface AccountStatusResult {
+	whatsapp: 'linked' | 'not_linked' | 'pairing' | 'logged_out' // logged_out: WhatsApp removed this device
+	ownerAction?: string // when not linked: what to tell the owner, who links it from the pages
+	syncing: boolean
+	nextSyncAt: IsoTime | null // null when nothing is scheduled, which is so while the account is not linked
+	lastSync: { outcome: SyncOutcome; endedAt?: IsoTime; error?: { code: SyncErrorCode; message: string } } | null // endedAt is absent while a sync runs and for an interrupted one, whose end is not known
+}

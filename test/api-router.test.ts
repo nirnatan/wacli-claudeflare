@@ -49,7 +49,7 @@ describe('what reaches the command', () => {
 	it('sends nothing for a route without parameters', async () => {
 		const { run, call } = setup()
 		await call('/acct/status')
-		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'auth.status', {})
+		expect(run).toHaveBeenCalledExactlyOnceWith('acct', 'account.status', {})
 	})
 
 	it('treats a missing, empty or blank body as no parameters', async () => {

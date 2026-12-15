@@ -28,7 +28,7 @@ describe('messaging-history.set', () => {
 			expect(findChat(sql, [ANN_LID])?.row).toMatchObject({ jid: ANN, altJid: ANN_LID, name: 'Ann', unreadCount: 7, lastMessageAt: 1_765_584_020_000 }) // history messages add none
 			expect(findContact(sql, [ANN])?.row.savedName).toBe('Ann Saved')
 			const chatId = findChat(sql, [ANN])!.row.id
-			expect(listMessages(sql, { chatId, after: null, limit: 10 }).items.map((m) => [m.waId, m.source])).toEqual([['H2', 'history'], ['H1', 'history'], ['H0', 'history']])
+			expect(listMessages(sql, { chatId, after: null, since: null, limit: 10 }).items.map((m) => [m.waId, m.source])).toEqual([['H2', 'history'], ['H1', 'history'], ['H0', 'history']])
 		}))
 
 	it('writes the newest messages first, so that a cap keeps them', () =>

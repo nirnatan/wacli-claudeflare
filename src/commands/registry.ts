@@ -1,4 +1,5 @@
 import type * as v from 'valibot'
+import { accountCommands } from './account'
 import { authCommands } from './auth'
 import { chatCommands } from './chats'
 import { contactCommands } from './contacts'
@@ -7,7 +8,7 @@ import { syncCommands } from './sync'
 import { CommandError } from './define'
 import type { Command, CommandFailure } from './define'
 
-const defined = { ...authCommands, ...syncCommands, ...chatCommands, ...messageCommands, ...contactCommands } satisfies Record<string, Command>
+const defined = { ...authCommands, ...accountCommands, ...syncCommands, ...chatCommands, ...messageCommands, ...contactCommands } satisfies Record<string, Command>
 
 type Defined = typeof defined
 export type CommandName = keyof Defined
@@ -18,6 +19,9 @@ export type CommandOutput<N extends CommandName> = Awaited<ReturnType<Defined[N]
 export type CommandResult<N extends CommandName> = { ok: true; value: CommandOutput<N> } | CommandFailure
 
 const commands: { [N in CommandName]: Command<Defined[N]['params'], CommandOutput<N>> } = defined // the mapped type keeps a name's output tied to that name
+
+/** Every command, for what derives from the registry (the MCP tools) instead of naming commands. */
+export const commandEntries: readonly (readonly [CommandName, Command])[] = Object.entries(defined) as (readonly [CommandName, Command])[]
 
 const isCommandName = (name: string): name is CommandName => Object.hasOwn(commands, name)
 

@@ -87,6 +87,7 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		'account.status': 'read',
 		'chats.list': 'read',
 		'chats.get': 'read',
 		'chats.lookup': 'read',

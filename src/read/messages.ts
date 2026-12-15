@@ -7,7 +7,7 @@ import { getMessagesByWaIds, listMessages, listSince } from '../store/messages'
 import type { SinceRequest } from '../store/messages'
 import { queryWords, searchMessages } from '../store/search'
 import type { SearchRequest } from '../store/search'
-import type { ChatId, ChatRow, MessageId, MessageRow } from '../store/types'
+import type { ChatId, ChatRow, EpochMs, MessageId, MessageRow } from '../store/types'
 import { chatJids, chatNameOf, chatView } from './chats'
 import { namesOf } from './names'
 import { fold, TOKEN } from './words'
@@ -60,7 +60,7 @@ const given = <T>(value: T | null): T | undefined => value ?? undefined
 
 const me = (): Person => ({ me: true })
 
-const someone = (jid: string | null, name: string | null): Person => ({ jid: given(jid), name: given(name), me: false })
+const someone = (jid: string | null, name: string | null): Person => ({ jid: given(jid), name: given(name) })
 
 const quoteKey = (chatId: number, waId: string): string => `${chatId}:${waId}`
 
@@ -167,8 +167,8 @@ export function messageDetail(sql: Sql, row: MessageRow): MessageDetail {
 }
 
 /** A chat's page of messages, newest first, with the chat itself named by the same contact lookup. */
-export function messagePage(sql: Sql, chat: ChatRow, after: MessageId | null, limit: number): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
-	const page = listMessages(sql, { chatId: chat.id, after, limit })
+export function messagePage(sql: Sql, chat: ChatRow, request: { after: MessageId | null; since: EpochMs | null; limit: number }): { chat: ChatView; items: MessageView[]; nextCursor: string | null } {
+	const page = listMessages(sql, { chatId: chat.id, ...request })
 	const resolved = resolve(sql, page.items, [chat], false)
 	return { chat: chatView(chat, chatNameOf(chat, resolved.names)), items: page.items.map((row) => listView(row, resolved, null)), nextCursor: page.nextCursor }
 }

@@ -168,7 +168,7 @@ describe('command lines through the Worker', () => {
 	it('logs one ok line for a successful command', async () => {
 		const lines = captureLogs()
 		expect((await getStatus('logs-ok')).status).toBe(200)
-		expect(lines).toEqual([{ kind: 'command', name: 'auth.status', account: 'logs-ok', outcome: 'ok', durationMs: expect.any(Number) }])
+		expect(lines).toEqual([{ kind: 'command', name: 'account.status', account: 'logs-ok', outcome: 'ok', durationMs: expect.any(Number) }])
 		expect(lines.methods).toEqual(['log'])
 	})
 
@@ -523,7 +523,7 @@ describe('what is never logged', () => {
 			wa.last.accept(JID)
 			wa.last.close(DisconnectReason.restartRequired)
 		})
-		await vi.waitFor(async () => expect(await (await getStatus(account)).json()).toMatchObject({ state: { kind: 'paired' } }), { timeout: 10_000 }) // one status request took up to 640 ms beside the other test files, and the default gives the whole wait 1 s
+		await vi.waitFor(async () => expect(await (await getStatus(account)).json()).toMatchObject({ whatsapp: 'linked' }), { timeout: 10_000 }) // one status request took up to 640 ms beside the other test files, and the default gives the whole wait 1 s
 
 		expect(lines.map((line) => line.kind)).toEqual(expect.arrayContaining(['command', 'connect', 'pairing']))
 		expectNoSecret(lines)

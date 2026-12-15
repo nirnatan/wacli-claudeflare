@@ -90,6 +90,9 @@ const MARKS: [label: string, command: CommandName, params: () => object, returne
 	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 13],
 	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 95],
 	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 56],
+	['the group\'s messages since a time: 50 of its last 100', 'messages.list', () => ({ chat: chatKey(group), since: since(99_000), limit: 50 }), 50, 92], // the window costs no row: the same page without `since` reads 92 too
+	['the group\'s 10 messages since a time, all on one page', 'messages.list', () => ({ chat: chatKey(group), since: since(99_900), limit: 50 }), 10, 28],
+	['a chat with nothing since a time', 'messages.list', () => ({ chat: chatKey(group), since: since(500_000_000) }), 0, 2],
 	['50 hits for a word in 20,000 messages of 1,000 chats', 'messages.search', () => ({ query: 'needle', limit: 50 }), 50, 387],
 	['50 hits in the group', 'messages.search', () => ({ query: 'needle', chat: chatKey(group), limit: 50 }), 50, 148],
 	['the 20 hits in a one-to-one chat', 'messages.search', () => ({ query: 'needle', chat: chatKey(dm), limit: 50 }), 20, 48],
@@ -195,5 +198,5 @@ describe('the inbox with incoming only, when almost every message is the owner\'
 		} while (cursor)
 		expect(seen).toEqual(incoming.map((id) => messageKey(id as MessageId)))
 		expect(pages).toBe(101) // 100,000 messages at 1,000 a page, and a last one that reads none: a page that stops at the bound cannot know it read the last
-	})
+	}, 120_000) // 101 object calls over the 100,000-message fixture; one loaded full run took over 30 s
 })

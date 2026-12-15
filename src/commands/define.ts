@@ -32,7 +32,7 @@ export class CommandError extends Error {
  * - `read`: only reads local data.
  *
  * Each effect has a scope, which is what a caller's credential must carry (`SCOPE_OF_EFFECT`): `read`, `fetch` needs `sync`, `outbound` needs `send`,
- * `session` and `local` need `admin`, which no bearer token has. A command whose effect gives the wrong scope names its own (`auth.status`).
+ * `session` and `local` need `admin`, which no bearer token has. A command whose effect gives the wrong scope names its own; none does today.
  *
  * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
  * connect. The scheduled sync will use that.
@@ -40,8 +40,14 @@ export class CommandError extends Error {
 /**
  * A command's parameters. Every command builds its object with this, so a missing key is refused in the service's words: valibot's own text
  * would be `Invalid key: Expected "phone" but received undefined`. Each entry's schema carries its own message for a wrong-typed value.
+ * A key the command does not take is refused, for REST and MCP alike, naming what it takes and never the key: a misspelt filter must not
+ * answer as if it were left out.
  */
-export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => v.object(entries, (issue) => `${String(issue.path?.[0]?.key)} is required`)
+export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries) => {
+	const names = Object.keys(entries)
+	const takesOnly = names.length === 0 ? 'this call takes no parameters' : `this call takes only the parameters ${names.join(', ')}`
+	return v.strictObject(entries, (issue) => (issue.expected === 'never' ? takesOnly : `${String(issue.path?.[0]?.key)} is required`)) // `never` is valibot's mark for a key the object does not have
+}
 
 export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
 
@@ -84,13 +90,15 @@ export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Resul
 	readonly params: Schema
 	readonly effect: CommandEffect
 	readonly scope: Scope // what a caller must carry to run it
-	readonly description?: string // what an agent reads to choose the command (PR 8b's tools); every read command has one
+	readonly tool?: string // the name an agent calls it by over MCP; a command is a tool only when it names one, and only for a caller whose scopes allow it
+	readonly description?: string // what an agent reads to choose the tool; every tool has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
-	readonly scope?: Scope // only when the effect's scope is wrong for this command: `auth.status` is a session command that a reader may call
+	readonly scope?: Scope // only when the effect's scope is wrong for this command, such as a store-only `local` command an agent should call
+	readonly tool?: string
 	readonly description?: string
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
@@ -100,6 +108,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 		params: spec.params,
 		effect: spec.effect,
 		scope,
+		tool: spec.tool,
 		description: spec.description,
 		execute: async (context, rawParams) => {
 			if (!context.scopes?.has(scope)) throw new CommandError('forbidden', MISSING_SCOPE[scope]) // before anything else: who is asking comes before what is asked

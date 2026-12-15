@@ -51,7 +51,7 @@ export type SyncReport = { ok: true; result: SyncResult } | { ok: false; failure
 
 type RunReport = { ok: true; result: SyncRan } | { ok: false; failure: SyncFailure }
 
-/** What `GET /status` reports about the schedule: the `sync_state`, the day's budget and the database. */
+/** The schedule's health: the `sync_state`, the day's budget and the database. `auth.status` carries it to the account page; `account.status` reads a part. */
 export interface SyncStatus {
 	lastSuccessAt: number | null
 	lastAttemptAt: number | null
