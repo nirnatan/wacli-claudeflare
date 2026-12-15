@@ -14,7 +14,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 - A Cloudflare account on the Free plan, and a `workers.dev` subdomain registered on it (Cloudflare dashboard, Workers & Pages, "Your subdomain").
 - Node 22 or later, and `git`.
 - A phone with WhatsApp.
-- A terminal you run the install in yourself. Do not hand the install to an AI agent: wrangler registers a `workers.dev` subdomain on its own when it detects that an agent runs it.
+- A terminal you run the install in yourself. Do not hand the install to an AI agent: when wrangler detects that an agent runs it and the account has no `workers.dev` subdomain yet, it registers one on its own, named after the folder it runs in. The setup cannot check for a subdomain before it deploys (no wrangler command reads it without the risk of registering one), so register yours in the dashboard first. Without a terminal the setup runs only with `--yes`, and it prints the account and the Worker name before it deploys.
 
 macOS and Linux are the tested systems. Windows is untested.
 
@@ -28,7 +28,7 @@ npx wrangler login
 npm run setup
 ```
 
-`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it. It ends by printing your address. Run it again after any failure: it continues where it stopped.
+`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it with both keys. It ends by printing your address. After a failure it prints what to do next, usually to run it again: the next run sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy, and a new pair replaces `.install/secrets.env` only once a check with it has passed.
 
 Options go after `--`, for example `npm run setup -- --name my-whatsapp --interval 30`:
 
@@ -38,9 +38,13 @@ Options go after `--`, for example `npm run setup -- --name my-whatsapp --interv
 | `--mode` | `read-only` (default) or `read-send`. |
 | `--interval` | Minutes between syncs, 1 to 1440 (default 15). |
 | `--budget` | Rows a day the sync may write, 2001 to 100000 (default 70000; Cloudflare allows 100,000 for the whole account). |
+| `--update` | Deploy the current code to a Worker that exists, keeping its secrets. For a Worker this checkout did not install, it says what it will replace and asks first. |
+| `--rotate` | Make two new secrets and set them. Allowed only for a Worker this checkout installed, or with `--update`. |
+| `--url` | The Worker's `https` address, when wrangler's output does not show it. The keys are sent there only after you confirm its host. |
+| `--yes` | Confirm without asking. Required when there is no terminal. |
 | `--dry-run` | Print what it would do and reach nothing. |
 
-Your choices are saved in `.install/` (ignored by git). They are not in `wrangler.jsonc`, so a later `git pull` never conflicts.
+Your choices are saved in `.install/` (ignored by git). They are not in `wrangler.jsonc`, so a later `git pull` never conflicts. Every deploy prints the three settings it sends, and a run that would change one asks first. One checkout holds one install: for a second Worker, use a second clone.
 
 ## Pair your phone
 
@@ -79,7 +83,7 @@ npm run setup -- --update
 ## Remove
 
 1. Open `/ui` and unlink the phone. If that fails, remove the device in WhatsApp on your phone (Settings, Linked devices).
-2. `npx wrangler delete --name <name>`. This permanently deletes the Worker and its database: every stored chat, message and the WhatsApp session. It cannot be undone.
+2. `npx wrangler delete --name <name>`. This deletes the Worker. Treat its database as gone with it (every stored chat, message and the WhatsApp session) and do not count on getting it back. Whether Cloudflare erases the stored data at once has not been checked.
 3. `rm -rf .install`.
 
 ## Secrets
@@ -101,3 +105,4 @@ npm run setup -- --update
 - `PLAN.md` is the roadmap and the Free plan budget.
 - `cli/README.md` documents the `wa` command-line client.
 - This repository is private and has no licence yet. `PLAN.md` ("Deploy your own") lists what is left before it could be public.
+- Licences (not legal advice): the Worker bundle that a deploy builds includes `libsignal` 6.0.0, which is GPL-3.0. A deploy from source builds that bundle in your own Cloudflare account. Whoever hands a built bundle to others takes on the GPL's duties for it.
