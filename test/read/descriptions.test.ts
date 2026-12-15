@@ -16,6 +16,7 @@ describe('the descriptions an agent chooses a read command by', () => {
 		expect(commandNamed('chats.list').description).toMatch(/chats_get.*messages_list/s)
 		expect(commandNamed('chats.list').description).toMatch(/skipped/)
 		expect(commandNamed('chats.get').description).toMatch(/`group` is null/)
+		expect(commandNamed('chats.get').description).toMatch(/`memberCount`.*Set `members` to true to also list the members/s)
 		expect(commandNamed('messages.list').description).toMatch(/messages_get/)
 	})
 

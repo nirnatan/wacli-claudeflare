@@ -85,8 +85,10 @@ const MARKS: [label: string, command: CommandName, params: () => object, returne
 	['a page of 50 chats', 'chats.list', () => ({ limit: 50 }), 50, 199],
 	['the 3 groups among 1,002 chats', 'chats.list', () => ({ kind: 'group', limit: 50 }), 3, 1_002],
 	['a one-to-one chat', 'chats.get', () => ({ chat: chatKey(dm) }), 1, 5],
-	['a group of 256 members, each named', 'chats.get', () => ({ chat: chatKey(group) }), 1, 770],
-	['a group of 1,024 members, each with both forms', 'chats.get', () => ({ chat: chatKey(crowd) }), 1, 5_097],
+	['a group of 256 members, without the members', 'chats.get', () => ({ chat: chatKey(group) }), 1, 1],
+	['a group of 1,024 members, without the members', 'chats.get', () => ({ chat: chatKey(crowd) }), 1, 1],
+	['a group of 256 members, each named, when asked', 'chats.get', () => ({ chat: chatKey(group), members: true }), 1, 770],
+	['a group of 1,024 members, each with both forms, when asked', 'chats.get', () => ({ chat: chatKey(crowd), members: true }), 1, 5_097],
 	['a phone number', 'chats.lookup', () => ({ phone: '15550000005' }), 1, 13],
 	['50 messages of a group with 30 senders, quotes and reactions', 'messages.list', () => ({ chat: chatKey(group), limit: 50 }), 50, 95],
 	['50 messages of a one-to-one chat', 'messages.list', () => ({ chat: chatKey(dm), limit: 50 }), 50, 56],
@@ -129,6 +131,16 @@ describe('rows read on 100,000 messages', () => {
 			expect(measured.bytes).toBeLessThanOrEqual(bytes)
 		}),
 	)
+
+	// The lean answer is the default: the 1,024 members and their names are read and returned only for `members: true`.
+	it('returns a group of 1,024 members in 274 bytes (at most 300), and 102,389 bytes with them, and the members only when asked', () =>
+		inObject(async (sql) => {
+			const lean = await measure(sql, 'chats.get', { chat: chatKey(crowd) })
+			const full = await measure(sql, 'chats.get', { chat: chatKey(crowd), members: true })
+			expect(lean.bytes).toBeLessThanOrEqual(300)
+			expect(full.bytes).toBeGreaterThan(100_000)
+			expect(full.bytes).toBeLessThanOrEqual(105_000)
+		}))
 
 	it('reads for a name only once for a page, however many rows share it', () =>
 		inObject(async (sql) => {

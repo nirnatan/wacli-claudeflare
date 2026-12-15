@@ -55,7 +55,7 @@ test('shows an enum, a boolean pair and a default', async () => {
   assert.match(stdout, /--unread \| --no-unread {2}\(optional, default false\)/)
   assert.match(stdout, /--limit <number> {2}\(optional, default 50\)/)
   assert.match((await runCli(run, ['sync', '--help'], { fetch: offline })).stdout, /Flags: none besides --timeout and --help/)
-  assert.match((await runCli(run, ['chats', 'get', '--help'], { fetch: offline })).stdout, /^Usage: wa chats get --chat <value>$/m)
+  assert.match((await runCli(run, ['chats', 'get', '--help'], { fetch: offline })).stdout, /^Usage: wa chats get --chat <value> \[flags\]$/m)
 })
 
 test('works with no configuration and says nothing of a token', async () => {
