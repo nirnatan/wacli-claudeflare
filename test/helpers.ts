@@ -6,6 +6,10 @@ import { expect, vi } from 'vitest'
 import gateway from '../src/gateway'
 import type { Account } from '../src/gateway'
 import { Sql } from '../src/db/sql'
+import { runCommand } from '../src/commands/run'
+import type { CommandName } from '../src/commands/registry'
+import { errorResponse } from '../src/http'
+import { ALL_SCOPES } from '../src/scopes'
 import { realConsole } from '../src/log'
 import { AuthStore } from '../src/wa/auth-store'
 import { GroupFetchStore } from '../src/wa/group-fetch'
@@ -34,6 +38,23 @@ export function api(path: string, { method = 'GET', body, token = 'test-token', 
 		redirect: 'manual', // the loopback follows a redirect otherwise, and the test would see the page behind it
 	})
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)
+}
+
+/** A made-up key for the agent, long enough to be accepted; a test never holds a real one. */
+export const AGENT_TEST_TOKEN = 'agent-key-of-the-tests-0123456789-abcdefghij'
+
+export const withEnv = (extra: Record<string, unknown>): Env => ({ ...env, ...extra })
+
+/** The deploy once AGENT_TOKEN is set: the agent's own key is the bearer. */
+export const SPLIT_ENV = withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN })
+
+/** The one way to call the API as the agent: its own key, in the deploy that has one. */
+export const asAgent = (path: string, init: Omit<ApiInit, 'token' | 'env'> = {}): Promise<Response> => api(path, { ...init, token: AGENT_TEST_TOKEN, env: SPLIT_ENV })
+
+/** A command as the pages run it, with every scope, answered the way the API would. For pairing, cancelling and logging out, which no REST route reaches. */
+export async function asPages(account: string, name: CommandName, params: unknown = {}): Promise<Response> {
+	const result = await runCommand(env, account, name, params, ALL_SCOPES)
+	return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error, result.retryAfterSeconds)
 }
 
 /** The one error shape of every API response. */

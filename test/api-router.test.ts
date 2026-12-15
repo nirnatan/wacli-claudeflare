@@ -13,7 +13,11 @@ afterEach(() => {
 
 const unchecked = (row: Pick<Route, 'method' | 'path' | 'command' | 'params'>) => row as Route // test-only: no real command has a path parameter or every query name yet, so route() would refuse these
 
+// Test-only: the real table has no route to pairing, cancelling or logging out (test/auth.test.ts), and these shapes still test the router: a body, a query, and a body-less DELETE.
 const PROBES = [
+	unchecked({ method: 'POST', path: '/pairing', command: 'auth.start', params: { method: 'body', phone: 'body' } }),
+	unchecked({ method: 'DELETE', path: '/pairing', command: 'auth.cancel', params: {} }),
+	unchecked({ method: 'DELETE', path: '/session', command: 'auth.logout', params: { force: 'query' } }),
 	unchecked({ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} }),
 	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query', unread: 'query', incoming: 'query', since: 'query' } }),
 ]

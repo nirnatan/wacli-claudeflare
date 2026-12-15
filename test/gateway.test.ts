@@ -20,7 +20,7 @@ describe('gateway auth', () => {
 	it('serves /v1/version with the right token', async () => {
 		const res = await api('/v1/version')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only' })
+		expect(await res.json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' } })
 	})
 
 	it('rejects a wrong token on an API route, with the one error shape', async () => {

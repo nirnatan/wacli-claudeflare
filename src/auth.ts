@@ -1,0 +1,60 @@
+import { tokenMatches } from './http'
+import { AGENT_SCOPES } from './scopes'
+import type { Scope } from './scopes'
+
+export const MIN_AGENT_TOKEN_LENGTH = 32
+
+export type AuthProblem = 'too-short' | 'same-as-api-token'
+
+/**
+ * `shared`: AGENT_TOKEN is not set, so API_TOKEN is still accepted as a bearer, with the agent's scopes. This is the state before the owner sets the secret.
+ * `split`: AGENT_TOKEN is the bearer, and API_TOKEN is the pages' password only.
+ * `misconfigured`: AGENT_TOKEN is set and unusable, so no bearer is accepted on an account route.
+ */
+export type AuthSetting = { readonly mode: 'shared' | 'split' } | { readonly mode: 'misconfigured'; readonly problem: AuthProblem }
+
+const trimmed = (raw: unknown): string => (typeof raw === 'string' ? raw.trim() : '')
+
+/**
+ * The only reader of both secrets. Surrounding whitespace is never part of a token: a header value loses it, so a secret set with it could never match.
+ * AGENT_TOKEN is optional, so it is not in the generated `Env`: `wrangler types` lists only what `secrets.required` names.
+ */
+export const secretsOf = (env: Env): { readonly api: string; readonly agent: string } => ({ api: trimmed(env.API_TOKEN), agent: trimmed((env as { AGENT_TOKEN?: unknown }).AGENT_TOKEN) })
+
+/** An empty value is unset. */
+export function readAuth(env: Env): AuthSetting {
+	const { api, agent } = secretsOf(env)
+	if (agent === '') return { mode: 'shared' }
+	if (agent === api) return { mode: 'misconfigured', problem: 'same-as-api-token' } // the agent would hold the pages' password
+	if (agent.length < MIN_AGENT_TOKEN_LENGTH) return { mode: 'misconfigured', problem: 'too-short' }
+	return { mode: 'split' }
+}
+
+/** The scopes a bearer carries on an account route; none means it is not a credential for one. */
+export async function bearerScopes(env: Env, presented: string): Promise<readonly Scope[]> {
+	const { api, agent } = secretsOf(env)
+	switch (readAuth(env).mode) {
+		case 'shared':
+			return (await tokenMatches(presented, api)) ? AGENT_SCOPES : []
+		case 'split':
+			return (await tokenMatches(presented, agent)) ? AGENT_SCOPES : []
+		case 'misconfigured':
+			return []
+	}
+}
+
+/** Whether the bearer is either configured secret, which is all `GET /v1/version` asks. */
+export async function holdsASecret(env: Env, presented: string): Promise<boolean> {
+	const { api, agent } = secretsOf(env)
+	const [apiMatch, agentMatch] = await Promise.all([tokenMatches(presented, api), agent === '' ? false : tokenMatches(presented, agent)])
+	return apiMatch || agentMatch
+}
+
+/** What `GET /v1/version` says about the setting: the mode and, when it is unusable, why. Nothing about either token. */
+export const describeAuth = (setting: AuthSetting): { mode: AuthSetting['mode']; problem?: AuthProblem } =>
+	setting.mode === 'misconfigured' ? { mode: setting.mode, problem: setting.problem } : { mode: setting.mode }
+
+export const MISCONFIGURED_TEXT: Record<AuthProblem, string> = {
+	'too-short': `AGENT_TOKEN is shorter than ${MIN_AGENT_TOKEN_LENGTH} characters`,
+	'same-as-api-token': 'AGENT_TOKEN is the same value as API_TOKEN',
+}

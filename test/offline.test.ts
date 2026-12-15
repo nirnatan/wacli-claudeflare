@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import { forgetWaVersion } from '../src/wa/socket-options'
 import { WebSocket } from '../src/wa/ws-shim'
-import { api, failure } from './helpers'
+import { asPages, failure } from './helpers'
 
 afterEach(() => {
 	forgetWaVersion()
@@ -19,7 +19,7 @@ it('refuses the WebSocket Baileys would open to WhatsApp', async () => {
 })
 
 it('fails a pairing for an account without a fake, instead of reaching WhatsApp', async () => {
-	const started = await api('/v1/accounts/unfaked/pairing', { method: 'POST', body: '{"method":"qr"}' })
+	const started = await asPages('unfaked', 'auth.start', { method: 'qr' })
 	expect(started.status).toBe(502)
 	expect(await started.json()).toEqual(failure('upstream'))
 })

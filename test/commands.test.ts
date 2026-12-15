@@ -1,28 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FakeWhatsApp } from './fake-whatsapp'
-import { api, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
+import { api, asPages, captureLogs, failure, JID, later, seedAccount, seedPaired, useFake } from './helpers'
 import { inObject } from './ui-helpers'
 
 const status = (account = 'acct') => api(`/v1/accounts/${account}/status`)
-const start = (body: unknown, account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
-const cancel = (account = 'acct') => api(`/v1/accounts/${account}/pairing`, { method: 'DELETE' })
-const logout = (account = 'acct', query = '') => api(`/v1/accounts/${account}/session${query}`, { method: 'DELETE' })
+// Pairing, cancelling and logging out are the pages' commands: no REST route reaches them (test/auth.test.ts).
+const start = (body: unknown, account = 'acct') => asPages(account, 'auth.start', body)
+const cancel = (account = 'acct') => asPages(account, 'auth.cancel')
+const logout = (account = 'acct', params: unknown = {}) => asPages(account, 'auth.logout', params)
 
-describe('auth.start over POST /pairing', () => {
-	it('returns 401 without a token', async () => {
-		expect((await api('/v1/accounts/acct/pairing', { method: 'POST', body: '{"method":"qr"}', token: null })).status).toBe(401)
-	})
-
-	it('returns 400 for malformed JSON and non-object bodies', async () => {
-		for (const body of ['{oops', '[]', 'null', '"text"', '7']) {
-			const res = await start(body)
-			expect(res.status, body).toBe(400)
-			expect(await res.json(), body).toEqual(failure('params'))
-		}
-	})
-
-	it('treats an empty body as no parameters, which the schema refuses', async () => {
-		const res = await start('')
+describe('auth.start', () => {
+	it('refuses no parameters, in the schema\'s words', async () => {
+		const res = await start({})
 		expect(res.status).toBe(400)
 		expect(await res.json()).toEqual(failure('params', 'method must be "qr" or "code"'))
 	})
@@ -58,7 +47,7 @@ describe('auth.start over POST /pairing', () => {
 	})
 })
 
-describe('the auth routes on a fresh account', () => {
+describe('the auth commands on a fresh account', () => {
 	it('reports unpaired', async () => {
 		const res = await status('fresh')
 		expect(res.status).toBe(200)
@@ -79,18 +68,18 @@ describe('the auth routes on a fresh account', () => {
 		expect(await res.json()).toEqual({ cancelled: false, state: { kind: 'unpaired' } })
 	})
 
-	it.each(['true', 'false'])('accepts force=%s as text', async (value) => {
-		expect(await (await logout('fresh', `?force=${value}`)).json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
+	it.each([true, false])('accepts force=%s', async (force) => {
+		expect(await (await logout('fresh', { force })).json()).toEqual({ state: { kind: 'unpaired' }, unlink: 'not_linked' })
 	})
 
-	it.each(['1', 'yes', 'TRUE', ''])('refuses force=%j', async (value) => {
-		const res = await logout('fresh', `?force=${value}`)
+	it.each(['true', 1, null])('refuses force=%j', async (force) => {
+		const res = await logout('fresh', { force })
 		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual(failure('params', 'force must be true or false'))
+		expect(await res.json()).toEqual(failure('params', 'force must be a boolean'))
 	})
 })
 
-describe('the auth routes on a paired account', () => {
+describe('the auth commands on a paired account', () => {
 	it('refuses a pairing with 409 and leaves the pairing alone', async () => {
 		await seedPaired('paired-start')
 		const res = await start({ method: 'qr' }, 'paired-start')
@@ -119,8 +108,8 @@ describe('the auth routes on a paired account', () => {
 	})
 })
 
-describe('DELETE /pairing once the phone accepted', () => {
-	it('refuses with 409 over HTTP, and the device keeps linking', async () => {
+describe('auth.cancel once the phone accepted', () => {
+	it('refuses with 409, and the device keeps linking', async () => {
 		const name = 'rest-linking'
 		const wa = new FakeWhatsApp()
 		await useFake(name, wa, (socket) => later(() => socket.offerQr('ref-1')))

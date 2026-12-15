@@ -6,6 +6,8 @@ import { Sql } from '../src/db/sql'
 import { findChat } from '../src/store/chats'
 import { getMessageByKey } from '../src/store/messages'
 import { SyncStateStore } from '../src/wa/sync-state'
+import type { SyncRan, SyncReport } from '../src/wa/sync'
+import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
 import { flush, seedAccount, seedPaired } from './helpers'
@@ -58,4 +60,13 @@ export const stored = (sql: Sql, id: string, chat = ANN) => {
 	return found ? getMessageByKey(sql, found.row.id, id) : null
 }
 
+/** The result of a run that was made: a failure or a held call fails the test. */
+export function ran(report: SyncReport): SyncRan {
+	if (!report.ok || report.result.outcome === 'held') throw new Error(`no run was made: ${JSON.stringify(report)}`)
+	return report.result
+}
+
 export const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+/** Lets the command cooldown pass, so the next command runs instead of answering with the last run (`SYNC_TIMING.commandCooldownMs`). */
+export const pastCooldown = () => settle(SYNC_TIMING.commandCooldownMs)

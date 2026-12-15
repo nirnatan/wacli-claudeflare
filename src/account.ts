@@ -2,11 +2,11 @@ import { DurableObject } from 'cloudflare:workers'
 import { Sql } from './db/sql'
 import { ensureStoreSchema } from './store/schema'
 import { CommandError } from './commands/define'
-import type { CommandContext } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
 import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { readServiceMode } from './service-mode'
+import type { Scope } from './scopes'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
@@ -33,7 +33,7 @@ export type HandshakeReport = HandshakeResult & { pairingKey: PairingKeyCheck; p
 
 const HANDSHAKE_ENDING = { version: 'failed', socket: 'failed', closed: 'closed', timeout: 'timeout' } as const satisfies Record<string, ConnectEnding>
 
-export class Account extends DurableObject<Env> implements CommandContext {
+export class Account extends DurableObject<Env> {
 	readonly session: Session<Intake>
 	readonly sync: SyncRunner
 	readonly sql: Sql
@@ -85,13 +85,14 @@ export class Account extends DurableObject<Env> implements CommandContext {
 		return { ...result, pairingKey, protobufLongString }
 	}
 
-	async execute<N extends CommandName>(name: N, params: unknown): Promise<CommandResult<N>> {
+	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
 		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
-			const value: CommandOutput<N> = await commandNamed(name).execute(this, params)
+			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
+			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {
 			if (err instanceof CommandError || err instanceof SessionError) {

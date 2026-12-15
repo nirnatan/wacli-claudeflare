@@ -8,8 +8,9 @@ import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ANN, BOB, GROUP } from './fixtures/events'
 import { fail } from './fake-whatsapp'
 import { captureLogs, flush } from './helpers'
-import { inAccount, openQueue, settle, startRun } from './sync-helpers'
+import { inAccount, openQueue, pastCooldown, ran, settle, startRun } from './sync-helpers'
 import type { Harness } from './sync-helpers'
+import { ALL_SCOPES } from '../src/scopes'
 
 beforeEach(() => {
 	vi.useFakeTimers()
@@ -184,6 +185,7 @@ describe('the group query of a run', () => {
 				expect(await run).toMatchObject({ ok: true, result: { ended: 'quiet' } })
 				expect(h.wa.last.calls).not.toContain('groups')
 				expect(lastOf(h)).toBeNull() // no attempt
+				await pastCooldown()
 				const { run: second } = await sync(h)
 				expect(h.wa.last.calls).toContain('groups')
 				h.wa.last.answerGroups([])
@@ -231,7 +233,7 @@ describe('the group query of a run', () => {
 				await settle(3 * GROUP_QUERY.holdMs)
 				const report = await run
 				expect(report).toMatchObject({ ok: true, result: { groupFetch: { result: 'ok', count: 2 } } })
-				expect(report.ok && report.result.groupFetch?.ms).toBeGreaterThan(GROUP_QUERY.holdMs)
+				expect(ran(report).groupFetch?.ms).toBeGreaterThan(GROUP_QUERY.holdMs)
 				expect(groupRow(h.sql, GROUP)?.name).toBe('Trip planning')
 				expect(lastOf(h)?.retry).toBeNull()
 			},
@@ -251,7 +253,7 @@ describe('the group query of a run', () => {
 				const report = await run
 				expect(report).toMatchObject({ ok: true, result: { outcome: 'partial', ended: 'deadline', groupFetch: { why: 'first', result: 'timeout' } } })
 				expect(report).not.toHaveProperty('result.groupFetch.count')
-				expect(report.ok && report.result.counters.unknownChats).toBe(0) // no groups.update at all, empty or not
+				expect(ran(report).counters.unknownChats).toBe(0) // no groups.update at all, empty or not
 				expect(lastOf(h)?.retry).toBe('unanswered')
 				await flush()
 				expect(vi.getTimerCount()).toBe(0)
@@ -343,7 +345,7 @@ describe('the group query of a run', () => {
 				h.wa.last.queueSent()
 				await flush()
 				expect(h.wa.last.calls).toContain('groups')
-				const loggedOut = h.account.execute('auth.logout', { force: false })
+				const loggedOut = h.account.execute('auth.logout', { force: false }, ALL_SCOPES)
 				await flush()
 				expect(await run).toMatchObject({ ok: false, failure: { code: 'conflict' } })
 				await loggedOut
@@ -380,6 +382,7 @@ describe('what the group query costs in rows (PLAN.md, "Free tier budget")', () 
 			const groups = [metadata(GROUP, 'Trip planning'), metadata(OTHER, 'Book club')]
 			const store = new GroupFetchStore(h.sql)
 			const cost = async (ageMs: number, during?: () => Promise<void>) => {
+				await pastCooldown()
 				store.record(Date.now() - ageMs, { why: 'stale', result: 'ok' }) // through the harness's own counter, so only the run's rows are counted below
 				return rowsOf(h, async () => {
 					await (await sync(h, during)).run

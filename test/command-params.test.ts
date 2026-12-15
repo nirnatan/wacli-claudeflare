@@ -6,6 +6,7 @@ import type { Account } from '../src/account'
 import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
 import { captureLogs } from './helpers'
+import { ALL_SCOPES } from '../src/scopes'
 
 // Every registered command, so a new one is walked too: the compiler refuses this record until it names it.
 const EVERY: Record<CommandName, true> = {
@@ -71,7 +72,7 @@ describe('what a refused parameter says, for every command', () => {
 	it.each(CALLS)('%s with %s is refused in the service\'s own words, quoting nothing sent, in the answer and the log line', (name, _what, params) =>
 		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (instance: Account) => {
 			const lines = captureLogs()
-			const result = await instance.execute(name, params)
+			const result = await instance.execute(name, params, ALL_SCOPES)
 			expect(result).toMatchObject({ ok: false, code: expect.stringMatching(/^(params|not_found)$/) }) // a string where an id goes is an id nothing has
 			expect(JSON.stringify(result)).not.toMatch(TRACES)
 			expect(lines.length).toBe(1)

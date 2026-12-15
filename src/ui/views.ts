@@ -4,6 +4,8 @@ import type { CommandFailureCode } from '../commands/define'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
+import { MISCONFIGURED_TEXT } from '../auth'
+import type { AuthSetting } from '../auth'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
@@ -205,9 +207,16 @@ const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
 const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
 <p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
 
-export const accountPage = (account: string, status: AnyStatus, mode: ServiceModeSetting, retry?: StartRetry): Markup => {
+const authNote = (auth: AuthSetting): Markup =>
+	auth.mode === 'misconfigured'
+		? html`<p class="error">${MISCONFIGURED_TEXT[auth.problem]}, so the API accepts no bearer token until it is replaced. These pages are not affected.</p>`
+		: auth.mode === 'shared'
+			? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent's key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`
+			: html`<p class="muted">An agent's key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`
+
+export const accountPage = (account: string, status: AnyStatus, mode: ServiceModeSetting, auth: AuthSetting, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${body}${switchForm(account)}`, refresh }, true)
+	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, true)
 }
 
 const UNLINK_TEXT: Record<Unlink, string> = {

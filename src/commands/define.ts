@@ -3,6 +3,7 @@ import type { Session } from '../wa/session'
 import type { ServiceMode } from '../service-mode'
 import type { SessionErrorCode } from '../wa/errors'
 import type { Sql } from '../db/sql'
+import type { Scope } from '../scopes'
 import type { SyncPort } from '../wa/sync'
 
 export class CommandError extends Error {
@@ -30,6 +31,9 @@ export class CommandError extends Error {
  * - `local`: changes data kept in this service only.
  * - `read`: only reads local data.
  *
+ * Each effect has a scope, which is what a caller's credential must carry (`SCOPE_OF_EFFECT`): `read`, `fetch` needs `sync`, `outbound` needs `send`,
+ * `session` and `local` need `admin`, which no bearer token has. A command whose effect gives the wrong scope names its own (`auth.status`).
+ *
  * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
  * connect. The scheduled sync will use that.
  */
@@ -41,6 +45,22 @@ export const paramsOf = <const Entries extends v.ObjectEntries>(entries: Entries
 
 export type CommandEffect = 'session' | 'outbound' | 'fetch' | 'local' | 'read'
 
+/** The scope a command needs unless it names its own. A new effect does not compile until it has one. */
+export const SCOPE_OF_EFFECT: Record<CommandEffect, Scope> = {
+	read: 'read',
+	fetch: 'sync',
+	outbound: 'send',
+	session: 'admin', // pairing, cancelling and unlinking change the linked-devices list on the phone
+	local: 'admin',
+}
+
+const MISSING_SCOPE: Record<Scope, string> = {
+	read: 'this token cannot read',
+	sync: 'this token cannot sync',
+	send: 'this token cannot send',
+	admin: 'this token cannot pair or unlink the account; use the pages',
+}
+
 const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch', 'local', 'read'])
 
 export interface CommandContext {
@@ -48,6 +68,7 @@ export interface CommandContext {
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
+	readonly scopes: ReadonlySet<Scope> // what the caller's credential carries; the account builds one for each call
 }
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'
@@ -62,21 +83,26 @@ export interface CommandFailure {
 export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Result extends object = object> {
 	readonly params: Schema
 	readonly effect: CommandEffect
+	readonly scope: Scope // what a caller must carry to run it
 	readonly description?: string // what an agent reads to choose the command (PR 8b's tools); every read command has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
 }
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
+	readonly scope?: Scope // only when the effect's scope is wrong for this command: `auth.status` is a session command that a reader may call
 	readonly description?: string
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
 }): Command<Schema, Result> {
+	const scope = spec.scope ?? SCOPE_OF_EFFECT[spec.effect]
 	return {
 		params: spec.params,
 		effect: spec.effect,
+		scope,
 		description: spec.description,
 		execute: async (context, rawParams) => {
+			if (!context.scopes?.has(scope)) throw new CommandError('forbidden', MISSING_SCOPE[scope]) // before anything else: who is asking comes before what is asked
 			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
 				throw new CommandError('forbidden', 'this service is in read-only mode, so it cannot do this on WhatsApp; the mode is a deploy setting (SERVICE_MODE), not something a caller can change')
 			}
