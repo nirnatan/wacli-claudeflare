@@ -44,7 +44,7 @@ export function chatDetail(sql: Sql, row: ChatRow, withMembers: boolean): ChatDe
 		description: meta.description,
 		ownerJid: meta.owner,
 		memberCount: meta.participants.length,
-		...(withMembers ? { participants: members.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })) } : {}),
+		...(withMembers ? { members: members.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })) } : {}),
 	}
 	return { ...chatView(row, chatNameOf(row, names)), altJid: row.altJid, group }
 }

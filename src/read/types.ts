@@ -43,7 +43,7 @@ export interface GroupView {
 	description: string | null
 	ownerJid: string | null
 	memberCount: number // as of the last group event the service stored
-	participants?: GroupMember[] // only when the caller asked for the members; absent means not asked, never an empty group
+	members?: GroupMember[] // only when the caller asked for the members; absent means not asked, never an empty group
 }
 
 export interface ChatDetail extends ChatView {

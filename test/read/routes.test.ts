@@ -129,7 +129,7 @@ describe('GET /chats/:chat', () => {
 					description: 'Where and when',
 					ownerJid: ANN_LID,
 					memberCount: 3,
-					participants: [
+					members: [
 						{ jid: ANN_LID, altJid: ANN, name: 'Ann Example', admin: 'admin' },
 						{ jid: BOB, altJid: null, name: 'Bob P', admin: 'superadmin' },
 						{ jid: STRANGER_LID, altJid: null, name: null, admin: null },
