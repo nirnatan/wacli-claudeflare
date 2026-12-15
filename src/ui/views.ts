@@ -2,6 +2,7 @@ import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
 import type { CommandFailureCode } from '../commands/define'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
+import type { SyncStatus } from '../wa/sync'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
@@ -11,6 +12,7 @@ import type { Markup } from './html'
 import { accountPath } from './paths'
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
+type PageStatus = AnyStatus & { sync: SyncStatus }
 
 const REFRESH_SECONDS = 3
 
@@ -128,8 +130,39 @@ const formatCode = (code: string): string => `${code.slice(0, 4)} ${code.slice(4
 
 const linkedNumber = (jid: string): string => `+${jidDecode(jid)?.user ?? jid}`
 
-const pairedBody = (account: string, jid: string, pairedAt: number): Markup => html`<p>Linked to <strong>${linkedNumber(jid)}</strong> since ${new Date(pairedAt).toISOString()}.</p>
+const DATABASE_CAP_BYTES = 1_000_000_000 // 1 GB a Durable Object on the Free plan, the lower documented figure (PLAN.md, "Free tier budget")
+const WARN_SHARE = 0.8
+
+const percent = (part: number, whole: number): string => `${Math.round((part / whole) * 100)}%`
+const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ',') // toLocaleString cost the gateway about 50 ms of CPU on its first call
+const size = (bytes: number): string =>
+	bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} kB`
+const iso = (ms: number): string => new Date(ms).toISOString()
+const line = (warn: boolean, text: string): Markup => (warn ? html`<p class="error">${text}</p>` : html`<p>${text}</p>`)
+
+const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncStatus): string => {
+	if (lastOutcome === null) return 'No sync has run yet.'
+	const at = running === null && lastAttemptAt !== null ? `, ${lastOutcome === 'interrupted' ? 'started' : 'ended'} ${iso(lastAttemptAt)}` : '' // a running attempt's time is its own start
+	return `Last sync: ${lastOutcome}${at}${lastError === null ? '' : `, error ${lastError.code}`}.`
+}
+
+// Codes, counts and times only: an error's message can quote what WhatsApp sent.
+const syncHealth = (sync: SyncStatus): Markup => {
+	const { rows, limit } = sync.budget
+	return html`<h2>Sync</h2>
+${sync.running !== null && line(false, `A sync is running, since ${iso(sync.running.since)}.`)}
+${line(false, lastSyncText(sync))}
+${line(false, `Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : iso(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
+${sync.consecutiveFailures > 0 && line(true, `Consecutive failures: ${sync.consecutiveFailures}.`)}
+${sync.interruptedRuns > 0 && line(false, `Interrupted runs: ${sync.interruptedRuns}.`)}
+${line(rows > limit * WARN_SHARE, `Rows written today: ${count(rows)} of ${count(limit)} (${percent(rows, limit)}).`)}
+${line(sync.databaseSize > DATABASE_CAP_BYTES * WARN_SHARE, `Database: ${size(sync.databaseSize)} of 1 GB (${percent(sync.databaseSize, DATABASE_CAP_BYTES)}).`)}
+${line(false, `Newest message: ${sync.newestMessageAt === null ? 'none stored' : iso(sync.newestMessageAt)}.`)}`
+}
+
+const pairedBody = (account: string, jid: string, pairedAt: number, sync: SyncStatus): Markup => html`<p>Linked to <strong>${linkedNumber(jid)}</strong> since ${new Date(pairedAt).toISOString()}.</p>
 <form method="post" action="${accountPath(account, 'connect')}"><button>Check connection</button></form>
+${syncHealth(sync)}
 <h2>Log out this device</h2>
 <form method="post" action="${accountPath(account, 'logout')}">
 <label><input type="checkbox" name="force"> Delete locally even if WhatsApp cannot be reached</label>
@@ -176,14 +209,14 @@ const pairingBody = (account: string, pairing: Extract<AnyStatus, { pairing: unk
 	}
 }
 
-const accountBody = (account: string, status: AnyStatus, retry?: StartRetry): Layout => {
+const accountBody = (account: string, status: PageStatus, retry?: StartRetry): Layout => {
 	if ('pairing' in status) return pairingBody(account, status.pairing)
 	const { state } = status
 	switch (state.kind) {
 		case 'unpaired':
 			return { title: 'Not paired', body: startForms(account, retry) }
 		case 'paired':
-			return { title: 'Paired', body: pairedBody(account, state.jid, state.pairedAt) }
+			return { title: 'Paired', body: pairedBody(account, state.jid, state.pairedAt, status.sync) }
 		case 'revoked':
 			return {
 				title: 'Session ended',
@@ -214,7 +247,7 @@ const authNote = (auth: AuthSetting): Markup =>
 			? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent's key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`
 			: html`<p class="muted">An agent's key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`
 
-export const accountPage = (account: string, status: AnyStatus, mode: ServiceModeSetting, auth: AuthSetting, retry?: StartRetry): Markup => {
+export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
 	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, true)
 }
