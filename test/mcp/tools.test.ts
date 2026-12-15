@@ -5,7 +5,7 @@ import { AGENT_SCOPES, ALL_SCOPES } from '../../src/scopes'
 import { defineCommand, paramsOf } from '../../src/commands/define'
 import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
 
-const NAMES = ['auth_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
+const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
 const byName = (name: string) => allTools().find((tool) => tool.definition.name === name)?.definition
 
 describe('which commands are tools', () => {
@@ -32,9 +32,9 @@ describe('which commands are tools', () => {
 		expect(() => toolsOf([['chats.list', make('read', 'chats.list')]])).toThrow('chats.list names a tool that is not a valid tool name')
 	})
 
-	it('leave out pairing, cancelling and logging out, whose scope is admin', () => {
+	it('leave out pairing, cancelling, logging out and the pages\' status, whose scope is admin', () => {
 		const admin = commandEntries.filter(([, command]) => command.scope === 'admin')
-		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.cancel', 'auth.logout'])
+		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.status', 'auth.cancel', 'auth.logout'])
 		for (const [, command] of admin) expect(command.tool).toBeUndefined()
 	})
 
@@ -115,11 +115,6 @@ describe('the input schema, from the command\'s valibot schema', () => {
 	it('describes what a transform does in words, since the schema says what a caller sends: the phone number and the time of the inbox', () => {
 		expect(properties('chats_lookup').phone).toMatchObject({ type: 'string', description: expect.stringMatching(/country code.*leading plus.*7 to 15 digits/) })
 		expect(properties('messages_since').since).toMatchObject({ type: 'string', pattern: expect.stringContaining('Z$'), description: expect.stringMatching(/ISO 8601 time in UTC ending in Z.*exist/) })
-	})
-
-	it('says plainly that a connection check is the owner\'s, and that the pairing flag is not for the model', () => {
-		expect(properties('auth_status').connect?.description).toMatch(/always refused as forbidden/)
-		expect(properties('auth_status').drawQr?.description).toMatch(/Leave it out/)
 	})
 
 	it('is refused for a schema that is not an object, so a command that cannot be a tool fails when it is made', () => {

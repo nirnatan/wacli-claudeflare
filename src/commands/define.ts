@@ -32,7 +32,7 @@ export class CommandError extends Error {
  * - `read`: only reads local data.
  *
  * Each effect has a scope, which is what a caller's credential must carry (`SCOPE_OF_EFFECT`): `read`, `fetch` needs `sync`, `outbound` needs `send`,
- * `session` and `local` need `admin`, which no bearer token has. A command whose effect gives the wrong scope names its own (`auth.status`).
+ * `session` and `local` need `admin`, which no bearer token has. A command whose effect gives the wrong scope names its own; none does today.
  *
  * Five labels rather than a send flag, because the label also says whether a command needs a connection: `read` and `local` never
  * connect. The scheduled sync will use that.
@@ -97,7 +97,7 @@ export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Resul
 
 export function defineCommand<Schema extends v.GenericSchema, Result extends object>(spec: {
 	readonly effect: CommandEffect
-	readonly scope?: Scope // only when the effect's scope is wrong for this command: `auth.status` is a session command that a reader may call
+	readonly scope?: Scope // only when the effect's scope is wrong for this command, such as a store-only `local` command an agent should call
 	readonly tool?: string
 	readonly description?: string
 	readonly params: Schema

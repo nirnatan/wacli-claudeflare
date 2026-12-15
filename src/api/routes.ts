@@ -55,7 +55,7 @@ export function route(row: Omit<Route, typeof checked>): Route {
 }
 
 export const ROUTES: readonly Route[] = [
-	route({ method: 'GET', path: '/status', command: 'auth.status', params: {} }),
+	route({ method: 'GET', path: '/status', command: 'account.status', params: {} }),
 	route({ method: 'POST', path: '/sync', command: 'sync', params: {} }),
 	route({ method: 'GET', path: '/chats', command: 'chats.list', params: { kind: 'query', unread: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'POST', path: '/chats/lookup', command: 'chats.lookup', params: { phone: 'body' } }),

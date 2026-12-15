@@ -1,4 +1,5 @@
 import type { ChatKind, MessageKind } from '../store/types'
+import type { SyncErrorCode, SyncOutcome } from '../wa/sync-state'
 
 /**
  * What the read commands return, written once for the REST routes, the MCP tools (PR 8b) and the tests.
@@ -157,3 +158,15 @@ export type MessagesSearchResult = Listed<SearchHit>
 export type MessagesSinceResult = Listed<MessageInChat>
 export type MessagesGetResult = One<MessageDetail>
 export type ContactsListResult = Listed<ContactView>
+
+/**
+ * Where the account stands, as an agent needs it: whether WhatsApp still delivers to this service, and how fresh the store is (`syncedAt`).
+ * It carries no pairing QR or code, no budget and no database size: those are the owner's, on the pages.
+ */
+export interface AccountStatusResult {
+	whatsapp: 'linked' | 'not_linked' | 'pairing' | 'logged_out' // logged_out: WhatsApp removed this device
+	ownerAction?: string // when not linked: what to tell the owner, who links it from the pages
+	syncing: boolean
+	nextSyncAt: IsoTime | null // null when nothing is scheduled, which is so while the account is not linked
+	lastSync: { outcome: SyncOutcome; endedAt?: IsoTime; error?: { code: SyncErrorCode; message: string } } | null // endedAt is absent while a sync runs
+}

@@ -214,7 +214,7 @@ describe('routing', () => {
 		const unknown = await api('/uix', { token: null })
 		expect(unknown.status).toBe(401)
 		expect(unknown.headers.get('Content-Security-Policy')).toBeNull()
-		expect(await (await api('/v1/accounts/ui-v1/status')).json()).toEqual({ state: { kind: 'unpaired' }, sync: expect.any(Object) })
+		expect(await (await api('/v1/accounts/ui-v1/status')).json()).toMatchObject({ whatsapp: 'not_linked' })
 	})
 })
 

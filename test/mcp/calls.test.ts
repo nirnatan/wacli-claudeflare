@@ -34,7 +34,7 @@ describe('a tool returns what its command returns, as REST does', () => {
 		['messages_since', () => mcp('messages_since', { since: SINCE, incoming: true }), () => get(ACCOUNT, `/messages?since=${SINCE}&incoming=true`)],
 		['messages_get', () => mcp('messages_get', { message: k.m.hello }), () => get(ACCOUNT, `/messages/${k.m.hello}`)],
 		['contacts_list', () => mcp('contacts_list', {}), () => get(ACCOUNT, '/contacts')],
-		['auth_status', () => mcp('auth_status', {}), () => get(ACCOUNT, '/status')],
+		['account_status', () => mcp('account_status', {}), () => get(ACCOUNT, '/status')],
 	]
 
 	it.each(same)('%s', async (_name, viaMcp, viaRest) => {
@@ -81,17 +81,10 @@ describe('what a failure looks like to a model', () => {
 		expect(value).toEqual({ error: { code: 'params', message: text } })
 	})
 
-	it('refuses a connection check as forbidden, which is the scope check inside execute reached through MCP', async () => {
-		const { isError, value, reply } = await mcp('auth_status', { connect: true })
-		expect(reply.status).toBe(200)
-		expect(isError).toBe(true)
-		expect(value).toEqual({ error: { code: 'forbidden', message: 'this token cannot open a connection; use the pages' } })
-	})
-
 	it('says there is no such tool for a name it does not list, as a protocol error, without the name', async () => {
 		const { reply } = await mcp('auth_start', { method: 'qr' })
 		expect(reply.json.error).toEqual({ code: -32602, message: 'there is no such tool' })
-		for (const name of ['auth_cancel', 'auth_logout', 'auth.status', 'SECRETTOOL']) {
+		for (const name of ['auth_cancel', 'auth_logout', 'auth_status', 'account.status', 'SECRETTOOL']) {
 			const refused = await mcp(name)
 			expect(refused.reply.json.error.code).toBe(-32602)
 			expect(JSON.stringify(refused.reply.json)).not.toContain('SECRET')
@@ -148,13 +141,13 @@ describe('the log of a call', () => {
 			['messages_since', { since: new Date(T).toISOString() }],
 			['messages_get', { message: k.m.hello }],
 			['contacts_list', {}],
-			['auth_status', {}],
+			['account_status', {}],
 		]
 		for (const [tool, args] of calls) expect((await mcp(tool, args)).isError, tool).toBe(false)
 		await callTool('chats_list', {}, { account: ACCOUNT, era: 'legacy' })
 		expect(lines).toHaveLength(calls.length + 1)
 		expect(lines.map((line) => line.kind)).toEqual(Array(calls.length + 1).fill('command'))
-		expect(lines.slice(0, calls.length).map((line) => line.name)).toEqual(['chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'auth.status'])
+		expect(lines.slice(0, calls.length).map((line) => line.name)).toEqual(['chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'account.status'])
 		const dump = JSON.stringify(lines)
 		expect(dump).not.toMatch(/<(jid|digits|secret|code)>/)
 		expect(dump).not.toMatch(/@(s\.whatsapp\.net|lid|g\.us)/)
@@ -190,7 +183,7 @@ describe('rows a call writes', () => {
 			['messages_since', { since: '2025-01-01T00:00:00Z', incoming: true }],
 			['messages_get', { message: k.m.hello }],
 			['contacts_list', {}],
-			['auth_status', {}],
+			['account_status', {}],
 		] as const) {
 			expect((await mcp(tool, args)).isError, tool).toBe(false)
 		}

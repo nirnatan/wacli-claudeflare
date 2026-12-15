@@ -14,13 +14,13 @@ import { argsFor, CASES, envFileFor, startGroup, stopAll, stopOnSignals } from '
 
 const PORT = 8795
 const READY_MS = 90_000
-export const EXPECTED_TOOLS = ['auth_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
+export const EXPECTED_TOOLS = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
 
 /** What the check read off one client: the steps it took, as lines with no value in them but a status, a name or a count. */
-export const describeRun = (label, { tools, status, forbidden, unknown, paired }) => [
+export const describeRun = (label, { tools, status, refused, unknown, whatsapp }) => [
   `${label}: listed ${tools.length} tools${JSON.stringify(tools) === JSON.stringify(EXPECTED_TOOLS) ? ' (the expected ones, in order)' : ' (NOT the expected ones)'}`,
-  `${label}: auth_status ${status}, paired ${paired}`,
-  `${label}: connect refused as ${forbidden}`,
+  `${label}: account_status ${status}, whatsapp ${whatsapp}`,
+  `${label}: an argument the tool does not take refused as ${refused}`,
   `${label}: a tool that is not listed ${unknown}`,
 ]
 
@@ -28,8 +28,8 @@ const textOf = (result) => JSON.parse(result.content[0].text)
 
 async function exercise(client) {
   const { tools } = await client.listTools()
-  const status = await client.callTool({ name: 'auth_status', arguments: {} })
-  const refused = await client.callTool({ name: 'auth_status', arguments: { connect: true } })
+  const status = await client.callTool({ name: 'account_status', arguments: {} })
+  const refused = await client.callTool({ name: 'account_status', arguments: { connect: true } })
   let unknown
   try {
     await client.callTool({ name: 'auth_start', arguments: { method: 'qr' } })
@@ -38,7 +38,7 @@ async function exercise(client) {
     unknown = 'is refused'
   }
   await client.close()
-  return { tools: tools.map((tool) => tool.name), status: status.isError ? 'failed' : 'ok', paired: textOf(status).state?.kind, forbidden: refused.isError ? textOf(refused).error.code : 'not refused (WRONG)', unknown }
+  return { tools: tools.map((tool) => tool.name), status: status.isError ? 'failed' : 'ok', whatsapp: textOf(status).whatsapp, refused: refused.isError ? textOf(refused).error.code : 'not refused (WRONG)', unknown }
 }
 
 async function waitUntilUp(base, child) {

@@ -4,7 +4,7 @@ import type { DrawnStatus } from '../ui/qr'
 import type { StatusResult } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { StartInput } from '../wa/session'
-import { CommandError, defineCommand, paramsOf } from './define'
+import { defineCommand, paramsOf } from './define'
 
 export const phone = v.pipe(
 	v.string('phone must be a string'),
@@ -26,17 +26,12 @@ export const authCommands = {
 		run: ({ session }, input) => session.start(input),
 	}),
 	'auth.status': defineCommand({
-		effect: 'session',
-		tool: 'auth_status',
-		scope: 'read', // an agent checks where the account stands; connecting is not reading, so `connect` asks for admin below
-		description:
-			'Where the account stands: whether it is paired, and the sync schedule, the last run and the day\'s budget. Pairing, unpairing and opening a connection are the owner\'s, done from the pages, and are not available here.',
+		effect: 'session', // the pages' view: the pairing QR or code, the budget and the database size; an agent reads `account.status`
 		params: paramsOf({
-			connect: v.optional(v.pipe(v.boolean('connect must be a boolean'), v.description('Opens a connection to WhatsApp. Only the owner may, from the pages: with this service\'s agent token it is always refused as forbidden. Leave it out.')), false),
-			drawQr: v.optional(v.pipe(v.boolean('drawQr must be a boolean'), v.description('For the pairing page. Leave it out.')), false), // GET /status leaves it out, and API clients draw from the text
+			connect: v.optional(v.boolean('connect must be a boolean'), false),
+			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false),
 		}),
-		run: async ({ session, sync, scopes }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus }> => {
-			if (connect && !scopes.has('admin')) throw new CommandError('forbidden', 'this token cannot open a connection; use the pages')
+		run: async ({ session, sync }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus }> => {
 			const status = await session.status({ connect })
 			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status() } // the schedule, the last run and the day's budget, beside the session
 		},

@@ -25,6 +25,7 @@ describe('rows a read writes, through Account.execute', () => {
 				await instance.execute('chats.list', { unread: true }, ALL_SCOPES),
 				await instance.execute('chats.find', { name: 'ann' }, ALL_SCOPES),
 				await instance.execute('messages.since', { since: '2025-01-01T00:00:00Z', incoming: true }, ALL_SCOPES),
+				await instance.execute('account.status', {}, ALL_SCOPES),
 			]
 			expect(results.every((result) => result.ok)).toBe(true)
 			return instance.sql.counts.written - before

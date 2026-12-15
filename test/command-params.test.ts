@@ -14,6 +14,7 @@ const EVERY: Record<CommandName, true> = {
 	'auth.status': true,
 	'auth.cancel': true,
 	'auth.logout': true,
+	'account.status': true,
 	sync: true,
 	'chats.list': true,
 	'chats.get': true,

@@ -1,0 +1,33 @@
+import { isoTimeOrNull } from '../read/time'
+import type { AccountStatusResult } from '../read/types'
+import type { SessionState } from '../wa/session-state'
+import { paramsOf } from './define'
+import { defineRead } from './read'
+
+const WHATSAPP: Record<SessionState['kind'], AccountStatusResult['whatsapp']> = { unpaired: 'not_linked', pairing: 'pairing', paired: 'linked', revoked: 'logged_out' }
+
+const OWNER_ACTION = "Nothing new arrives until the owner links this service to their WhatsApp again from the service's pages. Tell the owner; no tool can link it."
+
+export const accountCommands = {
+	'account.status': defineRead({
+		tool: 'account_status',
+		description:
+			"WhatsApp link and freshness: whether the owner's WhatsApp is linked to this service, when the stored messages were last synced (`syncedAt`), whether a sync is running, when the next is due, and how the last ended. When `whatsapp` is not `linked`, `ownerAction` says what to tell the owner.",
+		params: paramsOf({}),
+		run: ({ session, sync }): AccountStatusResult => {
+			const status = sync.status()
+			const whatsapp = WHATSAPP[session.state.kind]
+			const endedAt = status.running === null ? isoTimeOrNull(status.lastAttemptAt) : null // while a run is in flight, the attempt's time is its start
+			return {
+				whatsapp,
+				...(whatsapp === 'linked' ? {} : { ownerAction: OWNER_ACTION }),
+				syncing: status.running !== null,
+				nextSyncAt: isoTimeOrNull(status.nextSyncAt),
+				lastSync:
+					status.lastOutcome === null
+						? null
+						: { outcome: status.lastOutcome, ...(endedAt === null ? {} : { endedAt }), ...(status.lastError === null ? {} : { error: status.lastError }) },
+			}
+		},
+	}),
+}
