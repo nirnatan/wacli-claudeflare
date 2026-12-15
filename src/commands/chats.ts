@@ -38,9 +38,12 @@ export const chatCommands = {
 	'chats.get': defineRead({
 		tool: 'chats_get',
 		description:
-			"Returns one WhatsApp chat by its id, with both forms of a person's JID and, for a group, its description and members with their names. `group` is null when the service has not stored the group's details.",
-		params: paramsOf({ chat: idText('chat', 'The `id` of a chat, as chats_list, chats_find or a message gave it.') }),
-		run: ({ sql }, { chat }): ChatsGetResult => ({ item: chatDetail(sql, getChat(sql, chatIdOf(chat)) ?? notFound('chat')) }),
+			"Returns one WhatsApp chat by its id, with both forms of a person's JID and, for a group, its description, owner and `memberCount`. Set `members` to true to also list the members with their names: a large group's list is tens of kilobytes. `group` is null when the service has not stored the group's details.",
+		params: paramsOf({
+			chat: idText('chat', 'The `id` of a chat, as chats_list, chats_find or a message gave it.'),
+			members: v.optional(v.pipe(v.boolean('members must be a boolean'), v.description('true also lists the members of a group, each with its JID, name and admin role; false, the default, gives only their count.')), false),
+		}),
+		run: ({ sql }, { chat, members }): ChatsGetResult => ({ item: chatDetail(sql, getChat(sql, chatIdOf(chat)) ?? notFound('chat'), members) }),
 	}),
 	// A phone number and a name are private, so they come in a body, never in a URL (decision 13). `phone` is the same rule `auth.start` applies.
 	'chats.lookup': defineRead({

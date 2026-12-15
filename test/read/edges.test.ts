@@ -124,6 +124,6 @@ describe('a person held as two contact rows', () => {
 	})
 
 	it('names a group member the same way', async () => {
-		expect((await json(await get(account, `/chats/${chats.group}`))).item.group.participants).toEqual([{ jid: PN, altJid: LID, name: 'Saved Sam', admin: null }])
+		expect((await json(await get(account, `/chats/${chats.group}?members=true`))).item.group.members).toEqual([{ jid: PN, altJid: LID, name: 'Saved Sam', admin: null }])
 	})
 })

@@ -314,7 +314,7 @@ describe('the options a command takes, and the scope each needs', () => {
 		'auth.cancel': {},
 		'auth.logout': { force: 'admin' },
 		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
-		'chats.get': { chat: 'read' },
+		'chats.get': { chat: 'read', members: 'read' },
 		'chats.lookup': { phone: 'read' },
 		'chats.find': { name: 'read', limit: 'read' },
 		'messages.list': { chat: 'read', since: 'read', cursor: 'read', limit: 'read' },

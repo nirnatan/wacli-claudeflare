@@ -108,8 +108,11 @@ describe('GET /chats', () => {
 })
 
 describe('GET /chats/:chat', () => {
-	it('returns a group with its details and the names of its members', async () => {
-		const res = await get(ACCOUNT, `/chats/${k.group}`)
+	it('returns a group with its details and the count of its members, and names them only when asked', async () => {
+		const lean = await json(await get(ACCOUNT, `/chats/${k.group}`))
+		expect(lean.item.group).toEqual({ description: 'Where and when', ownerJid: ANN_LID, memberCount: 3 })
+		expect(await json(await get(ACCOUNT, `/chats/${k.group}?members=false`))).toEqual(lean)
+		const res = await get(ACCOUNT, `/chats/${k.group}?members=true`)
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({
 			item: {
@@ -125,7 +128,8 @@ describe('GET /chats/:chat', () => {
 				group: {
 					description: 'Where and when',
 					ownerJid: ANN_LID,
-					participants: [
+					memberCount: 3,
+					members: [
 						{ jid: ANN_LID, altJid: ANN, name: 'Ann Example', admin: 'admin' },
 						{ jid: BOB, altJid: null, name: 'Bob P', admin: 'superadmin' },
 						{ jid: STRANGER_LID, altJid: null, name: null, admin: null },
@@ -136,6 +140,13 @@ describe('GET /chats/:chat', () => {
 		})
 	})
 
+	it('says members=true of a chat with no group details is still no group, and refuses a members that is not true or false', async () => {
+		expect((await json(await get(ACCOUNT, `/chats/${k.ann}?members=true`))).item.group).toBeNull()
+		const res = await get(ACCOUNT, `/chats/${k.group}?members=maybe`)
+		expect(res.status).toBe(400)
+		expect(await res.json()).toEqual(failure('params', 'members must be true or false'))
+	})
+
 	it('returns a one-to-one chat with no group', async () => {
 		expect(await json(await get(ACCOUNT, `/chats/${k.ann}`))).toEqual({ item: { ...ann(), altJid: ANN, group: null }, syncedAt: iso(SYNCED_AT) })
 	})
@@ -143,7 +154,7 @@ describe('GET /chats/:chat', () => {
 	it.each([['chat_9999'], ['chat_0'], ['chat_01'], ['chat_-1'], ['chat_1.5'], ['chat_'], ['chat_99999999999999999999'], ['msg_1'], ['1'], ['x']])('answers not_found for %s, and never quotes it', async (id) => {
 		const res = await get(ACCOUNT, `/chats/${id}`)
 		expect(res.status).toBe(404)
-		expect(await res.json()).toEqual(failure('not_found', 'there is no such chat'))
+		expect(await res.json()).toEqual(failure('not_found', 'there is no such chat: take the id from a chat list or a search result'))
 	})
 })
 
@@ -345,14 +356,14 @@ describe('GET /chats/:chat/messages', () => {
 		for (const id of ['chat_9999', 'nonsense']) {
 			const res = await get(ACCOUNT, `/chats/${id}/messages`)
 			expect(res.status).toBe(404)
-			expect(await res.json()).toEqual(failure('not_found', 'there is no such chat'))
+			expect(await res.json()).toEqual(failure('not_found', 'there is no such chat: take the id from a chat list or a search result'))
 		}
 		const chats = await json(await get(ACCOUNT, '/chats?limit=1'))
 		const search = await json(await post(ACCOUNT, '/messages/search', { query: 'picnic', limit: 1 }))
 		for (const cursor of [chats.nextCursor, search.nextCursor, 'garbage', 'x'.repeat(300)]) {
 			const res = await get(ACCOUNT, `/chats/${k.ann}/messages?cursor=${cursor}`)
 			expect(res.status).toBe(404)
-			expect(await res.json()).toEqual(failure('not_found', 'there is no such page: the cursor was not made by this list'))
+			expect(await res.json()).toEqual(failure('not_found', 'there is no such page: take the cursor from the nextCursor of the previous page of the same list'))
 		}
 	})
 
@@ -439,7 +450,7 @@ describe('POST /messages/search', () => {
 		for (const chat of ['chat_9999', 'bogus']) {
 			const res = await post(ACCOUNT, '/messages/search', { query: 'picnic', chat })
 			expect(res.status).toBe(404)
-			expect(await res.json()).toEqual(failure('not_found', 'there is no such chat'))
+			expect(await res.json()).toEqual(failure('not_found', 'there is no such chat: take the id from a chat list or a search result'))
 		}
 		const listed = await json(await get(ACCOUNT, `/chats/${k.ann}/messages?limit=1`))
 		const res = await post(ACCOUNT, '/messages/search', { query: 'picnic', cursor: listed.nextCursor })
@@ -501,7 +512,7 @@ describe('GET /messages/:message', () => {
 	it.each([['msg_1'], ['msg_0'], ['msg_x'], ['chat_1'], ['search'], ['msg_99999999999999999999']])('answers not_found for %s, and never quotes it', async (id) => {
 		const res = await get(ACCOUNT, `/messages/${id}`)
 		expect(res.status).toBe(404)
-		expect(await res.json()).toEqual(failure('not_found', 'there is no such message'))
+		expect(await res.json()).toEqual(failure('not_found', 'there is no such message: take the id from a message list, a search result or the inbox'))
 	})
 })
 

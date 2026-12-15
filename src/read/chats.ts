@@ -35,13 +35,16 @@ export function chatViews(sql: Sql, rows: readonly ChatRow[]): ChatView[] {
 	return rows.map((row) => chatView(row, chatNameOf(row, names)))
 }
 
-export function chatDetail(sql: Sql, row: ChatRow): ChatDetail {
+/** The members are named only when asked for: a group can have 1,024, and a name costs about 3 rows read and a line of the answer each. */
+export function chatDetail(sql: Sql, row: ChatRow, withMembers: boolean): ChatDetail {
 	const meta = row.groupMeta
-	const names = namesOf(sql, [...chatJids([row]), ...(meta?.participants.flatMap((p) => [p.jid, p.altJid]) ?? [])])
+	const members = withMembers ? (meta?.participants ?? []) : []
+	const names = namesOf(sql, [...chatJids([row]), ...members.flatMap((p) => [p.jid, p.altJid])])
 	const group: GroupView | null = meta && {
 		description: meta.description,
 		ownerJid: meta.owner,
-		participants: meta.participants.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })),
+		memberCount: meta.participants.length,
+		...(withMembers ? { members: members.map((p) => ({ jid: p.jid, altJid: p.altJid, name: names(p.jid, p.altJid), admin: p.admin })) } : {}),
 	}
 	return { ...chatView(row, chatNameOf(row, names)), altJid: row.altJid, group }
 }
