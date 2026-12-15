@@ -2,6 +2,8 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Account } from '../../src/gateway'
+import { toolsFor } from '../../src/mcp/tools'
+import { AGENT_SCOPES } from '../../src/scopes'
 import { SYNC_TIMING } from '../../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../../src/wa/sync-state'
 import { message, upsert } from '../fixtures/events'
@@ -66,7 +68,21 @@ describe('every time a tool returns', () => {
 		expect(ran.value.newestMessageAt).toMatch(/Z$/) // the walk below would pass on a run that returned nothing
 		expect(held.value.outcome).toBe('held')
 		const results = [ran, held, await callTool('account_status', {}, { account: 'mcp-times-unpaired' })]
-		for (const [tool, args] of [['account_status', {}], ['chats_list', {}], ['chats_get', { chat: k.group, members: true }], ['chats_find', { name: 'annie' }], ['chats_lookup', { phone: '+1 555 000 1111' }], ['messages_list', { chat: k.group }], ['messages_search', { query: 'picnic' }], ['messages_since', { since: '2025-01-01T00:00:00Z', limit: 1 }], ['messages_get', { message: k.m.hello }], ['contacts_list', {}]] as const) results.push(await mcp(tool, args))
+		const tools = toolsFor(AGENT_SCOPES).map(({ definition }) => definition.name).filter((name) => name !== 'sync') // the sync is `ran` and `held`
+		const calls: Record<string, Record<string, unknown>> = {
+			account_status: {},
+			chats_list: {},
+			chats_get: { chat: k.group, members: true },
+			chats_find: { name: 'annie' },
+			chats_lookup: { phone: '+1 555 000 1111' },
+			messages_list: { chat: k.group },
+			messages_search: { query: 'picnic' },
+			messages_since: { since: '2025-01-01T00:00:00Z', limit: 1 },
+			messages_get: { message: k.m.hello },
+			contacts_list: {},
+		}
+		expect(Object.keys(calls).sort(), 'a tool needs a call here').toEqual(tools.sort())
+		for (const tool of tools) results.push(await mcp(tool, calls[tool]))
 		expect(results.flatMap(({ value }) => numericTimes(value))).toEqual([])
 	})
 
@@ -82,7 +98,7 @@ describe('the result names a description may give in backticks', () => {
 		for (const [tool, args] of [
 			['account_status', {}],
 			['chats_list', {}],
-			['chats_get', { chat: k.group }],
+			['chats_get', { chat: k.group, members: true }],
 			['chats_find', { name: 'annie' }], // a push name the owner saved over
 			['messages_list', { chat: k.group }],
 			['messages_since', { since: '2025-01-01T00:00:00Z', limit: 1 }],
@@ -100,6 +116,7 @@ describe('a tool returns what its command returns, as REST does', () => {
 		['chats_list', () => mcp('chats_list', { limit: 2 }), () => get(ACCOUNT, '/chats?limit=2')],
 		['chats_list (unread)', () => mcp('chats_list', { unread: true, kind: 'dm' }), () => get(ACCOUNT, '/chats?unread=true&kind=dm')],
 		['chats_get', () => mcp('chats_get', { chat: k.group }), () => get(ACCOUNT, `/chats/${k.group}`)],
+		['chats_get (members)', () => mcp('chats_get', { chat: k.group, members: true }), () => get(ACCOUNT, `/chats/${k.group}?members=true`)],
 		['chats_lookup', () => mcp('chats_lookup', { phone: '+1 555 000 1111' }), () => post(ACCOUNT, '/chats/lookup', { phone: '+1 555 000 1111' })],
 		['chats_find', () => mcp('chats_find', { name: 'ann' }), () => post(ACCOUNT, '/chats/find', { name: 'ann' })],
 		['messages_list', () => mcp('messages_list', { chat: k.ann }), () => get(ACCOUNT, `/chats/${k.ann}/messages`)],
