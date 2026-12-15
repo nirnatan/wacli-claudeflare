@@ -6,6 +6,7 @@ import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
 import { bearerScopes, describeAuth, holdsASecret, readAuth, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
+import { serveMcp } from './mcp/serve'
 import { handleUi } from './ui/handler'
 import { describeError } from './wa/errors'
 
@@ -54,7 +55,6 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 	if (mcp) {
 		const account = mcp[1] as string // the pattern has the one group
 		if (!ACCOUNT_NAME.test(account)) return errorResponse('not_found', 'there is no such route')
-		const { serveMcp } = await import('./mcp/serve') // loaded by the first MCP request only, so the SDK costs no other request any start-up time
 		return serveMcp(request, env, account, scopes)
 	}
 	return apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
