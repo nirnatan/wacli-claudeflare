@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { programHelp } from '../cli/help.mjs'
 import { run } from '../cli/main.mjs'
+import { SPEC } from '../cli/spec.mjs'
 import { runCli, startStub, TOKEN } from './cli-stub.mjs'
 
 const REPLY = '{"items":[{"id":"chat_a","name":"Ada"}],"nextCursor":null,"syncedAt":"2026-12-14T09:30:00.000Z"}'
@@ -146,12 +148,23 @@ test('a 200 that is not JSON is a cli_bad_response, and the page is not printed'
   assert.equal(result.exit, 7)
 })
 
-test("an error page from Cloudflare is exit 8 for a 5xx and 7 for a 4xx, in the service's shape with a cli_ code", async () => {
-  const page = await call(['chats', 'list'], { status: 503, body: '<html>Error 1102</html>' })
-  assert.equal(JSON.parse(page.stderr).error.code, 'cli_bad_response')
-  assert.equal(page.exit, 8)
-  assert.equal((await call(['chats', 'list'], { status: 403, body: '<html>blocked</html>' })).exit, 7)
-  assert.equal((await call(['chats', 'list'], { status: 500, body: '{"oops":true}' })).exit, 8) // JSON, but not the service's error shape
+test('an answer that is not the service\'s JSON is exit 7, no usable answer, whatever its status, as the help says', async () => {
+  for (const [status, body] of [[502, '<html>Bad gateway</html>'], [503, '<html>Error 1102</html>'], [413, '<html>413 Request Entity Too Large</html>'], [403, '<html>blocked</html>'], [500, '{"oops":true}'], [429, 'slow down']]) {
+    const result = await call(['chats', 'list'], { status, headers: { 'Content-Type': 'text/html' }, body })
+    assert.deepEqual([result.exit, result.stdout, JSON.parse(result.stderr).error.code], [7, '', 'cli_bad_response'], `${status} ${body}`)
+    assert.match(JSON.parse(result.stderr).error.message, new RegExp(`^the service answered ${status} `))
+    assert.equal(result.stderr.includes(body), false)
+  }
+  assert.match(programHelp(SPEC), /\n {2}7 {2}no usable answer: .*not its JSON/)
+  assert.match(programHelp(SPEC), /\n {2}8 {2}the service failed \(5xx\)/)
+})
+
+test('a 2xx whose body is the error shape is no usable answer: no success body of any command has a top-level error', async () => {
+  for (const argv of [['chats', 'list'], ['sync'], ['account', 'status']]) {
+    const result = await call(argv, { body: '{"error":{"code":"internal","message":"x"}}' })
+    assert.deepEqual([result.exit, result.stdout, JSON.parse(result.stderr).error.code], [7, '', 'cli_bad_response'], argv.join(' '))
+  }
+  assert.equal((await call(['account', 'status'], { body: '{"whatsapp":"linked","lastSync":{"outcome":"failed","error":{"code":"upstream","message":"x"}}}' })).exit, 0) // a nested error is data
 })
 
 test('does not follow a redirect with the bearer', async () => {

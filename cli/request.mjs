@@ -61,7 +61,7 @@ function failedToReach(error, timeoutMs) {
 /**
  * Sends it and says what to print where. A success is the service's body as it came (stdout, exit 0, a held `sync` too: its `outcome` says so).
  * A refusal is the service's error object (stderr) with the exit its status gives. Anything that is not the service's JSON object is a `cli_`
- * error: the body of an error page is never printed.
+ * error with exit 7, whatever the status, a Cloudflare 502 page included: the body of an error page is never printed.
  */
 export async function send({ url, init }, { fetch, timeoutMs }) {
   let response
@@ -76,6 +76,7 @@ export async function send({ url, init }, { fetch, timeoutMs }) {
   const { status } = response
   if (status >= 200 && status < 300) {
     if (!isObject(parsed)) throw new Failure('cli_bad_response', `the service answered ${status} with something that is not one JSON object`, EXIT.network)
+    if (Object.hasOwn(parsed, 'error')) throw new Failure('cli_bad_response', `the service answered ${status} with an error object, which it never does`, EXIT.network) // no command's success has a top-level error
     return { stdout: text, exit: EXIT.ok, build: response.headers.get(BUILD_HEADER) }
   }
   if (isRefusal(parsed)) {
@@ -83,5 +84,5 @@ export async function send({ url, init }, { fetch, timeoutMs }) {
     const withRetry = Number.isInteger(retryAfter) && parsed.error.retryAfterSeconds === undefined ? { error: { ...parsed.error, retryAfterSeconds: retryAfter } } : parsed
     return { stderr: JSON.stringify(withRetry), exit: exitForStatus(status), build: response.headers.get(BUILD_HEADER) }
   }
-  throw new Failure('cli_bad_response', `the service answered ${status} with something that is not its error shape`, status >= 500 ? EXIT.server : EXIT.network)
+  throw new Failure('cli_bad_response', `the service answered ${status} with something that is not its error shape`, EXIT.network)
 }

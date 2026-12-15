@@ -9,7 +9,7 @@ const EXITS = [
   [EXIT.params, 'the service refused a parameter (400)'],
   [EXIT.budget, "the day's allowance is used (429, see retryAfterSeconds)"],
   [EXIT.network, 'no usable answer: the service could not be reached, timed out, or answered something that is not its JSON'],
-  [EXIT.server, 'the service failed (5xx)'],
+  [EXIT.server, 'the service failed (5xx): its own error object, not an error page'],
   [EXIT.internal, 'wa itself failed (cli_internal): a bug in wa'],
 ]
 

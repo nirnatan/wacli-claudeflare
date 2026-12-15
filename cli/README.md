@@ -65,8 +65,8 @@ Flags are the command's parameters, named as the tool names them (`--chat`, `--s
 | 4 | not found (404): an id or cursor the service does not know |
 | 5 | the service refused a parameter (400) |
 | 6 | the day's allowance is used (429) |
-| 7 | no usable answer: unreachable, timed out, or something that is not the service's JSON |
-| 8 | the service failed (5xx) |
+| 7 | no usable answer: unreachable, timed out, or something that is not the service's JSON, whatever the status (a Cloudflare 502 or 413 page, a 2xx carrying an error object) |
+| 8 | the service failed (5xx): its own error object, not an error page |
 | 9 | `wa` itself failed (`cli_internal`, a fixed message, no stack): a bug in `wa` |
 
 ## Three pipelines (made-up data)
