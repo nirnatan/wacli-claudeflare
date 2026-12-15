@@ -115,12 +115,19 @@ describe('what a failure looks like to a model', () => {
 		['a limit out of range', 'chats_list', { limit: 500 }, 'params', 'limit must be a whole number from 1 to 200'],
 		['a missing parameter', 'chats_get', {}, 'params', 'chat is required'],
 		['a time that does not exist', 'messages_since', { since: '2026-02-30T00:00:00Z' }, 'params', 'since must be a date and a time that exist'],
+		['a time that is not ISO', 'messages_since', { since: 'yesterday' }, 'params', 'since must be an ISO 8601 time in UTC ending in Z'], // one rule, not the existence check beside it
 		['a foreign cursor', 'contacts_list', { cursor: 'SECRETCURSOR' }, 'not_found', 'there is no such page: the cursor was not made by this list'],
 	] as const)('is an error result with the service\'s code and words for %s', async (_what, tool, args, code, text) => {
 		const { reply, isError, value } = await mcp(tool, args)
 		expect(reply.status).toBe(200) // the call reached the tool: HTTP says nothing is wrong, and a client does not read a 4xx as a lost login
 		expect(isError).toBe(true)
 		expect(value).toEqual({ error: { code, message: text } })
+	})
+
+	it('names one rule for a since on messages_list that is not ISO, as over REST', async () => {
+		const { isError, value } = await mcp('messages_list', { chat: k.ann, since: '2026-12-14' })
+		expect(isError).toBe(true)
+		expect(value).toEqual({ error: { code: 'params', message: 'since must be an ISO 8601 time in UTC ending in Z' } })
 	})
 
 	it.each([
