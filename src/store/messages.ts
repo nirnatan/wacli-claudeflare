@@ -218,13 +218,15 @@ export const deleteChat = (sql: Sql, chatId: ChatId): { chat: boolean; messages:
 export interface MessageListRequest {
 	chatId: ChatId
 	after: MessageId | null
+	since: EpochMs | null // only messages stamped at or after this
 	limit: number
 }
 
-/** A chat's messages, newest first, on `messages_chat`. */
-export const listMessages = (sql: Sql, { chatId, after, limit }: MessageListRequest): Page<MessageRow> => {
+/** A chat's messages, newest first, on `messages_chat`. A `since` bounds the id range from below, so it reads no older row but those of its own second. */
+export const listMessages = (sql: Sql, { chatId, after, since, limit }: MessageListRequest): Page<MessageRow> => {
 	const size = pageSize(limit)
-	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, chatId, after ?? BEYOND_ANY_ID, size + 1).map(toMessage)
+	const window = since === null ? { where: '', binds: [] } : { where: ' AND id >= ? AND ts >= ?', binds: [messageIdBase(since), since] } // an id holds only the second, and `ts` need not be a whole one
+	const rows = sql.all<MessageSqlRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE chat_id = ? AND id < ?${window.where} ORDER BY id DESC LIMIT ?`, chatId, after ?? BEYOND_ANY_ID, ...window.binds, size + 1).map(toMessage)
 	return toPage(rows, size, (last) => messageCursor.encode(last.id))
 }
 

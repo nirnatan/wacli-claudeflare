@@ -30,6 +30,7 @@ describe('a tool returns what its command returns, as REST does', () => {
 		['chats_lookup', () => mcp('chats_lookup', { phone: '+1 555 000 1111' }), () => post(ACCOUNT, '/chats/lookup', { phone: '+1 555 000 1111' })],
 		['chats_find', () => mcp('chats_find', { name: 'ann' }), () => post(ACCOUNT, '/chats/find', { name: 'ann' })],
 		['messages_list', () => mcp('messages_list', { chat: k.ann }), () => get(ACCOUNT, `/chats/${k.ann}/messages`)],
+		['messages_list (since)', () => mcp('messages_list', { chat: k.ann, since: SINCE }), () => get(ACCOUNT, `/chats/${k.ann}/messages?since=${SINCE}`)],
 		['messages_search', () => mcp('messages_search', { query: 'picnic' }), () => post(ACCOUNT, '/messages/search', { query: 'picnic' })],
 		['messages_since', () => mcp('messages_since', { since: SINCE, incoming: true }), () => get(ACCOUNT, `/messages?since=${SINCE}&incoming=true`)],
 		['messages_get', () => mcp('messages_get', { message: k.m.hello }), () => get(ACCOUNT, `/messages/${k.m.hello}`)],

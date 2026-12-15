@@ -16,7 +16,7 @@ describe('pageSize', () => {
 
 // Every list passes its limit through pageSize: SQLite reads every row for LIMIT -5 and refuses LIMIT 2.5 with SQLITE_MISMATCH.
 const LISTS: [string, (sql: Sql, limit: number) => Page<unknown>][] = [
-	['listMessages', (sql, limit) => listMessages(sql, { chatId: 1 as never, after: null, limit })],
+	['listMessages', (sql, limit) => listMessages(sql, { chatId: 1 as never, after: null, since: null, limit })],
 	['searchMessages', (sql, limit) => searchMessages(sql, { query: 'word', chatId: null, after: null, limit })],
 	['listChats', (sql, limit) => listChats(sql, { after: null, limit })],
 	['listContacts', (sql, limit) => listContacts(sql, { after: null, limit })],

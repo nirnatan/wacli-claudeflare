@@ -27,8 +27,9 @@ export const messageCommands = {
 		tool: 'messages_list',
 		description:
 			"Lists a chat's messages, newest first, 20 by default, with sender, text, quote, and reactions as a count per emoji; a field a message does not have is left out. A text over 2,000 characters is cut and marked `isExcerpt`; messages.get returns it whole and names who reacted.",
-		params: paramsOf({ chat: idText('chat', 'The `id` of the chat.'), cursor, limit: messageLimit }),
-		run: ({ sql }, params): MessagesListResult => messagePage(sql, getChat(sql, chatIdOf(params.chat)) ?? notFound('chat'), positionOf(params.cursor, messageCursor.decode), params.limit),
+		params: paramsOf({ chat: idText('chat', 'The `id` of the chat.'), since: v.optional(since), cursor, limit: messageLimit }),
+		run: ({ sql }, params): MessagesListResult =>
+			messagePage(sql, getChat(sql, chatIdOf(params.chat)) ?? notFound('chat'), { after: positionOf(params.cursor, messageCursor.decode), since: params.since ?? null, limit: params.limit }),
 	}),
 	// The words are message content and can be a phone number, so they come in a body, never in a URL (decision 13).
 	'messages.search': defineRead({

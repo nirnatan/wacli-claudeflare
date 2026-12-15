@@ -317,7 +317,7 @@ describe('the options a command takes, and the scope each needs', () => {
 		'chats.get': { chat: 'read' },
 		'chats.lookup': { phone: 'read' },
 		'chats.find': { name: 'read', limit: 'read' },
-		'messages.list': { chat: 'read', cursor: 'read', limit: 'read' },
+		'messages.list': { chat: 'read', since: 'read', cursor: 'read', limit: 'read' },
 		'messages.search': { query: 'read', chat: 'read', cursor: 'read', limit: 'read' },
 		'messages.since': { since: 'read', after: 'read', incoming: 'read', cursor: 'read', limit: 'read' },
 		'messages.get': { message: 'read' },

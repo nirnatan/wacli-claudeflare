@@ -61,7 +61,7 @@ export const ROUTES: readonly Route[] = [
 	route({ method: 'POST', path: '/chats/lookup', command: 'chats.lookup', params: { phone: 'body' } }),
 	route({ method: 'POST', path: '/chats/find', command: 'chats.find', params: { name: 'body', limit: 'body' } }),
 	route({ method: 'GET', path: '/chats/:chat', command: 'chats.get', params: {} }),
-	route({ method: 'GET', path: '/chats/:chat/messages', command: 'messages.list', params: { cursor: 'query', limit: 'query' } }),
+	route({ method: 'GET', path: '/chats/:chat/messages', command: 'messages.list', params: { since: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'POST', path: '/messages/search', command: 'messages.search', params: { query: 'body', chat: 'body', cursor: 'body', limit: 'body' } }),
 	route({ method: 'GET', path: '/messages', command: 'messages.since', params: { since: 'query', after: 'query', incoming: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'GET', path: '/messages/:message', command: 'messages.get', params: {} }),
