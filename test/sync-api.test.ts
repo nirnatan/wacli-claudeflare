@@ -8,6 +8,7 @@ import { message, upsert } from './fixtures/events'
 import { FakeWhatsApp } from './fake-whatsapp'
 import { api, failure, later, seedAccount, seedPaired, useFake } from './helpers'
 
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const sync = (account: string, init: { token?: string | null; body?: string } = {}) => api(`/v1/accounts/${account}/sync`, { method: 'POST', ...init })
 
 describe('POST /sync', () => {
@@ -42,7 +43,7 @@ describe('POST /sync', () => {
 		})
 		const res = await sync('api-sync-ok')
 		expect(res.status).toBe(200)
-		expect(await res.json()).toMatchObject({ outcome: 'ok', ended: 'drained', joined: false, messagesStored: 1, newestMessageAt: expect.any(Number), nextSyncAt: expect.any(Number), durationMs: expect.any(Number), counters: { failures: 0 } })
+		expect(await res.json()).toMatchObject({ outcome: 'ok', ended: 'drained', joined: false, messagesStored: 1, newestMessageAt: expect.stringMatching(ISO), nextSyncAt: expect.stringMatching(ISO), durationMs: expect.any(Number), counters: { failures: 0, newestMessageAt: expect.stringMatching(ISO) } })
 		const status = await (await api('/v1/accounts/api-sync-ok/status')).json()
 		expect(status).toMatchObject({ whatsapp: 'linked', syncing: false, lastSync: { outcome: 'ok', endedAt: expect.any(String) } })
 		const again = await sync('api-sync-ok')
