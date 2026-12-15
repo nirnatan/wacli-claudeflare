@@ -14,7 +14,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 - A Cloudflare account on the Free plan, and a `workers.dev` subdomain registered on it (Cloudflare dashboard, Workers & Pages, "Your subdomain").
 - Node 22 or later, and `git`.
 - A phone with WhatsApp.
-- A terminal you run the install in yourself. Do not hand the install to an AI agent: when wrangler detects that an agent runs it and the account has no `workers.dev` subdomain yet, it registers one on its own, named after the folder it runs in. The setup cannot check for a subdomain before it deploys (no wrangler command reads it without the risk of registering one), so register yours in the dashboard first. Without a terminal the setup runs only with `--yes`, and it prints the account and the Worker name before it deploys.
+- A terminal, or an AI agent you trust with your Cloudflare login. An agent runs the setup with `--yes`, which installs on a free name or deploys to the Worker this checkout owns, and prints the account and the Worker name before it deploys. Adopting a Worker and rotating the secrets of an adopted one need you, at a terminal: `--yes` does not do them. The setup hides from wrangler that an agent runs it, because wrangler otherwise registers a `workers.dev` subdomain on its own, named after the folder; without a subdomain the deploy stops and says where to register one.
 
 macOS and Linux are the tested systems. Windows is untested.
 
@@ -28,7 +28,7 @@ npx wrangler login
 npm run setup
 ```
 
-`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it with both keys. It ends by printing your address. After a failure it prints what to do next, usually to run it again: the next run sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy, and a new pair replaces `.install/secrets.env` only once a check with it has passed.
+`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it: first `/ui`, `/llms.txt` and `/wa.mjs`, then both keys, sent only to the address the deploy printed. It ends by printing your address. After a failure it prints a `Next:` line with the command to run. Usually that is the same command again: it sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy.
 
 Options go after `--`, for example `npm run setup -- --name my-whatsapp --interval 30`:
 
@@ -38,13 +38,14 @@ Options go after `--`, for example `npm run setup -- --name my-whatsapp --interv
 | `--mode` | `read-only` (default) or `read-send`. |
 | `--interval` | Minutes between syncs, 1 to 1440 (default 15). |
 | `--budget` | Rows a day the sync may write, 2001 to 100000 (default 70000; Cloudflare allows 100,000 for the whole account). |
-| `--update` | Deploy the current code to a Worker that exists, keeping its secrets. For a Worker this checkout did not install, it says what it will replace and asks first. |
-| `--rotate` | Make two new secrets and set them. Allowed only for a Worker this checkout installed, or with `--update`. |
-| `--url` | The Worker's `https` address, when wrangler's output does not show it. The keys are sent there only after you confirm its host. |
+| `--update` | Deploy the current code to the Worker this checkout owns, keeping its secrets. |
+| `--rotate` | Make two new secrets and set them. For an adopted Worker it asks you to type the name, each time until one rotate completes. |
+| `--adopt` | Record an existing Worker as this checkout's, deploying nothing (see "Adopt"). Needs you at a terminal. |
+| `--url` | Where to run the public checks when no address is known. The keys are never sent there. |
 | `--yes` | Confirm without asking. Required when there is no terminal. |
 | `--dry-run` | Print what it would do and reach nothing. |
 
-Your choices are saved in `.install/` (ignored by git). They are not in `wrangler.jsonc`, so a later `git pull` never conflicts. Every deploy prints the three settings it sends, and a run that would change one asks first. One checkout holds one install: for a second Worker, use a second clone.
+Your choices are saved in `.install/` (ignored by git). `.install/install.json` is what makes a Worker this checkout's: the setup deploys only to a free name or to the Worker that file names, on the account it names. They are not in `wrangler.jsonc`, so a later `git pull` never conflicts. Every deploy prints the three settings it sends, and a run that would change one asks first. One checkout holds one install: for a second Worker, use a second clone.
 
 ## Pair your phone
 
@@ -80,6 +81,24 @@ npm run setup -- --update
 
 `--update` deploys the new code and keeps your secrets and your data.
 
+## Adopt
+
+If you installed from another clone, or lost `.install/`, this checkout does not own your Worker, and the setup refuses to deploy to it, with every flag. To make it this checkout's, run, in your own terminal:
+
+```
+npm run setup -- --adopt --name <name>
+```
+
+It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `npm run setup -- --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
+
+## What the setup never does
+
+- Deploy to a Worker that exists and that `.install/install.json` does not name. No flag does it.
+- Send a secrets file to a Worker this checkout did not create, unless you typed its name for a `--rotate`.
+- Send a key anywhere but the Worker's own `https://<name>.<subdomain>.workers.dev` address, and only after `/ui`, `/llms.txt` and `/wa.mjs` answered there. A custom domain is not supported. Redirects are not followed.
+- Print a secret, put one on a command line, or give wrangler one in its environment.
+- Delete a secrets file, or write anything under `--dry-run`.
+
 ## Remove
 
 1. Open `/ui` and unlink the phone. If that fails, remove the device in WhatsApp on your phone (Settings, Linked devices).
@@ -91,6 +110,7 @@ npm run setup -- --update
 - `.install/secrets.env` holds `API_TOKEN` (the page password) and `AGENT_TOKEN` (the agent's key). `.install/agent-token` holds the agent key alone. The folder is mode 700 and the files 600. Nothing else holds them but Cloudflare.
 - The setup never prints a secret and never passes one on a command line.
 - To replace both: `npm run setup -- --rotate`. It signs you out of `/ui` and the old agent key stops working. Give the agent the new one.
+- Give an agent only `.install/agent-token`, or its content through the agent's secret setting. `.install/secrets.env` holds the page password and is yours alone.
 - Anyone who holds `API_TOKEN` can pair and unlink the account. Anyone who holds `AGENT_TOKEN` can read every stored message.
 
 ## Privacy
