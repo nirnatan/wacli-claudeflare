@@ -28,13 +28,14 @@ interface ApiInit {
 	body?: string
 	token?: string | null // null sends no Authorization header
 	env?: Env // serves the request from the gateway with this env instead of the test Worker's
+	headers?: Record<string, string>
 }
 
-export function api(path: string, { method = 'GET', body, token = 'test-token', env: apiEnv }: ApiInit = {}): Promise<Response> {
+export function api(path: string, { method = 'GET', body, token = 'test-token', env: apiEnv, headers = {} }: ApiInit = {}): Promise<Response> {
 	const request = new Request<unknown, IncomingRequestCfProperties>(`https://example.test${path}`, {
 		method,
 		body: method === 'GET' || method === 'HEAD' ? body : (body ?? ''), // workerd hands the Worker an empty stream, never null, for a client's bodiless DELETE or POST
-		headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+		headers: token === null ? headers : { Authorization: `Bearer ${token}`, ...headers },
 		redirect: 'manual', // the loopback follows a redirect otherwise, and the test would see the page behind it
 	})
 	return apiEnv ? gateway.fetch(request, apiEnv) : exports.default.fetch(request)

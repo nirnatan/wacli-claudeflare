@@ -1,5 +1,6 @@
 import { toJsonSchema } from '@valibot/to-json-schema'
 import type { Tool } from '@modelcontextprotocol/server'
+import type { Command } from '../commands/define'
 import { commandEntries } from '../commands/registry'
 import type { CommandName } from '../commands/registry'
 import { AGENT_SCOPES } from '../scopes'
@@ -26,14 +27,12 @@ export function inputSchemaOf(command: CommandName, params: Parameters<typeof to
 	return converted
 }
 
-let tools: readonly McpTool[] | undefined
-
 /**
- * Every command an agent's bearer can call and that says what it is for, in the registry's order, made once. A command becomes a tool by having a
+ * The commands an agent's bearer can call and that say what they are for, in the order given, as tools. A command becomes a tool by having a
  * description and a scope in `AGENT_SCOPES`; nothing here names a command.
  */
-export function allTools(): readonly McpTool[] {
-	tools ??= commandEntries.flatMap(([name, command]) => {
+export const toolsOf = (entries: readonly (readonly [CommandName, Command])[]): readonly McpTool[] =>
+	entries.flatMap(([name, command]) => {
 		if (command.description === undefined || !AGENT_SCOPES.includes(command.scope)) return []
 		const reads = command.scope === 'read'
 		const definition: Tool = {
@@ -44,8 +43,11 @@ export function allTools(): readonly McpTool[] {
 		}
 		return [{ command: name, scope: command.scope, definition }]
 	})
-	return tools
-}
+
+let tools: readonly McpTool[] | undefined
+
+/** The registry's tools, made once. */
+export const allTools = (): readonly McpTool[] => (tools ??= toolsOf(commandEntries))
 
 /** The tools a caller carrying these scopes may see and call. */
 export const toolsFor = (scopes: readonly Scope[]): readonly McpTool[] => allTools().filter((tool) => scopes.includes(tool.scope))

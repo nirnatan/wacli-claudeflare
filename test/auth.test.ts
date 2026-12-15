@@ -282,7 +282,7 @@ describe('every route, with each kind of bearer', () => {
 })
 
 describe('the scopes the gateway hands the account', () => {
-	// The MCP endpoint will make the same call, and needs the same test: no REST route reaches a command that needs more than an agent holds,
+	// The MCP endpoint makes the same call and has the same test (test/mcp/scopes.test.ts): no REST route reaches a command that needs more than an agent holds,
 	// so a gateway that granted every scope to every bearer passed every other test.
 	const recording = (deploy: Env) => {
 		const handed: unknown[] = []
