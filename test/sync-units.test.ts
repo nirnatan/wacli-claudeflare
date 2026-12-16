@@ -167,7 +167,7 @@ describe('SyncStateStore', () => {
 		withStore((_store, sql) => {
 			const store = new SyncStateStore(sql)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
-			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'command' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
+			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'pairing' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
 			store.save(full)
 			expect(store.load()).toEqual(full)
 			store.save(INITIAL_SYNC_STATE)
@@ -207,7 +207,7 @@ describe('SyncStateStore', () => {
 
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], awaitingHistory: false, budgetSpent: false, ...over }, T)
 
 	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
@@ -249,6 +249,14 @@ describe('the done rule', () => {
 	it('prefers draining to the deadline when both hold, and never waits past the deadline for quiet', () => {
 		expect(at('settling', { now: 10_000 + T.deadlineMs, activityAt: 10_000 })).toEqual({ done: true, stop: 'drained' })
 		expect(at('settling', { now: 10_000 + T.deadlineMs - 100, activityAt: 10_000 + T.deadlineMs - 100 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
+	})
+
+	it('does not call a first sync done while it waits for its history, but the deadline and the budget still end it', () => {
+		expect(at('settling', { now: 10_000 + T.quietMs, awaitingHistory: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs + T.pollMs })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, awaitingHistory: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
+		expect(at('settling', { now: 10_000 + T.deadlineMs, awaitingHistory: true })).toEqual({ done: true, stop: 'deadline' })
+		expect(at('settling', { now: 10_000 + T.quietMs, awaitingHistory: true, budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
+		expect(T.firstDeadlineMs).toBeGreaterThan(120_000) // Baileys calls RECENT paused after 120 s without a chunk
 	})
 
 	it('stops for the budget first of all', () => {

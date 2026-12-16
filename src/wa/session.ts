@@ -70,6 +70,7 @@ export class Session<H extends SocketHooks = SocketHooks> {
 	#state: SessionState
 	#pairing: Pairing | undefined
 	#watcher: ((state: SessionState) => void) | undefined
+	#linked: (() => void) | undefined
 
 	constructor(auth: AuthStore, createSocket: CreateSocket, report: (report: SessionReport) => void, attach: AttachSocket<H>) {
 		this.#auth = auth
@@ -88,8 +89,13 @@ export class Session<H extends SocketHooks = SocketHooks> {
 		this.#watcher = watcher
 	}
 
+	/** Tells `handler` when a pairing completes on its open connection, so the first sync can take that connection over before anything settles it. */
+	onLinked(handler: () => void): void {
+		this.#linked = handler
+	}
+
 	/** Opens the connection a sync run uses, or joins the one in flight, and resolves its intake, or `undefined` when it did not open. The run, not a settle timer, ends it. */
-	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command'>): Promise<H | undefined> {
+	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command' | 'pairing'>): Promise<H | undefined> {
 		return this.#connect(trigger, true)
 	}
 
@@ -241,6 +247,7 @@ export class Session<H extends SocketHooks = SocketHooks> {
 		if (!jid) return this.#failPairing(pairing, new SessionError('upstream', 'connected without an account'))
 		this.#endPairing(pairing)
 		this.#apply({ type: 'paired', jid, at: Date.now() })
+		this.#linked?.()
 	}
 
 	#onClose(reason: CloseReason, message: string): void {

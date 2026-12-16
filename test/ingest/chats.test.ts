@@ -10,9 +10,9 @@ const row = (sql: Parameters<Parameters<typeof withStore>[0]>[0], jid = ANN) => 
 describe('chats.upsert', () => {
 	it('creates the chat with the name, flags and unread count it carries, and finds it again by the other form', () =>
 		withStore((sql) => {
-			const result = run(sql, { 'chats.upsert': [chat({ id: ANN, lidJid: ANN_LID, name: 'Ann', unreadCount: 4, conversationTimestamp: T0, archived: true, pinned: 7, muteEndTime: 99 })] })
+			const result = run(sql, { 'chats.upsert': [chat({ id: ANN, lidJid: ANN_LID, name: 'Ann', unreadCount: 4, conversationTimestamp: T0, archived: true, pinned: 1_765_584_000, muteEndTime: 99 })] })
 			expect(result).toMatchObject({ events: 1, failures: 0 })
-			expect(row(sql)).toMatchObject({ jid: ANN, altJid: ANN_LID, kind: 'dm', name: 'Ann', unreadCount: 4, lastMessageAt: T0 * 1000, archived: true, pinnedAt: 7, mutedUntil: 99 })
+			expect(row(sql)).toMatchObject({ jid: ANN, altJid: ANN_LID, kind: 'dm', name: 'Ann', unreadCount: 4, lastMessageAt: T0 * 1000, archived: true, pinnedAt: 1_765_584_000_000, mutedUntil: 99 })
 			run(sql, { 'chats.upsert': [chat({ id: ANN_LID, unreadCount: 1, pinned: 0, muteEndTime: 0, archived: false })] })
 			expect(row(sql)).toMatchObject({ unreadCount: 1, pinnedAt: null, mutedUntil: null, archived: false })
 			expect(sql.all('SELECT count(*) AS n FROM chats')).toEqual([{ n: 1 }])
@@ -29,8 +29,8 @@ describe('chats.update', () => {
 	it('sets the name and flags of a chat that is stored, and raises its last message time', () =>
 		withStore((sql) => {
 			run(sql, upsert(message({ id: 'A', text: 'one' })))
-			run(sql, { 'chats.update': [{ id: ANN, name: 'Ann B', archived: true, pinned: 5, muteEndTime: -1, conversationTimestamp: T0 + 100 }] })
-			expect(row(sql)).toMatchObject({ name: 'Ann B', archived: true, pinnedAt: 5, mutedUntil: -1, lastMessageAt: (T0 + 100) * 1000 })
+			run(sql, { 'chats.update': [{ id: ANN, name: 'Ann B', archived: true, pinned: 1_765_584_000_123, muteEndTime: -1, conversationTimestamp: T0 + 100 }] })
+			expect(row(sql)).toMatchObject({ name: 'Ann B', archived: true, pinnedAt: 1_765_584_000_123, mutedUntil: -1, lastMessageAt: (T0 + 100) * 1000 })
 			run(sql, { 'chats.update': [{ id: ANN, pinned: null, muteEndTime: null, conversationTimestamp: T0 + 1 }] })
 			expect(row(sql)).toMatchObject({ pinnedAt: null, mutedUntil: null, lastMessageAt: (T0 + 100) * 1000 }) // never lowered
 		}))

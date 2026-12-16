@@ -1,9 +1,20 @@
 import { EventEmitter } from 'node:events'
-import { assertNodeErrorFree, DisconnectReason, makeEventBuffer } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, BinaryNode, GroupMetadata, WAMessage } from 'baileys'
+import { assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
+
+const { INITIAL_BOOTSTRAP, RECENT } = proto.HistorySync.HistorySyncType
+
+/** What one history chunk carries (`Utils/history.js`): the parts of a `messaging-history.set`, and how far along the sync is. */
+export interface HistoryChunk {
+	chats?: Chat[]
+	contacts?: Contact[]
+	messages?: WAMessage[]
+	lidPnMappings?: LIDMapping[]
+	progress?: number // 100 completes RECENT; below it the 120 s pause timer runs
+}
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
@@ -22,6 +33,10 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * group query as the frames a real one is made of, which Baileys' own `extractGroupMetadata` reads. It does not model what only a live run proves: that the IQ is accepted, the shape
  * of a real answer, and how long it takes.
  *
+ * History follows `Socket/chats.js` about 937-1115 (`SyncState`): a first connection, the flag with `accountSyncCounter` 0, buffers and waits 20 s
+ * for a history notification; the first chunk moves it to `Syncing`, and once `appStateGate` opens, to `Online`, with a flush and the `creds.update` that
+ * sets the counter. A connection with a counter goes `Online` at once. Chunks reach the maps as `messaging-history.set` and `messaging-history.status`.
+ *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
@@ -37,15 +52,31 @@ export class FakeSocket implements WaSocket {
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
+	appStateGate: Promise<void> = Promise.resolve() // the app-state sync a first chunk starts: a test holds it to play a slow one
 	#closed = false
+	#sync: 'connecting' | 'awaiting' | 'syncing' | 'online' = 'connecting'
+	#awaiting: ReturnType<typeof setTimeout> | undefined
+	#paused: ReturnType<typeof setTimeout> | undefined
+	#done = { bootstrap: false, recent: false }
 
 	constructor(creds: AuthenticationCreds) {
 		this.creds = creds
 		this.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => Object.assign(creds, update)) // registered inside makeWASocket, before any caller
 		this.ev.on('connection.update', ({ receivedPendingNotifications }) => {
-			if (!receivedPendingNotifications) return
-			this.ev.buffer() // `Socket/chats.js` about 1050-1073, with history off: buffer again at once, flush on the next macrotask. Registered before the connection's own listener, as Baileys' is
-			setTimeout(() => this.ev.flush(), 0)
+			if (!receivedPendingNotifications || this.#sync !== 'connecting') return
+			this.#sync = 'awaiting'
+			this.ev.buffer() // `Socket/chats.js` about 1067-1112. Registered before the connection's own listener, as Baileys' is
+			if ((creds.accountSyncCounter ?? 0) > 0) {
+				this.#sync = 'online' // a reconnection: the server pushes no history
+				setTimeout(() => this.ev.flush(), 0)
+				return
+			}
+			this.#awaiting = setTimeout(() => {
+				if (this.#sync !== 'awaiting') return
+				this.#sync = 'online'
+				this.ev.flush()
+				this.ev.emit('creds.update', { accountSyncCounter: 1 }) // Baileys' 20 s wait ran out with no notification; its timer is not cleared by `end()`
+			}, 20_000)
 		})
 		const flush = this.ev.flush.bind(this.ev)
 		this.ev.flush = () => {
@@ -186,6 +217,43 @@ export class FakeSocket implements WaSocket {
 	/** An event WhatsApp's queue delivers: buffered while the buffer is on, so it reaches `ev.process` inside the next consolidated map. */
 	deliver<E extends keyof BaileysEventMap>(event: E, data: BaileysEventMap[E]): void {
 		this.ev.emit(event, data)
+	}
+
+	/**
+	 * A history chunk as `upsertMessage` handles the notification (`Socket/chats.js` about 925-1030), inside a buffered function: the set, then the
+	 * status events, then the app-state sync the first one starts (`appStateGate`), which ends with a flush and the counter.
+	 */
+	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, ...set }: HistoryChunk = {}): Promise<void> {
+		return this.ev.createBufferedFunction(async () => {
+			this.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...set, syncType, progress, isLatest: syncType === RECENT && progress === 100 })
+			if (syncType === INITIAL_BOOTSTRAP && !this.#done.bootstrap) {
+				this.#done.bootstrap = true
+				this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
+			}
+			if (syncType === RECENT && !this.#done.recent) {
+				if (progress === 100) {
+					this.#done.recent = true
+					clearTimeout(this.#paused)
+					this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
+				} else {
+					clearTimeout(this.#paused)
+					this.#paused = setTimeout(() => {
+						this.#done.recent = true
+						this.ev.emit('messaging-history.status', { syncType: RECENT, status: 'paused', explicit: false })
+					}, 120_000)
+				}
+			}
+			if (this.#sync === 'awaiting') {
+				clearTimeout(this.#awaiting)
+				this.#sync = 'syncing'
+			}
+			if (this.#sync === 'syncing') {
+				await this.appStateGate
+				this.#sync = 'online'
+				this.ev.flush()
+				this.ev.emit('creds.update', { accountSyncCounter: (this.creds.accountSyncCounter ?? 0) + 1 })
+			}
+		})()
 	}
 
 	/** An `ib` stanza with these children, as Baileys' frame decoder emits it after its own handlers. */

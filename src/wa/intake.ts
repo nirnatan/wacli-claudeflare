@@ -97,11 +97,16 @@ export interface DrainReport {
 	upserts: Partial<Record<MessageUpsertType | 'other', number>> // `messages.upsert` maps by type: `append` for a stanza WhatsApp marked offline, `notify` for a live one
 	ib: Partial<Record<IbTag, IbSeen>> // the `ib` stanzas WhatsApp sent, by child tag; the flag comes only from an `offline` child that leads its stanza
 	logger: LoggerTally // `dependency` lines Baileys' logger wrote for this socket, and how many the cap held back
+	history: { recentMs: number | null; counterMs: number | null } // from the open: RECENT's `complete` or `paused`, and the `creds.update` that set `accountSyncCounter`; null when not seen
 }
+
+/** What ingest may still write of a history set, given how many history messages this socket has stored: the cap, and the share of the day's rows history may use. */
+export type HistoryAllowance = (stored: number) => { messages: number; rows: number }
 
 type IbRecord = Omit<IbSeen, 'firstMs'> & { firstAt: number }
 
 const { CIPHERTEXT } = proto.WebMessageInfo.StubType
+const { RECENT } = proto.HistorySync.HistorySyncType
 
 /** Messages in the map that failed to decrypt. Baileys stores each as a stub and asks the sender to retry, so this is the signal that decryption is in trouble. */
 export const countUndecrypted = (map: IngestEvents): number => {
@@ -140,6 +145,8 @@ export class Intake implements SocketHooks {
 	flagAt: number | null = null
 	mapAt: number | null = null
 	bufferingAt: number | null = null // the last tick that found Baileys buffering
+	recentEndAt: number | null = null // `messaging-history.status` for RECENT, `complete` or `paused`
+	counterAt: number | null = null // the `creds.update` that set `accountSyncCounter`: Baileys' app-state sync after the history is done
 	readonly #createdAt = Date.now()
 	readonly #socket: WaSocket
 	readonly #onChange: () => void
@@ -151,7 +158,7 @@ export class Intake implements SocketHooks {
 	#query: string | undefined // the id of the group query in flight
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
-	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void) {
+	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
 		const emitted = tapEmitted(socket.ev)
 		this.#socket = socket
 		this.#onChange = onChange
@@ -162,10 +169,11 @@ export class Intake implements SocketHooks {
 				receivedAt: Date.now(),
 				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
 				emitted,
-				history: { messages: 0, rows: 0 }, // history is off until PR 7b; a set that arrives anyway writes nothing
+				history: history(this.totals.historyStored), // held per socket: a history set arrives in partial maps, each of which would otherwise get the whole cap
 			})
 			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + countUndecrypted(map) }
 			this.#count(map)
+			this.#seeHistoryEnd(map)
 			this.mapAt = Date.now()
 			onChange()
 		})
@@ -194,6 +202,11 @@ export class Intake implements SocketHooks {
 		this.bufferingAt = Date.now()
 		ev.flush()
 		return true
+	}
+
+	/** The first sync waits for both: RECENT's end, then the app-state sync that follows it (or Baileys' 20 s timeout, which sets the counter too). */
+	get historyComplete(): boolean {
+		return this.recentEndAt !== null && this.counterAt !== null
 	}
 
 	open(): void {
@@ -244,6 +257,7 @@ export class Intake implements SocketHooks {
 			upserts: { ...this.#upserts },
 			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),
 			logger: { ...this.#logged },
+			history: { recentMs: this.#fromOpen(this.recentEndAt), counterMs: this.#fromOpen(this.counterAt) },
 		}
 	}
 
@@ -257,6 +271,16 @@ export class Intake implements SocketHooks {
 				this.#ib[tag] = { ...seen, count: seen.count + 1, notFirst: seen.notFirst + (position > 0 ? 1 : 0) }
 			}
 		} catch {} // what it cannot read it leaves uncounted
+	}
+
+	#fromOpen(at: number | null): number | null {
+		return at === null ? null : at - (this.openAt ?? this.#createdAt)
+	}
+
+	#seeHistoryEnd(map: IngestEvents): void {
+		const status = map['messaging-history.status']
+		if (status?.syncType === RECENT) this.recentEndAt ??= Date.now() // `complete` and `paused` both end it
+		if ((map['creds.update']?.accountSyncCounter ?? 0) > 0) this.counterAt ??= Date.now()
 	}
 
 	#count(map: IngestEvents): void {

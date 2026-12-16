@@ -3,8 +3,8 @@ import type { Sql } from '../db/sql'
 import { nextAttemptAfterBudget } from './budget'
 import type { RunStop } from './sync-run'
 
-/** What starts a run. `pairing` joins with PR 7b, when the connection pairing opens becomes the first sync. */
-export type SyncTrigger = 'alarm' | 'command'
+/** What starts a run. `pairing` is the first sync: it takes over the connection a pairing opened, to receive the history. */
+export type SyncTrigger = 'alarm' | 'command' | 'pairing'
 
 export type SyncOutcome = 'ok' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'interrupted'
 
@@ -118,7 +118,7 @@ const row = v.object({
 	consecutive_failures: v.number(),
 	interrupted_runs: v.number(),
 	running_since: v.nullable(v.number()),
-	running_trigger: v.nullable(v.picklist(['alarm', 'command'])),
+	running_trigger: v.nullable(v.picklist(['alarm', 'command', 'pairing'])),
 	next_sync_at: v.nullable(v.number()),
 	newest_message_at: v.nullable(v.number()),
 	budget_day: v.nullable(v.string()),

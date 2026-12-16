@@ -1,4 +1,4 @@
-import { fetchLatestWaWebVersion, makeWASocket } from 'baileys'
+import { fetchLatestWaWebVersion, makeWASocket, proto } from 'baileys'
 import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAVersion } from 'baileys'
 import { log, loggerLine } from '../log'
 import { describeError } from './errors'
@@ -30,6 +30,12 @@ export function socketLogger(tally: LoggerTally): BaileysLogger {
 	const logger: BaileysLogger = { level: 'warn', child: () => logger, trace() {}, debug() {}, info() {}, warn: write('warn'), error: write('error') }
 	return logger
 }
+
+const { INITIAL_BOOTSTRAP, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND } = proto.Message.HistorySyncType
+const WANTED_HISTORY = new Set([INITIAL_BOOTSTRAP, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND]) // not FULL or INITIAL_STATUS_V3: statuses and years of history
+
+/** Which history notifications Baileys processes. What WhatsApp sends is decided at pairing by the registration node (PLAN.md, "History on first pairing"); this only filters it. */
+export const shouldSyncHistory = ({ syncType }: proto.Message.IHistorySyncNotification): boolean => syncType !== undefined && syncType !== null && WANTED_HISTORY.has(syncType)
 
 type SocketEvent = 'connection.update' | 'creds.update'
 
@@ -87,7 +93,7 @@ export const createWaSocket: CreateSocket = async (auth, signal) => {
 			logger: socketLogger(logged),
 			syncFullHistory: false,
 			markOnlineOnConnect: false,
-			shouldSyncHistoryMessage: () => false,
+			shouldSyncHistoryMessage: shouldSyncHistory,
 		})
 		return { ok: true, socket, version, logged }
 	} catch (err) {

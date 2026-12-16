@@ -110,6 +110,8 @@ const NOT_PAIRED = {
 	revoked: 'the session was revoked; run auth.logout and pair again',
 } as const
 
+export const HISTORY_MESSAGE_LIMIT = 2_500 // history messages stored per connection (about 17,500 budget rows at 7 a message): a guess, PLAN.md "History on first pairing"
+
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
 const internal = (err: unknown): RunEnd => ({ kind: 'failed', code: 'internal', message: describeError(err) })
@@ -151,6 +153,7 @@ function failureOf(end: Exclude<RunEnd, { kind: 'stopped' }>, now: number): Sync
 /** Runs the sync, one run per account at a time: a second caller joins the run in flight, so there is one socket. `run` never throws. */
 export class SyncRunner implements SyncPort {
 	timing: SyncTiming = SYNC_TIMING // tests shorten it
+	historyMessageLimit = HISTORY_MESSAGE_LIMIT // so do tests
 	readonly #deps: SyncDeps
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
@@ -167,7 +170,18 @@ export class SyncRunner implements SyncPort {
 	}
 
 	/** Passed to the `Connection`, which owns what it returns: the tap and the ingest handler, on each socket before anything else can happen to it. */
-	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate())
+	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate(), (stored) => this.#historyAllowance(stored))
+
+	/** What a history set may still write: the cap less what this socket stored, and rows up to half the day's budget, so live messages keep the other half. */
+	#historyAllowance(stored: number): { messages: number; rows: number } {
+		const { rows } = this.#meter.charge(Date.now())
+		return { messages: Math.max(0, this.historyMessageLimit - stored), rows: Math.max(0, Math.floor(this.#deps.budget.limit / 2) - rows) }
+	}
+
+	/** The timing of one run: the first sync has the longer deadline. */
+	#timingOf(run: Active): SyncTiming {
+		return run.trigger === 'pairing' ? { ...this.timing, deadlineMs: this.timing.firstDeadlineMs } : this.timing
+	}
 
 	/** Called with every connection that ends. It ends the run too, unless the run ended it. */
 	connectionEnded(report: ConnectionEnded): void {
@@ -354,7 +368,7 @@ export class SyncRunner implements SyncPort {
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds: run.holds, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds: run.holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit }, this.#timingOf(run))
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
@@ -367,7 +381,7 @@ export class SyncRunner implements SyncPort {
 	#askGroups(run: Active, intake: Intake, now: number): void {
 		const why = this.#deps.groups.due(now)
 		if (why === null) return
-		const leftMs = run.startedAt + this.timing.deadlineMs - now
+		const leftMs = run.startedAt + this.#timingOf(run).deadlineMs - now
 		if (leftMs < GROUP_QUERY.holdMs) {
 			run.groups = { state: 'notAsked', report: { why, result: 'late', ms: 0 } }
 			return

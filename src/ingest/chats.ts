@@ -10,6 +10,11 @@ const jidsOf = (item: Item, chat: Chat | ChatUpdate): string[] => {
 	return [...own, ...own.flatMap((jid) => item.run.otherForm(jidNormalizedUser(jid)))]
 }
 
+const MS_FROM = 1e11 // a time of at least this, as seconds, is past the year 5000; a time below it, as milliseconds, is before March 1973
+
+/** A pin time in milliseconds. History's is in seconds (a `uint32` cannot hold milliseconds) and app state's in milliseconds, so what is below `MS_FROM` is converted. */
+const pinnedMs = (pinned: number | null): number | null => (pinned ? (pinned < MS_FROM ? pinned * 1000 : pinned) : null)
+
 /** Folds the fields a chat carries into the chat's pending update. `absolute` is a history chat or an upsert, whose count of unread messages is the true one; an update's is not (see PLAN.md, "Ingest"). */
 const fold = (item: Item, row: ChatRow, chat: Chat | ChatUpdate, absolute: boolean): Outcome => {
 	if (numberOf(chat.conversationTimestamp) > 0) item.touch(row, waTimestampMs(chat.conversationTimestamp, item.now))
@@ -18,7 +23,7 @@ const fold = (item: Item, row: ChatRow, chat: Chat | ChatUpdate, absolute: boole
 		const { patch } = pending
 		if (chat.name) patch.name = chat.name
 		if (typeof chat.archived === 'boolean') patch.archived = chat.archived
-		if (chat.pinned !== undefined) patch.pinnedAt = chat.pinned || null // 0 and null: not pinned
+		if (chat.pinned !== undefined) patch.pinnedAt = pinnedMs(chat.pinned) // 0 and null: not pinned
 		if (chat.muteEndTime !== undefined) patch.mutedUntil = numberOf(chat.muteEndTime) || null // WhatsApp's own number, as it sends it; its unit is not verified
 		if (unread === -1) pending.atLeast = Math.max(pending.atLeast, 1) // marked unread on the phone
 		else if (typeof unread === 'number' && (absolute ? unread >= 0 : unread === 0)) Object.assign(pending, { set: unread, add: 0, atLeast: absolute ? pending.atLeast : 0 }) // a 0 in an update is the end state: Baileys delivers one only when nothing positive came before it
