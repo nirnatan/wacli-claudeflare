@@ -31,8 +31,13 @@ export function socketLogger(tally: LoggerTally): BaileysLogger {
 	return logger
 }
 
-const { INITIAL_BOOTSTRAP, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND } = proto.Message.HistorySyncType
-const WANTED_HISTORY = new Set([INITIAL_BOOTSTRAP, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND]) // not FULL or INITIAL_STATUS_V3: statuses and years of history
+const { INITIAL_BOOTSTRAP, INITIAL_STATUS_V3, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND } = proto.Message.HistorySyncType
+/**
+ * Not FULL, years of history, which the registration does not ask for (`requireFullSync: false`, `Utils/validate-connection.js`). INITIAL_STATUS_V3
+ * is taken though Baileys keeps only its LID mappings (`processHistoryMessage` has no case for its statuses): a refused type that is the first
+ * notification after the flag sends Baileys online with no app-state sync and no counter (`Socket/chats.js` about 975-990), and nothing runs that sync later.
+ */
+const WANTED_HISTORY = new Set([INITIAL_BOOTSTRAP, INITIAL_STATUS_V3, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND])
 
 /** Which history notifications Baileys processes. What WhatsApp sends is decided at pairing by the registration node (PLAN.md, "History on first pairing"); this only filters it. */
 export const shouldSyncHistory = ({ syncType }: proto.Message.IHistorySyncNotification): boolean => syncType !== undefined && syncType !== null && WANTED_HISTORY.has(syncType)

@@ -51,7 +51,7 @@ describe('createWaSocket', () => {
 	const { HistorySyncType } = proto.Message
 	it.each([
 		['INITIAL_BOOTSTRAP', HistorySyncType.INITIAL_BOOTSTRAP, true],
-		['INITIAL_STATUS_V3', HistorySyncType.INITIAL_STATUS_V3, false],
+		['INITIAL_STATUS_V3', HistorySyncType.INITIAL_STATUS_V3, true],
 		['FULL', HistorySyncType.FULL, false],
 		['RECENT', HistorySyncType.RECENT, true],
 		['PUSH_NAME', HistorySyncType.PUSH_NAME, true],

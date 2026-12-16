@@ -4,11 +4,12 @@ export interface SyncTiming {
 	quietWithoutFlagMs: number // the same for a run the flag has not reached: WhatsApp may still be sending, so it waits longer
 	deadlineMs: number // from the start of the run
 	firstDeadlineMs: number // the first sync after pairing: above Baileys' 120 s pause timer for the history, which downloads and decodes before it emits
+	historyHoldMs: number // how long a run waits for the set of a history notification Baileys has acknowledged: it downloads the chunk with no timeout of its own (`getHttpStream` in `Utils/messages-media.js` passes none), so the bound is ours: half the ordinary deadline, so a lost chunk does not hold a run to it
 	pollMs: number // how often to write what Baileys holds and look at `isBuffering()`, which has no event
 	commandCooldownMs: number // a command this soon after a command's run that ended `ok` is held: an agent, or a prompt injected into it, cannot loop the socket and the day's rows
 }
 
-export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_000, deadlineMs: 60_000, firstDeadlineMs: 300_000, pollMs: 250, commandCooldownMs: 120_000 }
+export const SYNC_TIMING: SyncTiming = { quietMs: 2_000, quietWithoutFlagMs: 5_000, deadlineMs: 60_000, firstDeadlineMs: 300_000, historyHoldMs: 30_000, pollMs: 250, commandCooldownMs: 120_000 }
 
 /**
  * Where an open run is: `draining` until WhatsApp says it has sent the offline queue, `settling` once it has (`receivedPendingNotifications`) while
@@ -22,9 +23,12 @@ export type OpenPhase = 'draining' | 'settling'
  */
 export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget'
 
-/** Bounded work an open run waits for, such as the group query, whose end is neither a map nor buffering. Held from `startedAt` for at most `boundMs`. */
+/**
+ * Bounded work an open run waits for, whose end is neither a map nor buffering: the group query, or a history chunk between its notification and its
+ * set. Held from `startedAt` for at most `boundMs`.
+ */
 export interface Hold {
-	readonly name: 'groups'
+	readonly name: 'groups' | 'history'
 	readonly startedAt: number
 	readonly boundMs: number
 }

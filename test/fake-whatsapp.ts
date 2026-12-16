@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
 import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, WAMessage } from 'baileys'
 import { describeError } from '../src/wa/errors'
-import { socketLogger } from '../src/wa/socket-options'
+import { shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
 
 const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
@@ -15,6 +15,7 @@ export interface HistoryChunk {
 	lidPnMappings?: LIDMapping[]
 	progress?: number // 100 completes RECENT; below it the 120 s pause timer runs
 	download?: Promise<void> // the download and decode of the chunk, which come after its status (`Utils/process-message.js` about 262-275); a rejection is a chunk whose set never comes
+	fromMe?: boolean // false: a notification someone else sent, which `processMessage` drops while `upsertMessage` still acts on it
 }
 
 const { HISTORY_SYNC_NOTIFICATION } = proto.Message.ProtocolMessage.Type
@@ -232,13 +233,24 @@ export class FakeSocket implements WaSocket {
 	/**
 	 * A history chunk as `upsertMessage` handles the notification (`Socket/chats.js` about 917-1030), inside a buffered function and after the chunk
 	 * before it: the notification, the status events, then at once the app-state sync the first one starts (`appStateGate`), which ends with a flush
-	 * and the counter, and the set once the chunk's `download` resolves. A download that rejects is a chunk Baileys logs and drops.
+	 * and the counter, and the set once the chunk's `download` resolves. A download that rejects is a chunk Baileys logs and drops. A type
+	 * `shouldSyncHistory` refuses gets no status, no app-state sync and no set, and as the first notification after the flag it sends the socket
+	 * online with no counter. A notification that is not our own still moves the state and emits the status, and `processMessage` emits no set for it.
 	 */
-	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, download = Promise.resolve(), ...set }: HistoryChunk = {}): Promise<void> {
+	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, download = Promise.resolve(), fromMe = true, ...set }: HistoryChunk = {}): Promise<void> {
 		const id = `HISTORY-${++this.#chunks}`
 		const chunk = this.ev.createBufferedFunction(async () => {
 			const historySyncNotification = { syncType: proto.Message.HistorySyncType[proto.HistorySync.HistorySyncType[syncType] as keyof typeof proto.Message.HistorySyncType], progress }
-			this.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: this.creds.me?.id, fromMe: true, id }, message: { protocolMessage: { type: HISTORY_SYNC_NOTIFICATION, historySyncNotification } } }], type: 'notify' })
+			this.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: fromMe ? this.creds.me?.id : 'stranger@s.whatsapp.net', fromMe, id }, message: { protocolMessage: { type: HISTORY_SYNC_NOTIFICATION, historySyncNotification } } }], type: 'notify' })
+			const processed = shouldSyncHistory(historySyncNotification)
+			if (!processed) {
+				if (this.#sync === 'awaiting') {
+					clearTimeout(this.#awaiting)
+					this.#sync = 'online'
+					this.ev.flush()
+				}
+				return
+			}
 			if (syncType === INITIAL_BOOTSTRAP && !this.#done.bootstrap) {
 				this.#done.bootstrap = true
 				this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
@@ -269,6 +281,7 @@ export class FakeSocket implements WaSocket {
 				this.ev.emit('creds.update', { accountSyncCounter: (this.creds.accountSyncCounter ?? 0) + 1 })
 			}
 			const processMessage = async () => {
+				if (!fromMe) return // `processMessage` drops a self-only protocol message from anyone else
 				if (syncType !== ON_DEMAND) this.ev.emit('creds.update', { processedHistoryMessages: [...(this.creds.processedHistoryMessages ?? []), { key: { id }, messageTimestamp: 0 }] })
 				await download
 				this.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...set, syncType, progress, isLatest: syncType === RECENT && progress === 100 })

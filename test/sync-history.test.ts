@@ -12,10 +12,11 @@ import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ALL_SCOPES } from '../src/scopes'
 import { ANN, chat, message, T0, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
+import { hang } from './fake-whatsapp'
 import { inAccount, ran, settle } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 
-const { INITIAL_BOOTSTRAP, RECENT } = proto.HistorySync.HistorySyncType
+const { INITIAL_BOOTSTRAP, INITIAL_STATUS_V3, FULL, RECENT, PUSH_NAME } = proto.HistorySync.HistorySyncType
 
 beforeEach(() => {
 	vi.useFakeTimers()
@@ -88,7 +89,7 @@ describe('the first sync after pairing', () => {
 				expect(vi.getTimerCount()).toBe(0)
 
 				const sync = lines.find((l) => l.kind === 'sync')
-				expect(sync).toMatchObject({ trigger: 'pairing', run: 'ok', ended: 'drained', counters: { historyStored: 3 }, drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), recentChunkMs: null } } })
+				expect(sync).toMatchObject({ trigger: 'pairing', run: 'ok', ended: 'drained', counters: { historyStored: 3 }, drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), chunks: 2, sets: 2, pendingMs: null } } })
 			},
 			noGroupQuery,
 		))
@@ -113,7 +114,7 @@ describe('the first sync after pairing', () => {
 			noGroupQuery,
 		))
 
-	it('runs to its deadline, and says which chunk it waited for, when the chunk that completed RECENT fails to download', () =>
+	it('stops waiting for the chunk that completed RECENT when its set has not come in `historyHoldMs`, and says it held for it', () =>
 		inAccount(
 			'hist-lost',
 			async (h) => {
@@ -126,10 +127,92 @@ describe('the first sync after pairing', () => {
 				const download = Promise.reject(new Error('the media server answered 404'))
 				download.catch(() => {})
 				void socket.history(RECENT, { messages: olderThanLive(3), download })
-				await settle(SYNC_TIMING.firstDeadlineMs)
-				expect(ran(await joined)).toMatchObject({ outcome: 'partial', ended: 'deadline', counters: { historyStored: 0 } })
-				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), recentChunkMs: expect.any(Number) } } })
+				await settle(SYNC_TIMING.historyHoldMs - 1_000)
+				expect(socket.closed).toBe(false)
+				await settle(1_000 + SYNC_TIMING.pollMs * 2)
+				const report = ran(await joined)
+				expect(report).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 0 } })
+				expect(report.durationMs).toBeLessThan(SYNC_TIMING.historyHoldMs + 1_000)
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
 				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('waits for any chunk in flight, not only RECENT\'s: a PUSH_NAME chunk after RECENT completed', () =>
+		inAccount(
+			'hist-push',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				void socket.history(RECENT, { messages: olderThanLive(3) })
+				const download = Promise.withResolvers<void>()
+				void socket.history(PUSH_NAME, { contacts: [{ id: ANN, notify: 'Ann Push' }], download: download.promise })
+				await settle(SYNC_TIMING.quietMs + 5_000)
+				expect(socket.closed).toBe(false) // RECENT ended, the counter is set and nothing arrives: only the chunk's download is in flight
+				download.resolve()
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 3 } })
+				expect(findContact(h.sql, [ANN])?.row.pushName).toBe('Ann Push')
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('takes INITIAL_STATUS_V3 as the first notification, so Baileys still runs its app-state sync and sets the counter', () =>
+		inAccount(
+			'hist-status',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				void socket.history(INITIAL_STATUS_V3, { lidPnMappings: [] })
+				void socket.history(RECENT, { messages: olderThanLive(3) })
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 3 } })
+				expect({ resyncs: socket.fullResyncs, counter: socket.creds.accountSyncCounter }).toEqual({ resyncs: 1, counter: 1 })
+			},
+			noGroupQuery,
+		))
+
+	it('runs to its deadline with no counter when a refused type is the first notification: Baileys goes online with no app-state sync', () =>
+		inAccount(
+			'hist-refused',
+			async (h) => {
+				const lines = captureLogs()
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				void socket.history(FULL, { messages: olderThanLive(5) })
+				void socket.history(RECENT, { messages: olderThanLive(3) })
+				await settle(SYNC_TIMING.firstDeadlineMs)
+				expect(ran(await joined)).toMatchObject({ outcome: 'partial', ended: 'deadline', counters: { historyStored: 3 } }) // RECENT is still stored: only FULL is refused
+				expect({ resyncs: socket.fullResyncs, counter: socket.creds.accountSyncCounter }).toEqual({ resyncs: 0, counter: 0 })
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ drain: { history: { recentMs: expect.any(Number), counterMs: null, chunks: 1, sets: 1 } } })
+			},
+			noGroupQuery,
+		))
+
+	it('is not ended by RECENT\'s `complete` for a notification someone else sent', () =>
+		inAccount(
+			'hist-stranger',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				void h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				await socket.history(INITIAL_BOOTSTRAP) // the counter is set
+				await socket.history(RECENT, { fromMe: false }) // Baileys emits `complete` for it and no set
+				await settle(SYNC_TIMING.quietMs + 5_000)
+				expect(socket.closed).toBe(false)
 			},
 			noGroupQuery,
 		))
@@ -149,7 +232,7 @@ describe('the first sync after pairing', () => {
 				await settle(SYNC_TIMING.firstDeadlineMs)
 				const report = ran(await joined)
 				expect(report).toMatchObject({ outcome: 'partial', ended: 'deadline', durationMs: SYNC_TIMING.firstDeadlineMs })
-				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'pairing', drain: { history: { recentMs: null, counterMs: expect.any(Number), recentChunkMs: null } } }) // RECENT never came: the line says what it waited for
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'pairing', drain: { history: { recentMs: null, counterMs: expect.any(Number), chunks: 0, sets: 0, pendingMs: null } } }) // RECENT never came: the line says what it waited for
 				expect(h.state()).toMatchObject({ lastOutcome: 'partial', running: null })
 				expect(vi.getTimerCount()).toBe(0)
 			},
@@ -251,6 +334,59 @@ describe('what is not the first sync', () => {
 			expect(socket.fullResyncs).toBe(0)
 			expect(new AuthStore(h.sql).loadCreds()?.accountSyncCounter).toBe(1) // the next `creds.update` saves the shared creds, the forced counter with them
 			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('waits for a history chunk in flight on an ordinary run too, and stores it', () =>
+		inAccount('hist-ordinary', async (h) => {
+			const run = h.account.sync.run('alarm')
+			await flush()
+			const socket = h.wa.last
+			socket.open()
+			socket.startQueue()
+			socket.queueSent()
+			await settle(100)
+			const download = Promise.withResolvers<void>()
+			void socket.history(RECENT, { messages: olderThanLive(3), download: download.promise })
+			await settle(SYNC_TIMING.quietMs + 5_000)
+			expect(socket.closed).toBe(false)
+			download.resolve()
+			await settle(SYNC_TIMING.quietMs + 500)
+			expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 3 } })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('lets an ordinary run go once a chunk\'s set is `historyHoldMs` late, well before its deadline', () =>
+		inAccount('hist-ordinary-lost', async (h) => {
+			const lines = captureLogs()
+			const run = h.account.sync.run('alarm')
+			await flush()
+			const socket = h.wa.last
+			socket.open()
+			socket.startQueue()
+			socket.queueSent()
+			await settle(100)
+			void socket.history(RECENT, { messages: olderThanLive(3), download: hang() })
+			await settle(SYNC_TIMING.historyHoldMs + SYNC_TIMING.quietMs)
+			const report = ran(await run)
+			expect(report).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 0 } })
+			expect(report.durationMs).toBeLessThan(SYNC_TIMING.deadlineMs)
+			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', drain: { history: { chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+
+	it('holds nothing for a history notification someone else sent, which Baileys never downloads', () =>
+		inAccount('hist-ordinary-stranger', async (h) => {
+			const run = h.account.sync.run('alarm')
+			await flush()
+			const socket = h.wa.last
+			socket.open()
+			socket.startQueue()
+			socket.queueSent()
+			await settle(100)
+			void socket.history(RECENT, { fromMe: false, progress: 50 })
+			await settle(SYNC_TIMING.quietMs + 1_000)
+			expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained' })
+			expect(socket.closed).toBe(true)
 		}))
 
 	it('leaves the counter alone for the connections pairing opens', () =>
