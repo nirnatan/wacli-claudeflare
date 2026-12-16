@@ -5,7 +5,7 @@ import { describeError } from '../src/wa/errors'
 import { socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
 
-const { INITIAL_BOOTSTRAP, RECENT } = proto.HistorySync.HistorySyncType
+const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
 
 /** What one history chunk carries (`Utils/history.js`): the parts of a `messaging-history.set`, and how far along the sync is. */
 export interface HistoryChunk {
@@ -14,7 +14,10 @@ export interface HistoryChunk {
 	messages?: WAMessage[]
 	lidPnMappings?: LIDMapping[]
 	progress?: number // 100 completes RECENT; below it the 120 s pause timer runs
+	download?: Promise<void> // the download and decode of the chunk, which come after its status (`Utils/process-message.js` about 262-275); a rejection is a chunk whose set never comes
 }
+
+const { HISTORY_SYNC_NOTIFICATION } = proto.Message.ProtocolMessage.Type
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
@@ -33,9 +36,11 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * group query as the frames a real one is made of, which Baileys' own `extractGroupMetadata` reads. It does not model what only a live run proves: that the IQ is accepted, the shape
  * of a real answer, and how long it takes.
  *
- * History follows `Socket/chats.js` about 937-1115 (`SyncState`): a first connection, the flag with `accountSyncCounter` 0, buffers and waits 20 s
- * for a history notification; the first chunk moves it to `Syncing`, and once `appStateGate` opens, to `Online`, with a flush and the `creds.update` that
- * sets the counter. A connection with a counter goes `Online` at once. Chunks reach the maps as `messaging-history.set` and `messaging-history.status`.
+ * History follows `Socket/chats.js` about 917-1115 (`SyncState`): a first connection, the flag with `accountSyncCounter` 0, buffers and waits 20 s
+ * for a history notification; the first chunk moves it to `Syncing` and starts a full app-state resync (`fullResyncs`), and once `appStateGate` opens,
+ * to `Online`, with a flush and the `creds.update` that sets the counter. A connection with a counter goes `Online` at once. Chunks are handled one at
+ * a time, as `handleMessage` holds `messageMutex` (`Socket/messages-recv.js` about 1293-1432), each as `upsertMessage` handles it: the notification in
+ * `messages.upsert`, then `messaging-history.status`, then the set once its `download` resolves. `end()` clears both of Baileys' history timers.
  *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
@@ -53,6 +58,9 @@ export class FakeSocket implements WaSocket {
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
 	appStateGate: Promise<void> = Promise.resolve() // the app-state sync a first chunk starts: a test holds it to play a slow one
+	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls: only a connection that awaited its first history makes one
+	#handling: Promise<void> = Promise.resolve() // `messageMutex`
+	#chunks = 0
 	#closed = false
 	#sync: 'connecting' | 'awaiting' | 'syncing' | 'online' = 'connecting'
 	#awaiting: ReturnType<typeof setTimeout> | undefined
@@ -75,7 +83,7 @@ export class FakeSocket implements WaSocket {
 				if (this.#sync !== 'awaiting') return
 				this.#sync = 'online'
 				this.ev.flush()
-				this.ev.emit('creds.update', { accountSyncCounter: 1 }) // Baileys' 20 s wait ran out with no notification; its timer is not cleared by `end()`
+				this.ev.emit('creds.update', { accountSyncCounter: 1 }) // Baileys' 20 s wait ran out with no notification
 			}, 20_000)
 		})
 		const flush = this.ev.flush.bind(this.ev)
@@ -98,6 +106,8 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
+		clearTimeout(this.#awaiting) // Baileys' socket end handler (`Socket/chats.js` about 1137-1141)
+		clearTimeout(this.#paused) // and its `connection.update` close (about 1056-1059)
 		this.ws.removeAllListeners('close') // so a query in flight is not rejected by the close that follows
 		void this.#teardown(error)
 	}
@@ -220,12 +230,15 @@ export class FakeSocket implements WaSocket {
 	}
 
 	/**
-	 * A history chunk as `upsertMessage` handles the notification (`Socket/chats.js` about 925-1030), inside a buffered function: the set, then the
-	 * status events, then the app-state sync the first one starts (`appStateGate`), which ends with a flush and the counter.
+	 * A history chunk as `upsertMessage` handles the notification (`Socket/chats.js` about 917-1030), inside a buffered function and after the chunk
+	 * before it: the notification, the status events, then at once the app-state sync the first one starts (`appStateGate`), which ends with a flush
+	 * and the counter, and the set once the chunk's `download` resolves. A download that rejects is a chunk Baileys logs and drops.
 	 */
-	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, ...set }: HistoryChunk = {}): Promise<void> {
-		return this.ev.createBufferedFunction(async () => {
-			this.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...set, syncType, progress, isLatest: syncType === RECENT && progress === 100 })
+	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, download = Promise.resolve(), ...set }: HistoryChunk = {}): Promise<void> {
+		const id = `HISTORY-${++this.#chunks}`
+		const chunk = this.ev.createBufferedFunction(async () => {
+			const historySyncNotification = { syncType: proto.Message.HistorySyncType[proto.HistorySync.HistorySyncType[syncType] as keyof typeof proto.Message.HistorySyncType], progress }
+			this.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: this.creds.me?.id, fromMe: true, id }, message: { protocolMessage: { type: HISTORY_SYNC_NOTIFICATION, historySyncNotification } } }], type: 'notify' })
 			if (syncType === INITIAL_BOOTSTRAP && !this.#done.bootstrap) {
 				this.#done.bootstrap = true
 				this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
@@ -247,13 +260,24 @@ export class FakeSocket implements WaSocket {
 				clearTimeout(this.#awaiting)
 				this.#sync = 'syncing'
 			}
-			if (this.#sync === 'syncing') {
+			const appStateSync = async () => {
+				if (this.#sync !== 'syncing') return
+				this.fullResyncs++
 				await this.appStateGate
 				this.#sync = 'online'
 				this.ev.flush()
 				this.ev.emit('creds.update', { accountSyncCounter: (this.creds.accountSyncCounter ?? 0) + 1 })
 			}
-		})()
+			const processMessage = async () => {
+				if (syncType !== ON_DEMAND) this.ev.emit('creds.update', { processedHistoryMessages: [...(this.creds.processedHistoryMessages ?? []), { key: { id }, messageTimestamp: 0 }] })
+				await download
+				this.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...set, syncType, progress, isLatest: syncType === RECENT && progress === 100 })
+			}
+			await Promise.all([appStateSync(), processMessage()])
+		})
+		const handled = this.#handling.then(chunk).catch(() => {}) // `handleMessage` logs the error and goes on with the next message
+		this.#handling = handled
+		return handled
 	}
 
 	/** An `ib` stanza with these children, as Baileys' frame decoder emits it after its own handlers. */

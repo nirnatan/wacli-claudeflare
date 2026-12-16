@@ -150,7 +150,7 @@ export class Connection<H extends SocketHooks> {
 
 	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt<H> {
 		if (this.#current) return this.#current
-		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) creds.accountSyncCounter = 1 // only the pairing's connection awaits history: any other, an account paired before history was on included, takes Baileys' reconnection path, whose 20 s timer would outlive `end()`
+		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) creds.accountSyncCounter = 1 // only the pairing's connections await history: at 0 Baileys buffers 20 s for it and starts a full app-state resync on the first chunk. The next `creds.update` saves it, as Baileys would after a first sync
 		const attempt: Attempt<H> = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), managed: false, ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt

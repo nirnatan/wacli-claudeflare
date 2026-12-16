@@ -4,6 +4,7 @@ import type { Sql } from '../src/db/sql'
 import { findChat } from '../src/store/chats'
 import { findContact } from '../src/store/contacts'
 import { listMessages } from '../src/store/messages'
+import { AuthStore } from '../src/wa/auth-store'
 import { GroupFetchStore } from '../src/wa/group-fetch'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
@@ -53,7 +54,8 @@ describe('the first sync after pairing', () => {
 				await pair(h)
 				const socket = h.wa.last
 				expect(h.account.session.state.kind).toBe('paired')
-				expect(h.state().running).toEqual({ since: expect.any(Number), trigger: 'pairing' })
+				expect(h.account.sync.status().running).toEqual({ since: expect.any(Number), trigger: 'pairing' })
+				expect(h.sql.all<{ running_trigger: string }>('SELECT running_trigger FROM sync_state')).toEqual([{ running_trigger: 'command' }]) // a value the previous version reads, in the minute two versions answer or after a rollback
 				const joined = h.account.sync.run('command') // joins the first sync, so the test can wait for it
 				socket.deliver('messages.upsert', append(message({ id: 'L1', at: 1000, text: 'live while history comes' })))
 				socket.queueSent()
@@ -66,7 +68,7 @@ describe('the first sync after pairing', () => {
 
 				void socket.history(RECENT, { chats: [chat({ id: ANN, name: 'Ann', unreadCount: 2, conversationTimestamp: T0 + 1000 })], messages: olderThanLive(3) })
 				await settle(10_000)
-				expect(socket.closed).toBe(false) // RECENT has ended, the app-state sync has not
+				expect(socket.closed).toBe(false) // RECENT waits behind the first chunk's app-state sync: Baileys handles one message at a time
 				expect(h.state().running).not.toBeNull()
 
 				appState.resolve()
@@ -86,7 +88,48 @@ describe('the first sync after pairing', () => {
 				expect(vi.getTimerCount()).toBe(0)
 
 				const sync = lines.find((l) => l.kind === 'sync')
-				expect(sync).toMatchObject({ trigger: 'pairing', run: 'ok', ended: 'drained', counters: { historyStored: 3 }, drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number) } } })
+				expect(sync).toMatchObject({ trigger: 'pairing', run: 'ok', ended: 'drained', counters: { historyStored: 3 }, drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), recentChunkMs: null } } })
+			},
+			noGroupQuery,
+		))
+
+	it('waits for the set of the chunk that completed RECENT, which Baileys emits only after it has downloaded and decoded that chunk', () =>
+		inAccount(
+			'hist-download',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				const download = Promise.withResolvers<void>()
+				void socket.history(RECENT, { messages: olderThanLive(3), download: download.promise })
+				await settle(10_000) // RECENT's `complete` and the counter have come; the chunk they end has not
+				expect(socket.closed).toBe(false)
+				download.resolve()
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 3 } })
+			},
+			noGroupQuery,
+		))
+
+	it('runs to its deadline, and says which chunk it waited for, when the chunk that completed RECENT fails to download', () =>
+		inAccount(
+			'hist-lost',
+			async (h) => {
+				const lines = captureLogs()
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				const download = Promise.reject(new Error('the media server answered 404'))
+				download.catch(() => {})
+				void socket.history(RECENT, { messages: olderThanLive(3), download })
+				await settle(SYNC_TIMING.firstDeadlineMs)
+				expect(ran(await joined)).toMatchObject({ outcome: 'partial', ended: 'deadline', counters: { historyStored: 0 } })
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), recentChunkMs: expect.any(Number) } } })
+				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,
 		))
@@ -95,6 +138,7 @@ describe('the first sync after pairing', () => {
 		inAccount(
 			'hist-none',
 			async (h) => {
+				const lines = captureLogs()
 				await pair(h)
 				const socket = h.wa.last
 				const joined = h.account.sync.run('command')
@@ -105,6 +149,7 @@ describe('the first sync after pairing', () => {
 				await settle(SYNC_TIMING.firstDeadlineMs)
 				const report = ran(await joined)
 				expect(report).toMatchObject({ outcome: 'partial', ended: 'deadline', durationMs: SYNC_TIMING.firstDeadlineMs })
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'pairing', drain: { history: { recentMs: null, counterMs: expect.any(Number), recentChunkMs: null } } }) // RECENT never came: the line says what it waited for
 				expect(h.state()).toMatchObject({ lastOutcome: 'partial', running: null })
 				expect(vi.getTimerCount()).toBe(0)
 			},
@@ -190,7 +235,7 @@ describe('the first sync after pairing', () => {
 })
 
 describe('what is not the first sync', () => {
-	it('takes Baileys\' reconnection path for an account paired before history was on, so no 20 s timer outlives the run', () =>
+	it('takes Baileys\' reconnection path for an account paired before history was on, so a late history chunk starts no full app-state resync', () =>
 		inAccount('hist-legacy', async (h) => {
 			const run = h.account.sync.run('alarm')
 			await flush()
@@ -199,8 +244,12 @@ describe('what is not the first sync', () => {
 			socket.open()
 			socket.startQueue()
 			socket.queueSent()
+			await settle(100)
+			await socket.history(proto.HistorySync.HistorySyncType.PUSH_NAME, { contacts: [{ id: ANN, notify: 'Ann' }] })
 			await settle(SYNC_TIMING.quietMs + 500)
 			expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained' })
+			expect(socket.fullResyncs).toBe(0)
+			expect(new AuthStore(h.sql).loadCreds()?.accountSyncCounter).toBe(1) // the next `creds.update` saves the shared creds, the forced counter with them
 			expect(vi.getTimerCount()).toBe(0)
 		}))
 

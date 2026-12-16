@@ -118,7 +118,7 @@ const row = v.object({
 	consecutive_failures: v.number(),
 	interrupted_runs: v.number(),
 	running_since: v.nullable(v.number()),
-	running_trigger: v.nullable(v.picklist(['alarm', 'command', 'pairing'])),
+	running_trigger: v.nullable(v.picklist(['alarm', 'command'])),
 	next_sync_at: v.nullable(v.number()),
 	newest_message_at: v.nullable(v.number()),
 	budget_day: v.nullable(v.string()),
@@ -135,7 +135,7 @@ const rowOf = (s: SyncState) => [
 	s.consecutiveFailures,
 	s.interruptedRuns,
 	s.running?.since ?? null,
-	s.running?.trigger ?? null,
+	s.running?.trigger === 'pairing' ? 'command' : (s.running?.trigger ?? null), // the previous version refuses `pairing`, and a row it cannot read resets its schedule and the day's count
 	s.nextSyncAt,
 	s.newestMessageAt,
 	s.budgetDay,

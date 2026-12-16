@@ -1,4 +1,4 @@
-import { DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, proto } from 'baileys'
+import { DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, getHistoryMsg, proto } from 'baileys'
 import type { BaileysEventMap, BinaryNode, MessageUpsertType } from 'baileys'
 import { extractGroupMetadata } from 'baileys/lib/Socket/groups.js' // not re-exported at the top level
 import * as v from 'valibot'
@@ -97,7 +97,7 @@ export interface DrainReport {
 	upserts: Partial<Record<MessageUpsertType | 'other', number>> // `messages.upsert` maps by type: `append` for a stanza WhatsApp marked offline, `notify` for a live one
 	ib: Partial<Record<IbTag, IbSeen>> // the `ib` stanzas WhatsApp sent, by child tag; the flag comes only from an `offline` child that leads its stanza
 	logger: LoggerTally // `dependency` lines Baileys' logger wrote for this socket, and how many the cap held back
-	history: { recentMs: number | null; counterMs: number | null } // from the open: RECENT's `complete` or `paused`, and the `creds.update` that set `accountSyncCounter`; null when not seen
+	history: { recentMs: number | null; counterMs: number | null; recentChunkMs: number | null } // from the open: RECENT's `complete` or `paused`, the `creds.update` that set `accountSyncCounter`, and a RECENT chunk whose set never came; null when none
 }
 
 /** What ingest may still write of a history set, given how many history messages this socket has stored: the cap, and the share of the day's rows history may use. */
@@ -107,6 +107,7 @@ type IbRecord = Omit<IbSeen, 'firstMs'> & { firstAt: number }
 
 const { CIPHERTEXT } = proto.WebMessageInfo.StubType
 const { RECENT } = proto.HistorySync.HistorySyncType
+const RECENT_NOTIFICATION = proto.Message.HistorySyncType.RECENT
 
 /** Messages in the map that failed to decrypt. Baileys stores each as a stub and asks the sender to retry, so this is the signal that decryption is in trouble. */
 export const countUndecrypted = (map: IngestEvents): number => {
@@ -147,6 +148,7 @@ export class Intake implements SocketHooks {
 	bufferingAt: number | null = null // the last tick that found Baileys buffering
 	recentEndAt: number | null = null // `messaging-history.status` for RECENT, `complete` or `paused`
 	counterAt: number | null = null // the `creds.update` that set `accountSyncCounter`: Baileys' app-state sync after the history is done
+	recentChunkAt: number | null = null // a RECENT notification whose `messaging-history.set` has not been emitted
 	readonly #createdAt = Date.now()
 	readonly #socket: WaSocket
 	readonly #onChange: () => void
@@ -159,7 +161,7 @@ export class Intake implements SocketHooks {
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
 	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
-		const emitted = tapEmitted(socket.ev)
+		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
 		this.#onChange = onChange
 		this.#logged = logged
@@ -173,7 +175,6 @@ export class Intake implements SocketHooks {
 			})
 			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + countUndecrypted(map) }
 			this.#count(map)
-			this.#seeHistoryEnd(map)
 			this.mapAt = Date.now()
 			onChange()
 		})
@@ -204,9 +205,9 @@ export class Intake implements SocketHooks {
 		return true
 	}
 
-	/** The first sync waits for both: RECENT's end, then the app-state sync that follows it (or Baileys' 20 s timeout, which sets the counter too). */
+	/** The first sync waits for RECENT's end and the set of the chunk that ended it, and for the app-state sync (or Baileys' 20 s timeout, which sets the counter too). */
 	get historyComplete(): boolean {
-		return this.recentEndAt !== null && this.counterAt !== null
+		return this.recentEndAt !== null && this.recentChunkAt === null && this.counterAt !== null
 	}
 
 	open(): void {
@@ -257,7 +258,7 @@ export class Intake implements SocketHooks {
 			upserts: { ...this.#upserts },
 			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),
 			logger: { ...this.#logged },
-			history: { recentMs: this.#fromOpen(this.recentEndAt), counterMs: this.#fromOpen(this.counterAt) },
+			history: { recentMs: this.#fromOpen(this.recentEndAt), counterMs: this.#fromOpen(this.counterAt), recentChunkMs: this.#fromOpen(this.recentChunkAt) },
 		}
 	}
 
@@ -277,10 +278,17 @@ export class Intake implements SocketHooks {
 		return at === null ? null : at - (this.openAt ?? this.#createdAt)
 	}
 
-	#seeHistoryEnd(map: IngestEvents): void {
-		const status = map['messaging-history.status']
-		if (status?.syncType === RECENT) this.recentEndAt ??= Date.now() // `complete` and `paused` both end it
-		if ((map['creds.update']?.accountSyncCounter ?? 0) > 0) this.counterAt ??= Date.now()
+	/**
+	 * Read as Baileys emits, because the buffer reorders: `upsertMessage` emits a notification, then RECENT's `complete` when its progress is 100, and
+	 * the chunk's set only after downloading it (`Socket/chats.js` about 917-1024). `handleMessage` holds `messageMutex` around it, so the next set
+	 * emitted is that notification's; a chunk whose download fails emits none, and the next chunk of any type clears it.
+	 */
+	#seeHistory(event: keyof BaileysEventMap, data: unknown): void {
+		if (event === 'messages.upsert') {
+			if ((data as BaileysEventMap[typeof event]).messages.some((m) => getHistoryMsg(m.message ?? {})?.syncType === RECENT_NOTIFICATION)) this.recentChunkAt = Date.now()
+		} else if (event === 'messaging-history.set') this.recentChunkAt = null
+		else if (event === 'messaging-history.status' && (data as BaileysEventMap[typeof event]).syncType === RECENT) this.recentEndAt ??= Date.now() // `complete` and `paused` both end it
+		else if (event === 'creds.update' && ((data as BaileysEventMap[typeof event]).accountSyncCounter ?? 0) > 0) this.counterAt ??= Date.now()
 	}
 
 	#count(map: IngestEvents): void {

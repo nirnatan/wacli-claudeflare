@@ -167,9 +167,11 @@ describe('SyncStateStore', () => {
 		withStore((_store, sql) => {
 			const store = new SyncStateStore(sql)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
-			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'pairing' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
+			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'alarm' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
 			store.save(full)
 			expect(store.load()).toEqual(full)
+			store.save({ ...full, running: { since: 5, trigger: 'pairing' } })
+			expect(store.load().running).toEqual({ since: 5, trigger: 'command' }) // a first sync is stored as a value the previous version reads
 			store.save(INITIAL_SYNC_STATE)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
 			expect(sql.all('SELECT count(*) AS n FROM sync_state')).toEqual([{ n: 1 }]) // one row, however often it is saved
