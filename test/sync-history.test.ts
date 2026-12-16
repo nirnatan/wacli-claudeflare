@@ -12,7 +12,7 @@ import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ALL_SCOPES } from '../src/scopes'
-import { ANN, archive, BOB, chat, GROUP, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, upsert } from './fixtures/events'
+import { ANN, archive, BOB, chat, GROUP, markedRead, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, unarchive, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
 import { fail, hang } from './fake-whatsapp'
 import type { FakeSocket } from './fake-whatsapp'
@@ -704,6 +704,34 @@ describe('app state\'s chat updates: archive, pin, mute and marked unread', () =
 				expect(findChat(h.sql, [ANN])?.row).toMatchObject({ archived: true, mutedUntil: MUTE_UNTIL, pinnedAt: null })
 				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: false, pinnedAt: PIN_AT, unreadCount: 1 })
 				expect(findChat(h.sql, [GROUP])).toBeNull()
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('are stored with the chunk that brings their chat, before the run ends, and a live change after it stands', () =>
+		inAccount(
+			'appstate-chats-midrun',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.shareAppStateKey()
+				socket.appStateMutations = [archive(BOB), markedUnread(BOB)]
+				socket.queueSent()
+				await settle(100)
+				void socket.history(INITIAL_BOOTSTRAP, { chats: [chat({ id: ANN })] })
+				await settle(1_000)
+				expect(socket.creds.accountSyncCounter).toBe(1) // the mutations are held: no chunk has brought BOB
+				void socket.history(RECENT, { chats: [chat({ id: BOB })], messages: olderThanLive(1) })
+				await settle(500)
+				expect(socket.closed).toBe(false)
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: true, unreadCount: 1 }) // in the store while the socket is open, so a cut from here loses nothing
+				processSyncAction(unarchive(BOB), socket.ev, { id: ME })
+				processSyncAction(markedRead(BOB), socket.ev, { id: ME })
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { unknownChats: 0, failures: 0 } })
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: false, unreadCount: 0 })
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,

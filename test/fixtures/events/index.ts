@@ -120,6 +120,8 @@ export const MUTE_UNTIL = (T0 + 3600) * 1000
 
 const mutation = (index: string[], value: proto.ISyncActionValue): ChatMutation => ({ syncAction: proto.SyncActionData.fromObject({ value }), index })
 export const archive = (jid: string) => mutation(['archive', jid], { archiveChatAction: { archived: true } })
+export const unarchive = (jid: string) => mutation(['archive', jid], { archiveChatAction: { archived: false } })
+export const markedRead = (jid: string) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: true } })
 export const pin = (jid: string) => mutation(['pin_v1', jid], { timestamp: PIN_AT, pinAction: { pinned: true } })
 export const mute = (jid: string) => mutation(['mute', jid], { muteAction: { muted: true, muteEndTimestamp: MUTE_UNTIL } })
 export const markedUnread = (jid: string, lastMessageAt = T0 + 10) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: false, messageRange: { lastMessageTimestamp: lastMessageAt } } })

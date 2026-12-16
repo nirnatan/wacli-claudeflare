@@ -1,14 +1,14 @@
 import { makeEventBuffer, processSyncAction, proto } from 'baileys'
-import type { ChatMutation, ChatUpdate } from 'baileys'
+import type { Chat, ChatMutation, ChatUpdate } from 'baileys'
 import { describe, expect, it } from 'vitest'
 import type { Sql } from '../src/db/sql'
 import { ingest } from '../src/ingest/ingest'
 import { addIngest, emptyResult } from '../src/ingest/types'
-import type { IngestResult } from '../src/ingest/types'
+import type { IngestEvents, IngestResult } from '../src/ingest/types'
 import { findChat } from '../src/store/chats'
 import { judgeChatState } from '../src/wa/app-state-chats'
 import { tapEmitted } from '../src/wa/emitted'
-import { ANN, ANN_LID, archive, BOB, chat, deleted, GROUP, markedUnread, message, ME, mute, MUTE_UNTIL, OPTIONS, pin, PIN_AT, run, storeMappings, T0, upsert } from './fixtures/events'
+import { ANN, ANN_LID, archive, BOB, chat, deleted, GROUP, markedRead, markedUnread, message, ME, mute, MUTE_UNTIL, OPTIONS, pin, PIN_AT, run, storeMappings, T0, unarchive, upsert } from './fixtures/events'
 import { silentLogger } from './silent-logger'
 import { withStore } from './store/helpers'
 
@@ -18,10 +18,14 @@ import { withStore } from './store/helpers'
 const socket = (sql: Sql, judge = true) => {
 	const ev = makeEventBuffer(silentLogger)
 	const emitted = tapEmitted(ev)
-	const state = judge ? judgeChatState(ev, sql) : { release: () => {} }
 	let totals: IngestResult = emptyResult()
-	ev.process((map) => {
+	const write = (map: IngestEvents) => {
 		totals = addIngest(totals, ingest(sql, map, { ...OPTIONS, emitted }))
+	}
+	const state = judge ? judgeChatState(ev, sql, (updates) => write({ 'chats.update': updates })) : { settle: () => {}, release: () => {} }
+	ev.process((map) => {
+		write(map)
+		state.settle()
 	})
 	return {
 		ev,
@@ -32,6 +36,10 @@ const socket = (sql: Sql, judge = true) => {
 		initialSync: (...mutations: ChatMutation[]) => {
 			for (const m of mutations) processSyncAction(m, ev, { id: ME }, { accountSettings: { unarchiveChats: false } })
 		},
+		live: (...mutations: ChatMutation[]) => {
+			for (const m of mutations) processSyncAction(m, ev, { id: ME })
+		},
+		history: (...chats: Chat[]) => ev.emit('messaging-history.set', { chats, contacts: [], messages: [], syncType: proto.HistorySync.HistorySyncType.RECENT, isLatest: false }),
 	}
 }
 
@@ -85,19 +93,49 @@ describe('app state\'s chat updates on an initial sync', () => {
 			expect(stored(sql, ANN)?.archived).toBe(true)
 		}))
 
-	it('wait for a chat that is not stored yet, and reach it at the socket\'s end once a later history chunk brought it', () =>
+	it('wait for a chat that is not stored yet, and are written with the map that stores it, not at the socket\'s end; one no map brings is counted at the end', () =>
 		withStore((sql) => {
 			const s = socket(sql)
 			s.initialSync(pin(GROUP), archive(ANN))
 			expect(stored(sql, GROUP)).toBeUndefined()
-			s.ev.emit('messaging-history.set', { chats: [chat({ id: GROUP, name: 'Group' })], contacts: [], messages: [], syncType: proto.HistorySync.HistorySyncType.RECENT, isLatest: false }) // after a tick's flush: not through the buffer
-			expect(stored(sql, GROUP)).toMatchObject({ pinnedAt: null })
+			s.history(chat({ id: GROUP, name: 'Group' })) // after a tick's flush: not through the buffer
+			expect(stored(sql, GROUP)).toMatchObject({ name: 'Group', pinnedAt: PIN_AT }) // so a cut after this map loses nothing
+			expect(s.totals.unknownChats).toBe(0)
 			s.release()
-			expect(stored(sql, GROUP)).toMatchObject({ name: 'Group', pinnedAt: PIN_AT })
 			expect(stored(sql, ANN)).toBeUndefined() // never created
 			expect(s.totals.unknownChats).toBe(1) // counted
 			s.release()
 			expect(s.totals.unknownChats).toBe(1) // released once
+		}))
+
+	it.each([
+		['an archive, then a live unarchive', archive, unarchive, { archived: false }],
+		['a mark as unread, then a live mark as read', markedUnread, markedRead, { unreadCount: 0 }],
+	])('never overwrite a later live change: %s, the chat stored between them', (_name, first, then, after) =>
+		withStore((sql) => {
+			const s = socket(sql)
+			s.initialSync(first(BOB))
+			s.history(chat({ id: BOB }))
+			s.live(then(BOB))
+			s.release()
+			expect(stored(sql, BOB)).toMatchObject(after)
+		}))
+
+	it.each([
+		['an archive, then a live unarchive', archive, unarchive, { archived: false }],
+		['a mark as unread, then a live mark as read', markedUnread, markedRead, { unreadCount: 0 }],
+	])('hold a live change behind an older one for its chat, though both reach the map that stores it: %s', (_name, first, then, after) =>
+		withStore((sql) => {
+			run(sql, { 'chats.upsert': [chat({ id: ANN })] })
+			const s = socket(sql)
+			s.initialSync(first(BOB))
+			s.ev.buffer()
+			s.history(chat({ id: BOB }))
+			s.live(then(BOB), archive(ANN)) // ANN has nothing held, so its update goes on to Baileys' buffer
+			s.ev.flush()
+			expect(stored(sql, BOB)).toMatchObject(after)
+			expect(stored(sql, ANN)?.archived).toBe(true)
+			expect(s.totals.unknownChats).toBe(0)
 		}))
 
 	it('are judged at the end by Baileys\' rule too', () =>
@@ -162,5 +200,18 @@ describe('what app state\'s chat updates cost', () => {
 			s.initialSync(...everyChat())
 			s.ev.flush()
 			expect(sql.counts.written).toBe(after.written) // a state already stored writes nothing
+		}))
+
+	it('while 50 updates wait for chats no map brings: what every map reads more', () =>
+		withStore((sql) => {
+			const s = socket(sql)
+			const read = (emit: () => void) => {
+				const before = sql.counts.read
+				emit()
+				return sql.counts.read - before
+			}
+			const plain = read(() => s.history(chat({ id: ANN })))
+			s.initialSync(...Array.from({ length: CHATS }, (_, i) => archive(jid(i))))
+			expect(read(() => s.history(chat({ id: BOB }))) - plain).toBe(200) // four for each: the other form and the chat by both forms; none with nothing held
 		}))
 })
