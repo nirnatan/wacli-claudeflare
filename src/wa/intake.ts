@@ -7,6 +7,7 @@ import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
 import type { IngestEvents, IngestResult } from '../ingest/types'
 import type { ServiceCreds } from './app-state'
+import { judgeChatState } from './app-state-chats'
 import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
 import type { SocketContext, SocketHooks } from './connection'
@@ -180,6 +181,7 @@ export class Intake implements SocketHooks {
 	readonly #creds: ServiceCreds
 	readonly #saveCreds: () => void
 	readonly #sql: Sql
+	readonly #chatState: { release: () => void } | null // only a socket that owes the initial app-state sync gets the chat updates it carries
 	#ownRecent = false // a RECENT notification of our own has been emitted
 	#lastUpsertRecent = false // the last `messages.upsert` emitted carried one
 
@@ -188,6 +190,7 @@ export class Intake implements SocketHooks {
 		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
 		this.appStateDebt = creds.appStateOwed === undefined ? null : { triesLeft: creds.appStateOwed }
+		this.#chatState = this.appStateDebt && judgeChatState(socket.ev, sql)
 		this.#creds = creds
 		this.#saveCreds = saveCreds
 		this.#sql = sql
@@ -295,9 +298,10 @@ export class Intake implements SocketHooks {
 		this.#onChange()
 	}
 
-	/** Releases what Baileys' buffer holds into ingest, and returns once it has been written. */
+	/** Releases what Baileys' buffer holds into ingest, then app state's chat updates still waiting for their chat, and returns once both have been written. */
 	beforeEnd(): void {
 		this.#socket.ev.flush()
+		this.#chatState?.release()
 	}
 
 	drain(now: number): DrainReport {
