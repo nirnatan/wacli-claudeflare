@@ -7,6 +7,8 @@ import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
 import type { IngestEvents, IngestResult } from '../ingest/types'
 import type { ServiceCreds } from './app-state'
+import { judgeChatState } from './app-state-chats'
+import type { ChatState } from './app-state-chats'
 import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
 import type { SocketContext, SocketHooks } from './connection'
@@ -180,6 +182,7 @@ export class Intake implements SocketHooks {
 	readonly #creds: ServiceCreds
 	readonly #saveCreds: () => void
 	readonly #sql: Sql
+	readonly #chatState: ChatState | null // only a socket that owes the initial app-state sync gets the chat updates it carries
 	#ownRecent = false // a RECENT notification of our own has been emitted
 	#lastUpsertRecent = false // the last `messages.upsert` emitted carried one
 
@@ -187,7 +190,17 @@ export class Intake implements SocketHooks {
 	constructor(socket: WaSocket, { creds, saveCreds, logged }: Pick<SocketContext, 'creds' | 'saveCreds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
 		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
+		const write = (events: IngestEvents, undecrypted = 0): void => {
+			const result = ingest(sql, events, {
+				receivedAt: Date.now(),
+				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
+				emitted,
+				history: history(this.totals.historyStored), // held per socket: a history set arrives in partial maps, each of which would otherwise get the whole cap
+			})
+			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + undecrypted }
+		}
 		this.appStateDebt = creds.appStateOwed === undefined ? null : { triesLeft: creds.appStateOwed }
+		this.#chatState = this.appStateDebt && judgeChatState(socket.ev, sql, (updates) => write({ 'chats.update': updates }))
 		this.#creds = creds
 		this.#saveCreds = saveCreds
 		this.#sql = sql
@@ -195,13 +208,8 @@ export class Intake implements SocketHooks {
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
 		socket.ev.process((map) => {
-			const result = ingest(sql, map, {
-				receivedAt: Date.now(),
-				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
-				emitted,
-				history: history(this.totals.historyStored), // held per socket: a history set arrives in partial maps, each of which would otherwise get the whole cap
-			})
-			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + countUndecrypted(map) }
+			write(map, countUndecrypted(map))
+			this.#chatState?.settle() // a held update whose chat this map stored is written now, before anything later for that chat, so a cut after this map loses none of it
 			this.#count(map)
 			this.mapAt = Date.now()
 			onChange()
@@ -295,9 +303,10 @@ export class Intake implements SocketHooks {
 		this.#onChange()
 	}
 
-	/** Releases what Baileys' buffer holds into ingest, and returns once it has been written. */
+	/** Releases what Baileys' buffer holds into ingest, then app state's chat updates whose chat no map stored, and returns once both have been written. */
 	beforeEnd(): void {
 		this.#socket.ev.flush()
+		this.#chatState?.release()
 	}
 
 	drain(now: number): DrainReport {

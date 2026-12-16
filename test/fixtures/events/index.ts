@@ -1,6 +1,6 @@
 import { addTransactionCapability, makeEventBuffer, proto } from 'baileys'
 import { LIDMappingStore } from 'baileys/lib/Signal/lid-mapping.js'
-import type { BaileysEventMap, Chat, WAMessage, WAMessageKey, WAMessageUpdate } from 'baileys'
+import type { BaileysEventMap, Chat, ChatMutation, WAMessage, WAMessageKey, WAMessageUpdate } from 'baileys'
 import { Sql } from '../../../src/db/sql'
 import { ingest } from '../../../src/ingest/ingest'
 import type { IngestEvents, IngestOptions, IngestResult } from '../../../src/ingest/types'
@@ -113,3 +113,16 @@ export const realBuffer = () => {
 
 /** A delivery or read receipt for a message in a one-to-one chat, as `Socket/messages-recv.js` (about 1199) emits it. */
 export const receiptUpdate = (key: WAMessageKey, status: proto.WebMessageInfo.Status, at: number): WAMessageUpdate => update(key, { status, messageTimestamp: T0 + at })
+
+/** App-state mutations as `decodeSyncdSnapshot` hands them to `processSyncAction`. Their times are milliseconds. */
+export const PIN_AT = (T0 + 5) * 1000
+export const MUTE_UNTIL = (T0 + 3600) * 1000
+
+const mutation = (index: string[], value: proto.ISyncActionValue): ChatMutation => ({ syncAction: proto.SyncActionData.fromObject({ value }), index })
+export const archive = (jid: string) => mutation(['archive', jid], { archiveChatAction: { archived: true } })
+export const unarchive = (jid: string) => mutation(['archive', jid], { archiveChatAction: { archived: false } })
+export const markedRead = (jid: string) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: true } })
+export const pin = (jid: string) => mutation(['pin_v1', jid], { timestamp: PIN_AT, pinAction: { pinned: true } })
+export const mute = (jid: string) => mutation(['mute', jid], { muteAction: { muted: true, muteEndTimestamp: MUTE_UNTIL } })
+export const markedUnread = (jid: string, lastMessageAt = T0 + 10) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: false, messageRange: { lastMessageTimestamp: lastMessageAt } } })
+export const deleted = (jid: string) => mutation(['deleteChat', jid, '1'], { deleteChatAction: {} })

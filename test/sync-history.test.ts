@@ -1,4 +1,4 @@
-import { DisconnectReason, proto } from 'baileys'
+import { DisconnectReason, processSyncAction, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sql } from '../src/db/sql'
 import { findChat } from '../src/store/chats'
@@ -12,7 +12,7 @@ import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ALL_SCOPES } from '../src/scopes'
-import { ANN, chat, message, T0, upsert } from './fixtures/events'
+import { ANN, archive, BOB, chat, GROUP, markedRead, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, unarchive, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
 import { fail, hang } from './fake-whatsapp'
 import type { FakeSocket } from './fake-whatsapp'
@@ -679,6 +679,97 @@ describe('the app-state sync a cut first sync still owes', () => {
 			expect(socket.calls).not.toContain('appState')
 			expect(syncLine(lines)).not.toHaveProperty('appState')
 			expect(saves).toHaveBeenCalledTimes(1) // the open's `creds.update`, as before history was on
+			expect(vi.getTimerCount()).toBe(0)
+		}))
+})
+
+describe('app state\'s chat updates: archive, pin, mute and marked unread', () => {
+	it('are stored from the first sync, for chats of the first chunk and of a chunk after the app-state sync; one for a chat no chunk brings is counted, not created', () =>
+		inAccount(
+			'appstate-chats-first',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.shareAppStateKey()
+				socket.appStateMutations = [archive(ANN), mute(ANN), pin(BOB), markedUnread(BOB), archive(GROUP)]
+				socket.queueSent()
+				await settle(100)
+				void socket.history(INITIAL_BOOTSTRAP, { chats: [chat({ id: ANN })] })
+				await settle(1_000)
+				expect(socket.creds.accountSyncCounter).toBe(1) // the app-state sync, and its mutations, are done before the chunk that brings BOB
+				void socket.history(RECENT, { chats: [chat({ id: BOB })], messages: olderThanLive(1) })
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { unknownChats: 1, failures: 0 } })
+				expect(findChat(h.sql, [ANN])?.row).toMatchObject({ archived: true, mutedUntil: MUTE_UNTIL, pinnedAt: null })
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: false, pinnedAt: PIN_AT, unreadCount: 1 })
+				expect(findChat(h.sql, [GROUP])).toBeNull()
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('are stored with the chunk that brings their chat, before the run ends, and a live change after it stands', () =>
+		inAccount(
+			'appstate-chats-midrun',
+			async (h) => {
+				await pair(h)
+				const socket = h.wa.last
+				const joined = h.account.sync.run('command')
+				socket.shareAppStateKey()
+				socket.appStateMutations = [archive(BOB), markedUnread(BOB)]
+				socket.queueSent()
+				await settle(100)
+				void socket.history(INITIAL_BOOTSTRAP, { chats: [chat({ id: ANN })] })
+				await settle(1_000)
+				expect(socket.creds.accountSyncCounter).toBe(1) // the mutations are held: no chunk has brought BOB
+				void socket.history(RECENT, { chats: [chat({ id: BOB })], messages: olderThanLive(1) })
+				await settle(500)
+				expect(socket.closed).toBe(false)
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: true, unreadCount: 1 }) // in the store while the socket is open, so a cut from here loses nothing
+				processSyncAction(unarchive(BOB), socket.ev, { id: ME })
+				processSyncAction(markedRead(BOB), socket.ev, { id: ME })
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { unknownChats: 0, failures: 0 } })
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ archived: false, unreadCount: 0 })
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('are stored from the call a run makes for a cut first sync, for chats stored long before', () =>
+		inAccount(
+			'appstate-chats-owed',
+			async (h) => {
+				await cutFirstSync(h)
+				store(h.sql, { 'chats.upsert': [chat({ id: ANN }), chat({ id: BOB })] })
+				const answer = Promise.withResolvers<void>()
+				const { run, socket } = await alarmRun(h, (queued) => {
+					queued.shareAppStateKey()
+					queued.appStateMutations = [archive(ANN), pin(ANN), mute(BOB), markedUnread(BOB)]
+					queued.appStateGate = answer.promise
+				})
+				void socket.liveMessage('messages.upsert', upsert(message({ id: 'L1', chat: BOB, at: 1000, text: 'arrives as the answer does' }))['messages.upsert']) // its buffered function is running when the mutations come
+				answer.resolve()
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await run)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0, failures: 0 } })
+				expect(socket.fullResyncs).toBe(1)
+				expect(findChat(h.sql, [ANN])?.row).toMatchObject({ archived: true, pinnedAt: PIN_AT })
+				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ mutedUntil: MUTE_UNTIL, unreadCount: 1, lastMessageAt: (T0 + 1000) * 1000 })
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('are left to Baileys on a socket that owes nothing, as before: one held for a chat its buffer lacks is dropped at the end', () =>
+		inAccount('appstate-chats-legacy', async (h) => {
+			store(h.sql, { 'chats.upsert': [chat({ id: ANN })] })
+			const { run } = await alarmRun(h, (queued) => {
+				processSyncAction(archive(ANN), queued.ev, { id: ME }, { accountSettings: { unarchiveChats: false } }) // while the queue buffers
+			})
+			await settle(SYNC_TIMING.quietMs + 500)
+			expect(ran(await run)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0 } })
+			expect(findChat(h.sql, [ANN])?.row.archived).toBe(false)
 			expect(vi.getTimerCount()).toBe(0)
 		}))
 })

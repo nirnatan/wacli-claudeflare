@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, SignalKeyStore, WAMessage, WAPatchName } from 'baileys'
+import { ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, processSyncAction, proto } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, ChatMutation, Contact, GroupMetadata, LIDMapping, SignalKeyStore, WAMessage, WAPatchName } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
@@ -44,8 +44,9 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  *
  * `resyncAppState` follows `Socket/chats.js` about 410-528: a buffered function that asks with a `w:sync:app:state` query on Baileys' default 60 s
  * wait (answered once `appStateGate` opens), and, when the phone has shared its app-state key (`myAppStateKeyId`), stores a synced version of each
- * collection in the key store, except those in `parked`, and emits `appStateEvents`; without the key it parks every collection, stores nothing and still
- * resolves. Chunks are handled one at
+ * collection in the key store, except those in `parked`, and hands each of `appStateMutations` to Baileys' own `processSyncAction`, with the account
+ * settings when `isInitialSync` (about 403-408 and 545-548), so an initial sync's chat updates carry Baileys' `conditional` and its buffer holds and
+ * drops them as on a real socket; without the key it parks every collection, stores nothing and still resolves. Chunks are handled one at
  * a time, as `handleMessage` holds `messageMutex` (`Socket/messages-recv.js` about 1293-1432), each as `upsertMessage` handles it: the notification in
  * `messages.upsert`, then `messaging-history.status`, then the set once its `download` resolves. `end()` clears both of Baileys' history timers.
  *
@@ -65,7 +66,7 @@ export class FakeSocket implements WaSocket {
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
 	appStateGate: Promise<void> = Promise.resolve() // WhatsApp's answer to an app-state sync: a test holds it to play a slow one
-	appStateEvents: Partial<BaileysEventMap> = {} // what the mutations of a synced app state emit, as `processSyncAction` would
+	appStateMutations: ChatMutation[] = [] // the decoded mutations of a synced app state
 	parked: readonly WAPatchName[] = [] // collections whose patches name a key the phone has not shared: Baileys parks them after `MAX_SYNC_ATTEMPTS` and stores nothing for them
 	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls, Baileys' own after a first history chunk or the service's
 	readonly #keys: SignalKeyStore
@@ -179,7 +180,7 @@ export class FakeSocket implements WaSocket {
 			if ((await asked) === undefined) throw boom(DisconnectReason.connectionClosed, 'Connection Closed')
 			if (!this.creds.myAppStateKeyId) return // every collection parked on the missing key
 			await this.#keys.set({ 'app-state-sync-version': Object.fromEntries(collections.filter((name) => !this.parked.includes(name)).map((name) => [name, { version: 1, hash: Buffer.alloc(128), indexValueMap: {} }])) })
-			for (const [event, data] of Object.entries(this.appStateEvents)) this.ev.emit(event as keyof BaileysEventMap, data)
+			for (const mutation of this.appStateMutations) processSyncAction(mutation, this.ev, this.creds.me ?? { id: '' }, isInitialSync ? { accountSettings: this.creds.accountSettings } : undefined)
 		})()
 	}
 
