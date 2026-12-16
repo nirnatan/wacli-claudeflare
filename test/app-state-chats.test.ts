@@ -8,21 +8,11 @@ import type { IngestResult } from '../src/ingest/types'
 import { findChat } from '../src/store/chats'
 import { judgeChatState } from '../src/wa/app-state-chats'
 import { tapEmitted } from '../src/wa/emitted'
-import { ANN, ANN_LID, BOB, chat, GROUP, message, ME, OPTIONS, run, storeMappings, T0, upsert } from './fixtures/events'
+import { ANN, ANN_LID, archive, BOB, chat, deleted, GROUP, markedUnread, message, ME, mute, MUTE_UNTIL, OPTIONS, pin, PIN_AT, run, storeMappings, T0, upsert } from './fixtures/events'
 import { silentLogger } from './silent-logger'
 import { withStore } from './store/helpers'
 
 // Every event here comes from Baileys' own `processSyncAction` into Baileys' own buffer, as on a socket; see AGENTS.md, "Testing lessons".
-
-const PIN_AT = (T0 + 5) * 1000 // app state's times are milliseconds
-const MUTE_UNTIL = (T0 + 3600) * 1000
-
-const mutation = (index: string[], value: proto.ISyncActionValue): ChatMutation => ({ syncAction: proto.SyncActionData.fromObject({ value }), index })
-const archive = (jid: string) => mutation(['archive', jid], { archiveChatAction: { archived: true } })
-const pin = (jid: string) => mutation(['pin_v1', jid], { timestamp: PIN_AT, pinAction: { pinned: true } })
-const mute = (jid: string) => mutation(['mute', jid], { muteAction: { muted: true, muteEndTimestamp: MUTE_UNTIL } })
-const markedUnread = (jid: string, lastMessageAt = T0 + 10) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: false, messageRange: { lastMessageTimestamp: lastMessageAt } } })
-const deleted = (jid: string) => mutation(['deleteChat', jid, '1'], { deleteChatAction: {} })
 
 /** A socket's event path as the sync builds it for an account that owes the initial app-state sync: Baileys' buffer, the tap, the judge, and ingest on every map. */
 const socket = (sql: Sql, judge = true) => {
@@ -128,6 +118,9 @@ describe('app state\'s chat updates on an initial sync', () => {
 			s.initialSync(deleted(BOB))
 			expect(stored(sql, ANN)?.archived).toBe(true)
 			expect(stored(sql, BOB)).toBeDefined()
+			s.ev.emit('chats.update', [{ id: ANN, pinned: PIN_AT }, { id: BOB, archived: true, conditional: () => true }]) // a plain update beside a conditional one goes on as it is
+			expect(stored(sql, ANN)?.pinnedAt).toBe(PIN_AT)
+			expect(stored(sql, BOB)?.archived).toBe(true)
 		}))
 
 	it('go on as Baileys hands them when one cannot be judged, and one without an id is counted as a failure', () =>
