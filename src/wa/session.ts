@@ -1,6 +1,6 @@
 import { initAuthCreds } from 'baileys'
 import type { AuthStore, WipeReason } from './auth-store'
-import { Connection } from './connection'
+import { Connection, FIRST_SYNC_RETRIES } from './connection'
 import type { AttachSocket, CloseReason, ConnectionEnded, ConnectionEvent, ConnectName, SocketHooks } from './connection'
 import { describeError, SessionError } from './errors'
 import { transition } from './session-state'
@@ -197,7 +197,7 @@ export class Session<H extends SocketHooks = SocketHooks> {
 	}
 
 	#openForPairing(pairing: Pairing): void {
-		this.#connection.open(this.#auth.loadCreds() ?? initAuthCreds(), pairing.restarted ? 'pairingRestart' : 'pairing').catch((err: unknown) => {
+		this.#connection.open(this.#auth.loadCreds() ?? { ...initAuthCreds(), firstSyncRetries: FIRST_SYNC_RETRIES }, pairing.restarted ? 'pairingRestart' : 'pairing').catch((err: unknown) => {
 			this.#failPairing(pairing, err instanceof SessionError ? err : new SessionError('upstream', describeError(err)))
 		})
 	}

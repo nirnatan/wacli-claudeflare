@@ -13,6 +13,15 @@ export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | '
 
 const FIRST_SYNC: ReadonlySet<ConnectName> = new Set(['pairing', 'pairingRestart'])
 
+/**
+ * Creds as this service keeps them. A pairing writes `firstSyncRetries` (`FIRST_SYNC_RETRIES`): how many more connections may still await the
+ * history and Baileys' initial app-state sync if the first sync is cut before that sync sets `accountSyncCounter`. Creds without it were paired
+ * before history was on. Baileys merges every `creds.update` into this object, so the field is saved with the rest and goes with them at a logout.
+ */
+export type ServiceCreds = AuthenticationCreds & { firstSyncRetries?: number }
+
+export const FIRST_SYNC_RETRIES = 3 // a try is spent by each connection that starts with the counter at 0, whether or not WhatsApp sends history on it
+
 /** How WhatsApp closed a socket. `revoked` is a logout WhatsApp forced; `restartRequired` asks for the reconnect that follows a pairing. */
 export type CloseReason = 'revoked' | 'restartRequired' | 'closed'
 
@@ -98,7 +107,7 @@ export class Connection<H extends SocketHooks> {
 		this.#attach = attach
 	}
 
-	open(creds: AuthenticationCreds, openedBy: ConnectName): Promise<void> {
+	open(creds: ServiceCreds, openedBy: ConnectName): Promise<void> {
 		return this.#ensure(creds, openedBy).built.promise
 	}
 
@@ -148,9 +157,24 @@ export class Connection<H extends SocketHooks> {
 		this.#finish(this.#current, failure.code === 'timeout' ? 'timeout' : 'failed', failure.message)
 	}
 
-	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt<H> {
+	/**
+	 * At counter 0 Baileys awaits history, and the first chunk starts its initial app-state sync, `resyncAppState(ALL_WA_PATCH_NAMES, true)`
+	 * (`Socket/chats.js` about 975-1004). That is the retry a cut first sync needs, so it is left at 0 while the pairing's tries last. An account
+	 * paired before history was on, or out of tries, takes the reconnection path instead: the next `creds.update` saves the counter, as Baileys would after a first sync.
+	 */
+	#retryOrSkipFirstSync(creds: ServiceCreds): void {
+		const left = creds.firstSyncRetries ?? 0
+		if (left === 0) {
+			creds.accountSyncCounter = 1
+			return
+		}
+		creds.firstSyncRetries = left - 1
+		this.#auth.saveCreds(creds) // now: a run that ends before any `creds.update` still spends its try
+	}
+
+	#ensure(creds: ServiceCreds, openedBy: ConnectName): Attempt<H> {
 		if (this.#current) return this.#current
-		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) creds.accountSyncCounter = 1 // only the pairing's connections await history: at 0 Baileys buffers 20 s for it and starts a full app-state resync on the first chunk. The next `creds.update` saves it, as Baileys would after a first sync
+		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) this.#retryOrSkipFirstSync(creds)
 		const attempt: Attempt<H> = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), managed: false, ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt

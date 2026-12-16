@@ -6,7 +6,8 @@ import { findContact } from '../src/store/contacts'
 import { listMessages } from '../src/store/messages'
 import { AuthStore } from '../src/wa/auth-store'
 import { GroupFetchStore } from '../src/wa/group-fetch'
-import { SETTLE_MS } from '../src/wa/connection'
+import { FIRST_SYNC_RETRIES, SETTLE_MS } from '../src/wa/connection'
+import type { ServiceCreds } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ALL_SCOPES } from '../src/scopes'
@@ -45,6 +46,28 @@ async function pair(h: Harness): Promise<void> {
 }
 
 const noGroupQuery = { paired: false, seed: (sql: Sql) => new GroupFetchStore(sql).record(Date.now(), ANSWERED) }
+
+/** The first sync is cut before any history: WhatsApp closes the pairing's connection, as a deploy or a close would leave it. */
+async function cutFirstSync(h: Harness): Promise<void> {
+	await pair(h)
+	h.wa.last.close(DisconnectReason.connectionClosed)
+	await settle(100)
+	expect(h.state()).toMatchObject({ running: null, lastOutcome: 'failed' })
+}
+
+/** An alarm run whose socket opens and whose queue WhatsApp has sent. The run is in `run`: awaiting it waits for the whole sync. */
+async function alarmRun(h: Harness) {
+	const run = h.account.sync.run('alarm')
+	await flush()
+	const socket = h.wa.last
+	socket.open()
+	socket.startQueue()
+	socket.queueSent()
+	await settle(100)
+	return { run, socket }
+}
+
+const savedCreds = (h: Harness): ServiceCreds | null => new AuthStore(h.sql).loadCreds()
 
 describe('the first sync after pairing', () => {
 	it('takes over the pairing connection and ends only after RECENT and the app-state sync, with the history stored whole and in order', () =>
@@ -131,9 +154,9 @@ describe('the first sync after pairing', () => {
 				expect(socket.closed).toBe(false)
 				await settle(1_000 + SYNC_TIMING.pollMs * 2)
 				const report = ran(await joined)
-				expect(report).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 0 } })
+				expect(report).toMatchObject({ outcome: 'partial', ended: 'drained', counters: { historyStored: 0 } }) // the lost chunk shows in the outcome, not only in the line's `drain`
 				expect(report.durationMs).toBeLessThan(SYNC_TIMING.historyHoldMs + 1_000)
-				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
+				expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ run: 'partial', error: { code: 'upstream' }, drain: { history: { recentMs: expect.any(Number), counterMs: expect.any(Number), chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,
@@ -333,8 +356,60 @@ describe('what is not the first sync', () => {
 			expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained' })
 			expect(socket.fullResyncs).toBe(0)
 			expect(new AuthStore(h.sql).loadCreds()?.accountSyncCounter).toBe(1) // the next `creds.update` saves the shared creds, the forced counter with them
+			expect(savedCreds(h)).not.toHaveProperty('firstSyncRetries') // paired before history was on: no try to spend, and no write for one
 			expect(vi.getTimerCount()).toBe(0)
 		}))
+
+	it('lets the next run after a cut first sync await the history, and waits for the app-state sync its first chunk starts', () =>
+		inAccount(
+			'hist-retry',
+			async (h) => {
+				await cutFirstSync(h)
+				expect(savedCreds(h)).toMatchObject({ accountSyncCounter: 0, firstSyncRetries: FIRST_SYNC_RETRIES })
+				const { run, socket } = await alarmRun(h)
+				expect(socket.creds.accountSyncCounter).toBe(0) // Baileys awaits history again
+				expect(savedCreds(h)?.firstSyncRetries).toBe(FIRST_SYNC_RETRIES - 1)
+				const appState = Promise.withResolvers<void>()
+				socket.appStateGate = appState.promise
+				void socket.history(RECENT, { messages: olderThanLive(3) })
+				await settle(SYNC_TIMING.quietMs + 5_000)
+				expect(socket.closed).toBe(false) // the app-state sync the chunk started has not ended
+				appState.resolve()
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 3 } })
+				expect(socket.fullResyncs).toBe(1)
+				expect(savedCreds(h)?.accountSyncCounter).toBe(1)
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
+
+	it('stops letting runs await history after `FIRST_SYNC_RETRIES` connections, none of which waits for history that does not come', () =>
+		inAccount(
+			'hist-retry-bound',
+			async (h) => {
+				await cutFirstSync(h)
+				for (let left = FIRST_SYNC_RETRIES; left > 0; left--) {
+					const { run, socket } = await alarmRun(h)
+					expect(socket.creds.accountSyncCounter).toBe(0)
+					await settle(SYNC_TIMING.quietMs + 500)
+					const report = ran(await run)
+					expect(report).toMatchObject({ outcome: 'ok', ended: 'drained' })
+					expect(report.durationMs).toBeLessThan(5_000) // the ticks flush what Baileys holds for its 20 s wait, and the run's end clears that wait
+					expect(savedCreds(h)).toMatchObject({ accountSyncCounter: 0, firstSyncRetries: left - 1 })
+					expect(vi.getTimerCount()).toBe(0)
+				}
+				const { run, socket } = await alarmRun(h)
+				expect(socket.creds.accountSyncCounter).toBe(1) // out of tries: the reconnection path
+				await socket.history(PUSH_NAME, { contacts: [{ id: ANN, notify: 'Ann' }] })
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await run)).toMatchObject({ outcome: 'ok', ended: 'drained' })
+				expect(socket.fullResyncs).toBe(0)
+				expect(savedCreds(h)?.accountSyncCounter).toBe(1)
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
 
 	it('waits for a history chunk in flight on an ordinary run too, and stores it', () =>
 		inAccount('hist-ordinary', async (h) => {
@@ -368,9 +443,14 @@ describe('what is not the first sync', () => {
 			void socket.history(RECENT, { messages: olderThanLive(3), download: hang() })
 			await settle(SYNC_TIMING.historyHoldMs + SYNC_TIMING.quietMs)
 			const report = ran(await run)
-			expect(report).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: 0 } })
+			expect(report).toMatchObject({ outcome: 'partial', ended: 'drained', counters: { historyStored: 0 } })
 			expect(report.durationMs).toBeLessThan(SYNC_TIMING.deadlineMs)
-			expect(lines.find((l) => l.kind === 'sync')).toMatchObject({ trigger: 'alarm', drain: { history: { chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
+			const line = lines.findIndex((l) => l.kind === 'sync')
+			expect(lines[line]).toMatchObject({ trigger: 'alarm', run: 'partial', consecutiveFailures: 0, error: { code: 'upstream', message: '1 history chunk(s) WhatsApp sent never arrived, and that history is lost' }, drain: { history: { chunks: 1, sets: 0, pendingMs: expect.any(Number) } } })
+			expect(lines.methods[line]).toBe('error')
+			const state = h.state()
+			expect(state).toMatchObject({ lastOutcome: 'partial', consecutiveFailures: 0, lastError: { code: 'upstream' } })
+			expect(state.nextSyncAt! - state.lastSuccessAt!).toBe(15 * 60_000) // the queue drained: fresh, and the next run one interval on, with no backoff
 			expect(vi.getTimerCount()).toBe(0)
 		}))
 

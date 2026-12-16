@@ -39,7 +39,7 @@ export interface Signals {
 	activityAt: number // the open, the last map, the last time Baileys was seen buffering, or the flag: whichever is latest
 	buffering: boolean // `ev.isBuffering()`: while Baileys buffers no map arrives, so silence is not idleness
 	holds: readonly Hold[]
-	awaitingHistory: boolean // the first sync has not yet seen RECENT's end and the account-sync counter: until it has, silence is not the end
+	awaitingHistory: boolean // the first sync has not yet seen RECENT's end and the account-sync counter, or a retried one Baileys' app-state sync end: until then, silence is not the end
 	budgetSpent: boolean
 }
 

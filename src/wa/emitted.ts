@@ -55,8 +55,10 @@ export const tapEmitted = (ev: Pick<BaileysEventEmitter, 'emit'>, also: (event: 
 	ev.emit = <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): boolean => {
 		try {
 			note(seen, event, data)
-			also(event, data)
 		} catch {} // a malformed event is ingest's to count; Baileys' own handling of it must go on
+		try {
+			also(event, data)
+		} catch {} // apart from `note`: what one cannot read must not hide the event from the other
 		return emit(event, data)
 	}
 	return seen

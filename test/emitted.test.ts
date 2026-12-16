@@ -49,4 +49,23 @@ describe('tapEmitted', () => {
 		expect(passed).toEqual([7, {}, updates, []])
 		expect(emitted.size).toBe(0)
 	})
+
+	it('hands `also` a set or a notification the notes cannot read, so a chunk is still held for and its set still clears it', () => {
+		const ev = { emit: (..._args: unknown[]) => true }
+		const seenByAlso: unknown[] = []
+		tapEmitted(ev as never, (event) => seenByAlso.push(event))
+		const unreadable = Object.defineProperty({ key: { id: 'N', fromMe: true } }, 'messageTimestamp', { get: () => { throw new Error('unreadable') } })
+		expect(ev.emit('messages.upsert', { type: 'notify', messages: [unreadable] })).toBe(true)
+		expect(ev.emit('messaging-history.set', { messages: 7 })).toBe(true) // `note` throws on a set whose messages are not a list
+		expect(seenByAlso).toEqual(['messages.upsert', 'messaging-history.set'])
+	})
+
+	it('notes an event that `also` throws on', () => {
+		const ev = { emit: (..._args: unknown[]) => true }
+		const emitted = tapEmitted(ev as never, () => {
+			throw new Error('unreadable')
+		})
+		expect(ev.emit('messages.upsert', { type: 'notify', messages: [message('A', 1)] })).toBe(true)
+		expect(emitted.get('A')).toEqual({ sentAt: T0 + 1, editedAt: 0, status: null, live: true })
+	})
 })

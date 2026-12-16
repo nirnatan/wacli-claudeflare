@@ -101,6 +101,15 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 		expect(apply({ kind: 'stopped', stop: 'deadline' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: null, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
 	})
 
+	it('partial when a history chunk was lost: drained or quiet keeps the success time, resets failures and backs off nothing; the deadline says why too', () => {
+		const lost = { code: 'upstream', message: '2 history chunk(s) WhatsApp sent never arrived, and that history is lost' }
+		for (const stop of ['drained', 'quiet'] as const) {
+			expect(apply({ kind: 'stopped', stop, historyLost: 2 }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: lost, lastSuccessAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN })
+		}
+		expect(apply({ kind: 'stopped', stop: 'deadline', historyLost: 2 }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: lost, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
+		expect(apply({ kind: 'stopped', stop: 'budget', historyLost: 2 }, failing)).toMatchObject({ lastError: { code: 'budget' }, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+	})
+
 	it('partial at the budget: the next attempt is 00:05 UTC of the next day', () => {
 		expect(apply({ kind: 'stopped', stop: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
 	})

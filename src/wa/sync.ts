@@ -371,7 +371,7 @@ export class SyncRunner implements SyncPort {
 		const timing = this.#timingOf(run)
 		const chunk = intake.historyPendingAt
 		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit }, timing)
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' ? !intake.historyComplete : intake.appStateSyncing, budgetSpent: rows >= this.#deps.budget.limit }, timing)
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
@@ -431,8 +431,9 @@ export class SyncRunner implements SyncPort {
 		const now = Date.now()
 		const groupFetch = this.#settleGroups(run, now)
 		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart }
-		let recorded = end
-		let next = this.#next(redacted(end), now, counters.newestMessageAt)
+		const historyLost = drain ? drain.history.chunks - drain.history.sets : 0 // each notification Baileys processes emits at most one set, after its download
+		let recorded: RunEnd = end.kind === 'stopped' && historyLost > 0 ? { ...end, historyLost } : end
+		let next = this.#next(redacted(recorded), now, counters.newestMessageAt)
 		try {
 			this.#write(next)
 		} catch (err) {

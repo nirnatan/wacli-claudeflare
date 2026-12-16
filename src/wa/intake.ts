@@ -170,6 +170,7 @@ export class Intake implements SocketHooks {
 	#query: string | undefined // the id of the group query in flight
 	#chunks = 0
 	#sets = 0
+	readonly #awaitsCounter: boolean // the socket started with `accountSyncCounter` 0, so Baileys' first history chunk starts its initial app-state sync
 	#ownRecent = false // a RECENT notification of our own has been emitted
 	#lastUpsertRecent = false // the last `messages.upsert` emitted carried one
 
@@ -177,6 +178,7 @@ export class Intake implements SocketHooks {
 	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
 		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
+		this.#awaitsCounter = !creds.accountSyncCounter // read before Baileys can set it
 		this.#onChange = onChange
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
@@ -222,6 +224,11 @@ export class Intake implements SocketHooks {
 	/** The first sync waits for RECENT's end and for the app-state sync (or Baileys' 20 s timeout, which sets the counter too). The chunk in flight is a hold of every run. */
 	get historyComplete(): boolean {
 		return this.recentEndAt !== null && this.counterAt !== null
+	}
+
+	/** Baileys' initial app-state sync is under way: a chunk came on a socket that started with no counter, and the counter it sets has not come. A retried first sync waits for it. */
+	get appStateSyncing(): boolean {
+		return this.#awaitsCounter && this.#chunks > 0 && this.counterAt === null
 	}
 
 	open(): void {
