@@ -62,6 +62,7 @@ export class Account extends DurableObject<Env> {
 		)
 		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
 		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
+		this.session.onLinked(() => void this.sync.run('pairing')) // the connection pairing opened receives the history, as the first sync
 		this.ready = ctx.blockConcurrencyWhile(async () => {
 			this.sync.recover() // a run the last instance did not finish
 			await this.sync.ensureScheduled()

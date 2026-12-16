@@ -5,12 +5,14 @@ import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
 import { BudgetMeter, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
+import { APP_STATE } from './app-state'
+import type { AppStateReport } from './app-state'
 import type { ConnectionEnded, SocketContext } from './connection'
 import { describeError } from './errors'
 import { GROUP_QUERY } from './group-fetch'
 import type { AskedResult, GroupFetchReport, GroupFetchStore, GroupFetchWhy } from './group-fetch'
 import { EMPTY_COUNTERS, Intake } from './intake'
-import type { DrainReport, SyncCounters } from './intake'
+import type { AppStateDebt, DrainReport, SyncCounters } from './intake'
 import type { Session } from './session'
 import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
@@ -89,6 +91,12 @@ type GroupQuery =
 	| { readonly state: 'settled'; readonly startedAt: number; readonly report: GroupFetchReport & { result: AskedResult } }
 	| { readonly state: 'notAsked'; readonly report: GroupFetchReport & { result: 'late' } }
 
+/** The run's own call of the app-state sync a cut first sync still owes: in flight, settled, or not made, and why. */
+type AppStateCall =
+	| { readonly state: 'pending'; readonly startedAt: number }
+	| { readonly state: 'settled'; readonly failed: boolean; readonly ms: number }
+	| { readonly state: 'notAsked'; readonly result: 'noKeys' | 'late' }
+
 /** The whole state of a run. Only an open run has a socket, and so an intake and a timer. */
 type Stage = { phase: 'connecting' } | { phase: OpenPhase; intake: Intake; timer: ReturnType<typeof setTimeout> | undefined } | { phase: 'done' }
 
@@ -102,6 +110,7 @@ interface Active {
 	stage: Stage
 	holds: Hold[]
 	groups?: GroupQuery
+	appState?: AppStateCall
 }
 
 const NOT_PAIRED = {
@@ -109,6 +118,8 @@ const NOT_PAIRED = {
 	pairing: 'the account is pairing, so it cannot sync yet',
 	revoked: 'the session was revoked; run auth.logout and pair again',
 } as const
+
+export const HISTORY_MESSAGE_LIMIT = 2_500 // history messages stored per connection (about 17,500 budget rows at 7 a message): a guess, PLAN.md "History on first pairing"
 
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
@@ -151,6 +162,7 @@ function failureOf(end: Exclude<RunEnd, { kind: 'stopped' }>, now: number): Sync
 /** Runs the sync, one run per account at a time: a second caller joins the run in flight, so there is one socket. `run` never throws. */
 export class SyncRunner implements SyncPort {
 	timing: SyncTiming = SYNC_TIMING // tests shorten it
+	historyMessageLimit = HISTORY_MESSAGE_LIMIT // so do tests
 	readonly #deps: SyncDeps
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
@@ -167,7 +179,18 @@ export class SyncRunner implements SyncPort {
 	}
 
 	/** Passed to the `Connection`, which owns what it returns: the tap and the ingest handler, on each socket before anything else can happen to it. */
-	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate())
+	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate(), (stored) => this.#historyAllowance(stored))
+
+	/** What a history set may still write: the cap less what this socket stored, and rows up to half the day's budget, so live messages keep the other half. */
+	#historyAllowance(stored: number): { messages: number; rows: number } {
+		const { rows } = this.#meter.charge(Date.now())
+		return { messages: Math.max(0, this.historyMessageLimit - stored), rows: Math.max(0, Math.floor(this.#deps.budget.limit / 2) - rows) }
+	}
+
+	/** The timing of one run: the first sync has the longer deadline. */
+	#timingOf(run: Active): SyncTiming {
+		return run.trigger === 'pairing' ? { ...this.timing, deadlineMs: this.timing.firstDeadlineMs } : this.timing
+	}
 
 	/** Called with every connection that ends. It ends the run too, unless the run ended it. */
 	connectionEnded(report: ConnectionEnded): void {
@@ -282,7 +305,7 @@ export class SyncRunner implements SyncPort {
 		return applyRun(prev, end, { now, intervalMs: this.#deps.interval.ms, newestMessageAt, budget: this.#meter.charge(now) })
 	}
 
-	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, lateMs, drain, groupFetch }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; lateMs?: number; drain?: DrainReport; groupFetch?: GroupFetchReport }): SyncLogged {
+	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, lateMs, drain, groupFetch, appState }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; lateMs?: number; drain?: DrainReport; groupFetch?: GroupFetchReport; appState?: AppStateReport }): SyncLogged {
 		const { budget, interval } = this.#deps
 		return {
 			trigger,
@@ -294,6 +317,7 @@ export class SyncRunner implements SyncPort {
 			counters,
 			...(drain ? { drain } : {}),
 			...(groupFetch ? { groupFetch } : {}),
+			...(appState ? { appState } : {}),
 			consecutiveFailures: state.consecutiveFailures,
 			budgetRows: state.budgetRows,
 			budgetLimit: budget.limit,
@@ -350,11 +374,15 @@ export class SyncRunner implements SyncPort {
 		if (stage.phase === 'draining' && intake.flagAt !== null) {
 			stage.phase = 'settling'
 			this.#askGroups(run, intake, now)
+			this.#askAppState(run, intake, now)
 		}
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds: run.holds, budgetSpent: rows >= this.#deps.budget.limit }, this.timing)
+		const timing = this.#timingOf(run)
+		const chunk = intake.historyPendingAt
+		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit }, timing)
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
@@ -367,7 +395,7 @@ export class SyncRunner implements SyncPort {
 	#askGroups(run: Active, intake: Intake, now: number): void {
 		const why = this.#deps.groups.due(now)
 		if (why === null) return
-		const leftMs = run.startedAt + this.timing.deadlineMs - now
+		const leftMs = run.startedAt + this.#timingOf(run).deadlineMs - now
 		if (leftMs < GROUP_QUERY.holdMs) {
 			run.groups = { state: 'notAsked', report: { why, result: 'late', ms: 0 } }
 			return
@@ -386,6 +414,51 @@ export class SyncRunner implements SyncPort {
 		run.groups = { state: 'settled', startedAt, report: { why, ...answer, ms: Date.now() - startedAt } }
 		run.holds = run.holds.filter((hold) => hold.name !== 'groups')
 		this.#evaluate()
+	}
+
+	/**
+	 * Once the queue was sent, calls the app-state sync a cut first sync still owes, holding the run open for it up to `APP_STATE.holdMs`. The first
+	 * sync leaves it to Baileys, whose `Syncing` state calls it. An account that owes nothing, the already paired one included, reads nothing here.
+	 */
+	#askAppState(run: Active, intake: Intake, now: number): void {
+		const debt = intake.appStateDebt
+		if (!debt || run.trigger === 'pairing') return
+		if (!intake.appStateKeys) {
+			run.appState = { state: 'notAsked', result: 'noKeys' } // the phone's key share usually arrives with the queue; this run spends no try
+			return
+		}
+		if (run.startedAt + this.#timingOf(run).deadlineMs - now < APP_STATE.holdMs) {
+			run.appState = { state: 'notAsked', result: 'late' }
+			return
+		}
+		run.appState = { state: 'pending', startedAt: now }
+		run.holds.push({ name: 'appState', startedAt: now, boundMs: APP_STATE.holdMs })
+		void this.#resyncAppState(run, intake, debt, now)
+	}
+
+	async #resyncAppState(run: Active, intake: Intake, debt: AppStateDebt, startedAt: number): Promise<void> {
+		const failed = await intake.resyncAppState(debt).then(
+			() => false,
+			() => true, // a refusal, a closed socket, or a creds write that failed
+		)
+		if (run.stage.phase === 'done') return // the run ended first and reports it `cut`
+		run.appState = { state: 'settled', failed, ms: Date.now() - startedAt }
+		run.holds = run.holds.filter((hold) => hold.name !== 'appState')
+		this.#evaluate()
+	}
+
+	/** What the run reports about the app-state sync it started owing, after the final flush, and the one place the debt is cleared. Absent when nothing was owed. */
+	#settleAppState(run: Active, intake: Intake | undefined, now: number): AppStateReport | undefined {
+		const debt = intake?.appStateDebt
+		if (!intake || !debt) return undefined
+		let synced = false
+		try {
+			synced = intake.settleAppState(debt)
+		} catch {} // the run's own write of `sync_state` reports the database; the next run settles it
+		const call = run.appState
+		const ms = call?.state === 'settled' ? call.ms : call?.state === 'pending' ? now - call.startedAt : undefined
+		const result = synced ? 'synced' : !call ? 'owed' : call.state === 'notAsked' ? call.result : call.state === 'pending' ? 'cut' : call.failed ? 'failed' : 'incomplete'
+		return { result, triesLeft: debt.triesLeft, ...(ms === undefined ? {} : { ms }) }
 	}
 
 	/** What the run reports about its group query, and the one record of the attempt, after the final flush has stored any answer. */
@@ -413,9 +486,11 @@ export class SyncRunner implements SyncPort {
 		}
 		const now = Date.now()
 		const groupFetch = this.#settleGroups(run, now)
+		const appState = this.#settleAppState(run, intake, now)
 		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart }
-		let recorded = end
-		let next = this.#next(redacted(end), now, counters.newestMessageAt)
+		const historyLost = drain ? drain.history.chunks - drain.history.sets : 0 // each notification Baileys processes emits at most one set, after its download
+		let recorded: RunEnd = end.kind === 'stopped' && historyLost > 0 ? { ...end, historyLost } : end
+		let next = this.#next(redacted(recorded), now, counters.newestMessageAt)
 		try {
 			this.#write(next)
 		} catch (err) {
@@ -425,7 +500,7 @@ export class SyncRunner implements SyncPort {
 		}
 		const durationMs = now - run.startedAt
 		const ended = recorded.kind === 'stopped' ? recorded.stop : undefined
-		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain, groupFetch })))
+		log(syncLine(this.#deps.account, this.#line({ trigger: run.trigger, run: next.lastOutcome, durationMs, state: next, counters, ended, lateMs: run.lateMs, drain, groupFetch, appState })))
 		const report: RunReport =
 			recorded.kind === 'stopped'
 				? { ok: true, result: { outcome: next.lastOutcome === 'ok' ? 'ok' : 'partial', ended: recorded.stop, joined: false, messagesStored: counters.messagesStored, newestMessageAt: counters.newestMessageAt, nextSyncAt: next.nextSyncAt, durationMs, counters, ...(groupFetch ? { groupFetch } : {}) } }

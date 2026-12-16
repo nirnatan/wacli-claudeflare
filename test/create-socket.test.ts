@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer'
-import { derivePairingCodeKey, initAuthCreds, makeEventBuffer } from 'baileys'
+import { derivePairingCodeKey, initAuthCreds, makeEventBuffer, proto } from 'baileys'
 import type { AuthenticationState } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWaSocket, forgetWaVersion, LOGGER_LINES_PER_SOCKET, socketLogger } from '../src/wa/socket-options'
+import { createWaSocket, forgetWaVersion, LOGGER_LINES_PER_SOCKET, shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import { captureLogs } from './helpers'
 
 
@@ -36,7 +36,7 @@ describe('createWaSocket', () => {
 		expect(makeWASocket).not.toHaveBeenCalled()
 	})
 
-	it('builds the socket with the fetched version, the given auth, and no history sync or presence', async () => {
+	it('builds the socket with the fetched version, the given auth, history on for the types the plan names, and no presence', async () => {
 		serve(SW_JS)
 		const socket = { end() {} }
 		makeWASocket.mockReturnValue(socket)
@@ -45,7 +45,25 @@ describe('createWaSocket', () => {
 
 		const [options] = makeWASocket.mock.calls[0] ?? []
 		expect(options).toMatchObject({ version: [2, 3000, 1012345678], auth: given, syncFullHistory: false, markOnlineOnConnect: false })
-		expect(options.shouldSyncHistoryMessage()).toBe(false)
+		expect(options.shouldSyncHistoryMessage).toBe(shouldSyncHistory)
+	})
+
+	const { HistorySyncType } = proto.Message
+	it.each([
+		['INITIAL_BOOTSTRAP', HistorySyncType.INITIAL_BOOTSTRAP, true],
+		['INITIAL_STATUS_V3', HistorySyncType.INITIAL_STATUS_V3, true],
+		['FULL', HistorySyncType.FULL, false],
+		['RECENT', HistorySyncType.RECENT, true],
+		['PUSH_NAME', HistorySyncType.PUSH_NAME, true],
+		['NON_BLOCKING_DATA', HistorySyncType.NON_BLOCKING_DATA, true],
+		['ON_DEMAND', HistorySyncType.ON_DEMAND, true],
+	])('processes the history type %s: %j', (_name, syncType, wanted) => {
+		expect(shouldSyncHistory({ syncType })).toBe(wanted)
+	})
+
+	it('processes no notification that names no type', () => {
+		expect(shouldSyncHistory({})).toBe(false)
+		expect(shouldSyncHistory({ syncType: null })).toBe(false)
 	})
 
 	it('fails at the socket stage when Baileys throws while building the socket', async () => {

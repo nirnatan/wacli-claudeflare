@@ -4,6 +4,7 @@ import type { SessionErrorCode } from './wa/errors'
 import type { PairingKeyCheck } from './wa/pairing-key-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import type { PairingEnded, SessionReport } from './wa/session'
+import type { AppStateReport } from './wa/app-state'
 import type { GroupFetchReport } from './wa/group-fetch'
 import type { DrainReport, SyncCounters } from './wa/intake'
 import type { RunStop } from './wa/sync-run'
@@ -44,7 +45,7 @@ interface Fields {
 	pairing: { method: PairingEnded['method']; account: string; durationMs: number }
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	protobuf: { account: string }
-	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; lateMs?: number; counters: SyncCounters; drain?: DrainReport; groupFetch?: GroupFetchReport; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true }
+	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; lateMs?: number; counters: SyncCounters; drain?: DrainReport; groupFetch?: GroupFetchReport; appState?: AppStateReport; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true }
 	alarm: { account: string; durationMs: number }
 	unexpected: { surface: Surface }
 	dependency: { method: Level }
@@ -127,6 +128,7 @@ export interface SyncLogged {
 	counters: SyncCounters
 	drain?: DrainReport // what decided when an opened run stopped; absent when it never opened
 	groupFetch?: GroupFetchReport // the run's query for the groups the account is in; absent when it asked none
+	appState?: AppStateReport // the initial app-state sync the run started owing; absent when nothing was owed
 	consecutiveFailures: number
 	budgetRows: number
 	budgetLimit: number
@@ -143,7 +145,7 @@ function syncFailure({ run, error, counters }: SyncLogged): Failure<FailureCodes
 }
 
 export const syncLine = (account: string, logged: SyncLogged): LogLine => {
-	const { trigger, run, durationMs, ended, lateMs, counters, drain, groupFetch, consecutiveFailures, budgetRows, budgetLimit, budgetFallback, intervalFallback } = logged
+	const { trigger, run, durationMs, ended, lateMs, counters, drain, groupFetch, appState, consecutiveFailures, budgetRows, budgetLimit, budgetFallback, intervalFallback } = logged
 	return {
 		kind: 'sync',
 		trigger,
@@ -155,6 +157,7 @@ export const syncLine = (account: string, logged: SyncLogged): LogLine => {
 		counters,
 		...(drain ? { drain } : {}),
 		...(groupFetch ? { groupFetch } : {}),
+		...(appState ? { appState } : {}),
 		consecutiveFailures,
 		budgetRows,
 		budgetLimit,

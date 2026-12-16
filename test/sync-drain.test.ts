@@ -1,4 +1,4 @@
-import { initAuthCreds } from 'baileys'
+import { initAuthCreds, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { log, syncLine } from '../src/log'
 import { EMPTY_COUNTERS, Intake } from '../src/wa/intake'
@@ -62,6 +62,7 @@ describe('the drain report on the sync line', () => {
 				upserts: { append: 1 },
 				ib: { offline: { count: 1, firstMs: 500, notFirst: 0, attrs: { count: 0 } } },
 				logger: { written: 0, dropped: 0 },
+				history: { recentMs: null, counterMs: null, chunks: 0, sets: 0, pendingMs: null },
 			})
 		}))
 
@@ -158,7 +159,7 @@ describe('the drain report itself', () => {
 	it('counts an event name Baileys does not declare as `other`, and times from its creation without an open', () =>
 		withStore((_store, sql) => {
 			const socket = new FakeSocket(initAuthCreds())
-			const intake = new Intake(socket, socket, sql, () => {})
+			const intake = new Intake(socket, { creds: socket.creds, logged: socket.logged, saveCreds: () => {} }, sql, () => {}, () => ({ messages: 0, rows: 0 }))
 			socket.ev.emit('not.an.event' as 'call', [])
 			vi.advanceTimersByTime(30)
 			socket.ib({ tag: 'offline', attrs: { count: '0' } })
@@ -166,11 +167,40 @@ describe('the drain report itself', () => {
 			expect(intake.drain(Date.now())).toMatchObject({ flagMs: null, maps: 1, mapEvents: { other: 1 }, upserts: {}, ib: { offline: { firstMs: 30 } } })
 		}))
 
+	it('times the history signals from creation when the socket never opened, and counts only the notifications Baileys processes', () =>
+		withStore((_store, sql) => {
+			const socket = new FakeSocket(initAuthCreds())
+			const intake = new Intake(socket, { creds: socket.creds, logged: socket.logged, saveCreds: () => {} }, sql, () => {}, () => ({ messages: 0, rows: 0 }))
+			const { HistorySyncType } = proto.Message
+			const notification = (syncType: proto.Message.HistorySyncType, fromMe = true) => ({ key: { id: `N${syncType}`, fromMe }, message: { protocolMessage: { historySyncNotification: { syncType } } } })
+			const recentStatus = (status: 'complete' | 'paused') => socket.ev.emit('messaging-history.status', { syncType: proto.HistorySync.HistorySyncType.RECENT, status, explicit: status === 'complete' })
+			vi.advanceTimersByTime(40)
+			socket.ev.emit('messaging-history.status', { syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, status: 'complete', explicit: true })
+			socket.ev.emit('creds.update', { accountSyncCounter: 0 })
+			expect(intake.historyComplete).toBe(false) // neither is RECENT's end or a counter above 0
+			socket.ev.emit('messages.upsert', { messages: [notification(HistorySyncType.RECENT, false), notification(HistorySyncType.FULL), { key: { id: 'none', fromMe: true }, message: null }], type: 'notify' })
+			recentStatus('complete')
+			recentStatus('paused')
+			expect({ pending: intake.historyPendingAt, recent: intake.recentEndAt }).toEqual({ pending: null, recent: null }) // someone else's RECENT and a refused type: Baileys emits no set for either
+			socket.ev.emit('messages.upsert', { messages: [notification(HistorySyncType.PUSH_NAME)], type: 'notify' })
+			recentStatus('complete')
+			expect(intake.recentEndAt).toBeNull() // a `complete` that does not follow our own RECENT notification
+			socket.ev.emit('messages.upsert', { messages: [notification(HistorySyncType.RECENT)], type: 'notify' })
+			socket.ev.emit('messages.upsert', { messages: [{ key: { id: 'live' }, message: { conversation: 'hi' } }], type: 'notify' })
+			recentStatus('paused') // Baileys' timer, after other traffic
+			vi.advanceTimersByTime(10)
+			socket.ev.emit('creds.update', { accountSyncCounter: 1 })
+			expect(intake.historyComplete).toBe(true)
+			expect(intake.drain(Date.now()).history).toEqual({ recentMs: 40, counterMs: 50, chunks: 2, sets: 0, pendingMs: 40 }) // the RECENT chunk is still downloading
+			socket.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], syncType: proto.HistorySync.HistorySyncType.RECENT })
+			expect(intake.drain(Date.now()).history).toEqual({ recentMs: 40, counterMs: 50, chunks: 2, sets: 1, pendingMs: null })
+		}))
+
 	it('keeps every event name readable in the logged line: names are keys, and `log` redacts values only', () => {
 		const lines = captureLogs()
 		const mapEvents = { 'messaging-history.set': 1, 'newsletter-participants.update': 2, 'message-receipt.update': 3, other: 4 }
 		const ib = { offline_preview: { count: 1, firstMs: -40, notFirst: 0, attrs: { count: 12, notification: 1 } }, downgrade_webclient: { count: 1, firstMs: 3, notFirst: 0 } }
-		log(syncLine('acct', { trigger: 'alarm', run: 'partial', durationMs: 60_000, ended: 'deadline', counters: EMPTY_COUNTERS, drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, logger: { written: 1, dropped: 0 } }, consecutiveFailures: 0, budgetRows: 1, budgetLimit: 70_000 }))
+		log(syncLine('acct', { trigger: 'alarm', run: 'partial', durationMs: 60_000, ended: 'deadline', counters: EMPTY_COUNTERS, drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, logger: { written: 1, dropped: 0 }, history: { recentMs: null, counterMs: null, chunks: 0, sets: 0, pendingMs: null } }, consecutiveFailures: 0, budgetRows: 1, budgetLimit: 70_000 }))
 		expect(lines[0]).toMatchObject({ kind: 'sync', drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, logger: { written: 1, dropped: 0 } } })
 	})
 })

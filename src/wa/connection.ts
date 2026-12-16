@@ -3,13 +3,16 @@ import type { AuthenticationCreds, ConnectionState } from 'baileys'
 import * as v from 'valibot'
 import type { AuthStore } from './auth-store'
 import { describeError, SessionError } from './errors'
+import type { ServiceCreds } from './app-state'
 import { endSocket } from './socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from './socket-options'
 
-export const SETTLE_MS = 30_000
+export const SETTLE_MS = 30_000 // a connection nothing manages: the page's check, or a pairing connection the first sync did not take over
 
 /** What opened a connection. Add a name when a new path opens one. `alarm` and `command` are a sync's triggers. */
 export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake' | 'alarm' | 'command'
+
+const FIRST_SYNC: ReadonlySet<ConnectName> = new Set(['pairing', 'pairingRestart'])
 
 /** How WhatsApp closed a socket. `revoked` is a logout WhatsApp forced; `restartRequired` asks for the reconnect that follows a pairing. */
 export type CloseReason = 'revoked' | 'restartRequired' | 'closed'
@@ -25,7 +28,8 @@ export interface SocketHooks {
 }
 
 export interface SocketContext {
-	creds: AuthenticationCreds
+	creds: ServiceCreds
+	saveCreds: () => void // writes `creds` as they are now, without waiting for Baileys' next `creds.update`
 	openedBy: ConnectName
 	logged: LoggerTally // what Baileys' logger wrote for this socket
 }
@@ -96,7 +100,7 @@ export class Connection<H extends SocketHooks> {
 		this.#attach = attach
 	}
 
-	open(creds: AuthenticationCreds, openedBy: ConnectName): Promise<void> {
+	open(creds: ServiceCreds, openedBy: ConnectName): Promise<void> {
 		return this.#ensure(creds, openedBy).built.promise
 	}
 
@@ -146,8 +150,9 @@ export class Connection<H extends SocketHooks> {
 		this.#finish(this.#current, failure.code === 'timeout' ? 'timeout' : 'failed', failure.message)
 	}
 
-	#ensure(creds: AuthenticationCreds, openedBy: ConnectName): Attempt<H> {
+	#ensure(creds: ServiceCreds, openedBy: ConnectName): Attempt<H> {
 		if (this.#current) return this.#current
+		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) creds.accountSyncCounter = 1 // Baileys' reconnection path, saved with the next `creds.update`: at 0 it buffers 20 s for history that only a first connection gets (`Socket/chats.js` about 1086-1110), and an app-state sync still owed is the run's own call
 		const attempt: Attempt<H> = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), managed: false, ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt
@@ -174,7 +179,7 @@ export class Connection<H extends SocketHooks> {
 		const { socket, logged } = created
 		attempt.socket = socket
 		try {
-			attempt.intake = this.#attach(socket, { creds, openedBy: attempt.openedBy, logged }) // before anything else can happen to the socket: a connection that receives must store
+			attempt.intake = this.#attach(socket, { creds, saveCreds: () => this.#auth.saveCreds(creds), openedBy: attempt.openedBy, logged }) // before anything else can happen to the socket: a connection that receives must store
 		} catch (err) {
 			this.#finish(attempt, 'failed', `could not attach to the socket: ${describeError(err)}`)
 			throw err

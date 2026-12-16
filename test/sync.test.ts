@@ -586,6 +586,7 @@ describe('the schedule', () => {
 		inAccount(
 			'sched-follow',
 			async (h) => {
+				h.account.session.onLinked(() => {}) // these test the alarm, not the first sync that pairing starts
 				const started = h.account.session.start({ method: 'qr' })
 				await flush()
 				h.wa.last.offerQr('QR-1')
@@ -613,6 +614,7 @@ describe('the schedule', () => {
 		inAccount(
 			'sched-race',
 			async (h) => {
+				h.account.session.onLinked(() => {}) // these test the alarm, not the first sync that pairing starts
 				const started = h.account.session.start({ method: 'qr' })
 				await flush()
 				h.wa.last.offerQr('QR-1')

@@ -271,5 +271,5 @@ describe('what can answer before the bearer check, by construction', () => {
 				}
 			}
 		}
-	})
+	}, 120_000) // 220 requests through the gateway: it took more than the project's 30 s once in three clean-clone runs under load
 })

@@ -1,9 +1,24 @@
 import { EventEmitter } from 'node:events'
-import { assertNodeErrorFree, DisconnectReason, makeEventBuffer } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, BinaryNode, GroupMetadata, WAMessage } from 'baileys'
+import { ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, SignalKeyStore, WAMessage, WAPatchName } from 'baileys'
 import { describeError } from '../src/wa/errors'
-import { socketLogger } from '../src/wa/socket-options'
+import { shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
+
+const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
+
+/** What one history chunk carries (`Utils/history.js`): the parts of a `messaging-history.set`, and how far along the sync is. */
+export interface HistoryChunk {
+	chats?: Chat[]
+	contacts?: Contact[]
+	messages?: WAMessage[]
+	lidPnMappings?: LIDMapping[]
+	progress?: number // 100 completes RECENT; below it the 120 s pause timer runs
+	download?: Promise<void> // the download and decode of the chunk, which come after its status (`Utils/process-message.js` about 262-275); a rejection is a chunk whose set never comes
+	fromMe?: boolean // false: a notification someone else sent, which `processMessage` drops while `upsertMessage` still acts on it
+}
+
+const { HISTORY_SYNC_NOTIFICATION } = proto.Message.ProtocolMessage.Type
 
 const boom = (statusCode: number, message: string) => Object.assign(new Error(message), { output: { statusCode } })
 
@@ -22,6 +37,18 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * group query as the frames a real one is made of, which Baileys' own `extractGroupMetadata` reads. It does not model what only a live run proves: that the IQ is accepted, the shape
  * of a real answer, and how long it takes.
  *
+ * History follows `Socket/chats.js` about 917-1115 (`SyncState`): a first connection, the flag with `accountSyncCounter` 0, buffers and waits 20 s
+ * for a history notification; the first chunk moves it to `Syncing` and starts a full app-state resync (`fullResyncs`), and once it returns, to
+ * `Online`, with a flush and the `creds.update` that sets the counter. A connection with a counter goes `Online` at once. The state moves only from the
+ * flag: a chunk handled before it changes nothing, and starts no resync.
+ *
+ * `resyncAppState` follows `Socket/chats.js` about 410-528: a buffered function that asks with a `w:sync:app:state` query on Baileys' default 60 s
+ * wait (answered once `appStateGate` opens), and, when the phone has shared its app-state key (`myAppStateKeyId`), stores a synced version of each
+ * collection in the key store, except those in `parked`, and emits `appStateEvents`; without the key it parks every collection, stores nothing and still
+ * resolves. Chunks are handled one at
+ * a time, as `handleMessage` holds `messageMutex` (`Socket/messages-recv.js` about 1293-1432), each as `upsertMessage` handles it: the notification in
+ * `messages.upsert`, then `messaging-history.status`, then the set once its `download` resolves. `end()` clears both of Baileys' history timers.
+ *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
@@ -37,15 +64,38 @@ export class FakeSocket implements WaSocket {
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
+	appStateGate: Promise<void> = Promise.resolve() // WhatsApp's answer to an app-state sync: a test holds it to play a slow one
+	appStateEvents: Partial<BaileysEventMap> = {} // what the mutations of a synced app state emit, as `processSyncAction` would
+	parked: readonly WAPatchName[] = [] // collections whose patches name a key the phone has not shared: Baileys parks them after `MAX_SYNC_ATTEMPTS` and stores nothing for them
+	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls, Baileys' own after a first history chunk or the service's
+	readonly #keys: SignalKeyStore
+	#handling: Promise<void> = Promise.resolve() // `messageMutex`
+	#chunks = 0
 	#closed = false
+	#sync: 'connecting' | 'awaiting' | 'syncing' | 'online' = 'connecting'
+	#awaiting: ReturnType<typeof setTimeout> | undefined
+	#paused: ReturnType<typeof setTimeout> | undefined
+	#done = { bootstrap: false, recent: false }
 
-	constructor(creds: AuthenticationCreds) {
+	constructor(creds: AuthenticationCreds, keys: SignalKeyStore = { get: async () => ({}), set: async () => {} }) {
 		this.creds = creds
+		this.#keys = keys
 		this.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => Object.assign(creds, update)) // registered inside makeWASocket, before any caller
 		this.ev.on('connection.update', ({ receivedPendingNotifications }) => {
-			if (!receivedPendingNotifications) return
-			this.ev.buffer() // `Socket/chats.js` about 1050-1073, with history off: buffer again at once, flush on the next macrotask. Registered before the connection's own listener, as Baileys' is
-			setTimeout(() => this.ev.flush(), 0)
+			if (!receivedPendingNotifications || this.#sync !== 'connecting') return
+			this.#sync = 'awaiting'
+			this.ev.buffer() // `Socket/chats.js` about 1067-1112. Registered before the connection's own listener, as Baileys' is
+			if ((creds.accountSyncCounter ?? 0) > 0) {
+				this.#sync = 'online' // a reconnection: the server pushes no history
+				setTimeout(() => this.ev.flush(), 0)
+				return
+			}
+			this.#awaiting = setTimeout(() => {
+				if (this.#sync !== 'awaiting') return
+				this.#sync = 'online'
+				this.ev.flush()
+				this.ev.emit('creds.update', { accountSyncCounter: 1 }) // Baileys' 20 s wait ran out with no notification
+			}, 20_000)
 		})
 		const flush = this.ev.flush.bind(this.ev)
 		this.ev.flush = () => {
@@ -67,6 +117,8 @@ export class FakeSocket implements WaSocket {
 		if (this.#closed) return
 		this.#closed = true
 		this.calls.push('end')
+		clearTimeout(this.#awaiting) // Baileys' socket end handler (`Socket/chats.js` about 1137-1141)
+		clearTimeout(this.#paused) // and its `connection.update` close (about 1056-1059)
 		this.ws.removeAllListeners('close') // so a query in flight is not rejected by the close that follows
 		void this.#teardown(error)
 	}
@@ -114,6 +166,26 @@ export class FakeSocket implements WaSocket {
 			answer.then(resolve, reject)
 			this.sendNode(node).catch(reject)
 		})
+	}
+
+	/** Baileys' `resyncAppState`, as the class comment says. A query answered empty, as a socket's end answers it, finds no collection, and the next query fails on the closed socket. */
+	resyncAppState(collections: readonly WAPatchName[], isInitialSync: boolean): Promise<void> {
+		return this.ev.createBufferedFunction(async () => {
+			this.calls.push('appState')
+			if (isInitialSync && collections.length === ALL_WA_PATCH_NAMES.length) this.fullResyncs++
+			const id = this.generateMessageTag()
+			const asked = this.query({ tag: 'iq', attrs: { id, to: 's.whatsapp.net', xmlns: 'w:sync:app:state', type: 'set' }, content: [{ tag: 'sync', attrs: {}, content: collections.map((name) => ({ tag: 'collection', attrs: { name, version: '0', return_snapshot: 'true' } })) }] })
+			void this.appStateGate.then(() => this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id, type: 'result' } }))
+			if ((await asked) === undefined) throw boom(DisconnectReason.connectionClosed, 'Connection Closed')
+			if (!this.creds.myAppStateKeyId) return // every collection parked on the missing key
+			await this.#keys.set({ 'app-state-sync-version': Object.fromEntries(collections.filter((name) => !this.parked.includes(name)).map((name) => [name, { version: 1, hash: Buffer.alloc(128), indexValueMap: {} }])) })
+			for (const [event, data] of Object.entries(this.appStateEvents)) this.ev.emit(event as keyof BaileysEventMap, data)
+		})()
+	}
+
+	/** The phone shares its app-state key, which `processMessage` stores and announces (`Utils/process-message.js` about 285-292). */
+	shareAppStateKey(): void {
+		this.ev.emit('creds.update', { myAppStateKeyId: 'AAAAAA==' })
 	}
 
 	/** Baileys' `sendNode`, which throws `Connection Closed` when the WebSocket is not open. */
@@ -188,6 +260,68 @@ export class FakeSocket implements WaSocket {
 		this.ev.emit(event, data)
 	}
 
+	/**
+	 * A history chunk as `upsertMessage` handles the notification (`Socket/chats.js` about 917-1030), inside a buffered function and after the chunk
+	 * before it: the notification, the status events, then at once the app-state sync the first one starts (`appStateGate`), which ends with a flush
+	 * and the counter, and the set once the chunk's `download` resolves. A download that rejects is a chunk Baileys logs and drops. A type
+	 * `shouldSyncHistory` refuses gets no status, no app-state sync and no set, and as the first notification after the flag it sends the socket
+	 * online with no counter. A notification that is not our own still moves the state and emits the status, and `processMessage` emits no set for it.
+	 */
+	history(syncType: proto.HistorySync.HistorySyncType, { progress = 100, download = Promise.resolve(), fromMe = true, ...set }: HistoryChunk = {}): Promise<void> {
+		const id = `HISTORY-${++this.#chunks}`
+		const chunk = this.ev.createBufferedFunction(async () => {
+			const historySyncNotification = { syncType: proto.Message.HistorySyncType[proto.HistorySync.HistorySyncType[syncType] as keyof typeof proto.Message.HistorySyncType], progress }
+			this.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: fromMe ? this.creds.me?.id : 'stranger@s.whatsapp.net', fromMe, id }, message: { protocolMessage: { type: HISTORY_SYNC_NOTIFICATION, historySyncNotification } } }], type: 'notify' })
+			const processed = shouldSyncHistory(historySyncNotification)
+			if (!processed) {
+				if (this.#sync === 'awaiting') {
+					clearTimeout(this.#awaiting)
+					this.#sync = 'online'
+					this.ev.flush()
+				}
+				return
+			}
+			if (syncType === INITIAL_BOOTSTRAP && !this.#done.bootstrap) {
+				this.#done.bootstrap = true
+				this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
+			}
+			if (syncType === RECENT && !this.#done.recent) {
+				if (progress === 100) {
+					this.#done.recent = true
+					clearTimeout(this.#paused)
+					this.ev.emit('messaging-history.status', { syncType, status: 'complete', explicit: true })
+				} else {
+					clearTimeout(this.#paused)
+					this.#paused = setTimeout(() => {
+						this.#done.recent = true
+						this.ev.emit('messaging-history.status', { syncType: RECENT, status: 'paused', explicit: false })
+					}, 120_000)
+				}
+			}
+			if (this.#sync === 'awaiting') {
+				clearTimeout(this.#awaiting)
+				this.#sync = 'syncing'
+			}
+			const appStateSync = async () => {
+				if (this.#sync !== 'syncing') return
+				await this.resyncAppState(ALL_WA_PATCH_NAMES, true)
+				this.#sync = 'online'
+				this.ev.flush()
+				this.ev.emit('creds.update', { accountSyncCounter: (this.creds.accountSyncCounter ?? 0) + 1 })
+			}
+			const processMessage = async () => {
+				if (!fromMe) return // `processMessage` drops a self-only protocol message from anyone else
+				if (syncType !== ON_DEMAND) this.ev.emit('creds.update', { processedHistoryMessages: [...(this.creds.processedHistoryMessages ?? []), { key: { id }, messageTimestamp: 0 }] })
+				await download
+				this.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...set, syncType, progress, isLatest: syncType === RECENT && progress === 100 })
+			}
+			await Promise.all([appStateSync(), processMessage()])
+		})
+		const handled = this.#handling.then(chunk).catch(() => {}) // `handleMessage` logs the error and goes on with the next message
+		this.#handling = handled
+		return handled
+	}
+
 	/** An `ib` stanza with these children, as Baileys' frame decoder emits it after its own handlers. */
 	ib(...children: BinaryNode[]): void {
 		this.ws.emit('CB:ib', { tag: 'ib', attrs: { from: 's.whatsapp.net' }, content: children })
@@ -234,14 +368,14 @@ export class FakeWhatsApp {
 	readonly sockets: FakeSocket[] = []
 	fetchVersion: (signal: AbortSignal) => Promise<void> = async () => {}
 
-	readonly createSocket: CreateSocket = async ({ creds }, signal) => {
+	readonly createSocket: CreateSocket = async ({ creds, keys }, signal) => {
 		try {
 			await this.fetchVersion(signal)
 		} catch (err) {
 			return { ok: false, stage: 'version', error: describeError(err) }
 		}
 		signal.throwIfAborted()
-		const socket = new FakeSocket(creds)
+		const socket = new FakeSocket(creds, keys)
 		this.sockets.push(socket)
 		return { ok: true, socket, version: [2, 3000, 1], logged: socket.logged }
 	}

@@ -1,4 +1,4 @@
-import { DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, proto } from 'baileys'
+import { ALL_WA_PATCH_NAMES, DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, getHistoryMsg, proto } from 'baileys'
 import type { BaileysEventMap, BinaryNode, MessageUpsertType } from 'baileys'
 import { extractGroupMetadata } from 'baileys/lib/Socket/groups.js' // not re-exported at the top level
 import * as v from 'valibot'
@@ -6,8 +6,11 @@ import type { Sql } from '../db/sql'
 import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
 import type { IngestEvents, IngestResult } from '../ingest/types'
+import type { ServiceCreds } from './app-state'
+import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
 import type { SocketContext, SocketHooks } from './connection'
+import { shouldSyncHistory } from './socket-options'
 import type { LoggerTally, WaSocket } from './socket-options'
 
 /** What the maps of one socket added up to: ingest's counters, and the messages Baileys could not decrypt. */
@@ -97,11 +100,31 @@ export interface DrainReport {
 	upserts: Partial<Record<MessageUpsertType | 'other', number>> // `messages.upsert` maps by type: `append` for a stanza WhatsApp marked offline, `notify` for a live one
 	ib: Partial<Record<IbTag, IbSeen>> // the `ib` stanzas WhatsApp sent, by child tag; the flag comes only from an `offline` child that leads its stanza
 	logger: LoggerTally // `dependency` lines Baileys' logger wrote for this socket, and how many the cap held back
+	history: HistoryReport
 }
+
+/** The history this socket received. Times from the open, null when not seen. */
+export interface HistoryReport {
+	recentMs: number | null // RECENT's `complete` or `paused`
+	counterMs: number | null // the `creds.update` that set `accountSyncCounter`
+	chunks: number // history notifications Baileys processes: our own, of a type `shouldSyncHistory` takes
+	sets: number // `messaging-history.set` events
+	pendingMs: number | null // the notification whose set had not come when the run stopped: the run held for it, up to `historyHoldMs`
+}
+
+/** The initial app-state sync a socket's creds owe: the runs that may still call it. */
+export interface AppStateDebt {
+	triesLeft: number
+}
+
+/** What ingest may still write of a history set, given how many history messages this socket has stored: the cap, and the share of the day's rows history may use. */
+export type HistoryAllowance = (stored: number) => { messages: number; rows: number }
 
 type IbRecord = Omit<IbSeen, 'firstMs'> & { firstAt: number }
 
 const { CIPHERTEXT } = proto.WebMessageInfo.StubType
+const { RECENT } = proto.HistorySync.HistorySyncType
+const RECENT_NOTIFICATION = proto.Message.HistorySyncType.RECENT
 
 /** Messages in the map that failed to decrypt. Baileys stores each as a stub and asks the sender to retry, so this is the signal that decryption is in trouble. */
 export const countUndecrypted = (map: IngestEvents): number => {
@@ -140,6 +163,9 @@ export class Intake implements SocketHooks {
 	flagAt: number | null = null
 	mapAt: number | null = null
 	bufferingAt: number | null = null // the last tick that found Baileys buffering
+	recentEndAt: number | null = null // `messaging-history.status` for RECENT, `complete` or `paused`
+	counterAt: number | null = null // the `creds.update` that set `accountSyncCounter`: Baileys' app-state sync after the history is done
+	historyPendingAt: number | null = null // a history notification Baileys acknowledged and is downloading: its `messaging-history.set` has not been emitted
 	readonly #createdAt = Date.now()
 	readonly #socket: WaSocket
 	readonly #onChange: () => void
@@ -148,12 +174,23 @@ export class Intake implements SocketHooks {
 	readonly #mapEvents: Partial<Record<MapEventName, number>> = {}
 	readonly #upserts: Partial<Record<MessageUpsertType | 'other', number>> = {}
 	readonly #ib: Partial<Record<IbTag, IbRecord>> = {}
-	#query: string | undefined // the id of the group query in flight
+	#chunks = 0
+	#sets = 0
+	readonly appStateDebt: AppStateDebt | null // what the creds owed of the initial app-state sync when this socket was built
+	readonly #creds: ServiceCreds
+	readonly #saveCreds: () => void
+	readonly #sql: Sql
+	#ownRecent = false // a RECENT notification of our own has been emitted
+	#lastUpsertRecent = false // the last `messages.upsert` emitted carried one
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
-	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void) {
-		const emitted = tapEmitted(socket.ev)
+	constructor(socket: WaSocket, { creds, saveCreds, logged }: Pick<SocketContext, 'creds' | 'saveCreds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
+		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
+		this.appStateDebt = creds.appStateOwed === undefined ? null : { triesLeft: creds.appStateOwed }
+		this.#creds = creds
+		this.#saveCreds = saveCreds
+		this.#sql = sql
 		this.#onChange = onChange
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
@@ -162,7 +199,7 @@ export class Intake implements SocketHooks {
 				receivedAt: Date.now(),
 				me: [creds.me?.id, creds.me?.lid].filter((jid): jid is string => typeof jid === 'string'),
 				emitted,
-				history: { messages: 0, rows: 0 }, // history is off until PR 7b; a set that arrives anyway writes nothing
+				history: history(this.totals.historyStored), // held per socket: a history set arrives in partial maps, each of which would otherwise get the whole cap
 			})
 			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + countUndecrypted(map) }
 			this.#count(map)
@@ -175,7 +212,7 @@ export class Intake implements SocketHooks {
 				this.beforeEnd()
 			} catch {} // a throw here would reject `end()` before the buffer is destroyed
 			destroy()
-			if (this.#query !== undefined) socket.ws.emit(`TAG:${this.#query}`) // Baileys' `end()` leaves a query in flight waiting, with its timer; an empty answer ends both
+			for (const tag of socket.ws.eventNames().map(String)) if (tag.startsWith('TAG:')) socket.ws.emit(tag as `TAG:${string}`) // Baileys' `end()` removes the close listeners first, so every query in flight (the group query, an app-state sync) would wait out its timer, up to 60 s; an empty answer ends each
 		}
 	}
 
@@ -196,6 +233,38 @@ export class Intake implements SocketHooks {
 		return true
 	}
 
+	/** The first sync waits for RECENT's end and for the app-state sync (or Baileys' 20 s timeout, which sets the counter too). The chunk in flight is a hold of every run. */
+	get historyComplete(): boolean {
+		return this.recentEndAt !== null && this.counterAt !== null
+	}
+
+	/** The phone has shared the key app-state patches are encrypted with (`Utils/process-message.js` about 285-292). Without it every collection is parked. */
+	get appStateKeys(): boolean {
+		return Boolean(this.#creds.myAppStateKeyId)
+	}
+
+	/**
+	 * Baileys' initial app-state sync, the call its `Syncing` state makes after a first history chunk (`Socket/chats.js` about 993-1004), made
+	 * directly: that state is entered only from the flag with the counter at 0, so a cut first sync never gets it back. Spends a try, saved before the
+	 * call so a run cut by a deploy still spends it. It sends `w:sync:app:state` queries that carry collection names and versions and no patch.
+	 */
+	resyncAppState(debt: AppStateDebt): Promise<void> {
+		debt.triesLeft--
+		this.#creds.appStateOwed = debt.triesLeft
+		this.#saveCreds()
+		return this.#socket.resyncAppState(ALL_WA_PATCH_NAMES, true)
+	}
+
+	/** Called at the end of a run that started owing the sync: clears the debt once the store holds every collection, or when the tries are spent. */
+	settleAppState(debt: AppStateDebt): boolean {
+		const synced = storedAppStateComplete(this.#sql)
+		if (synced || debt.triesLeft === 0) {
+			delete this.#creds.appStateOwed
+			this.#saveCreds()
+		}
+		return synced
+	}
+
 	open(): void {
 		this.openAt = Date.now()
 	}
@@ -207,14 +276,12 @@ export class Intake implements SocketHooks {
 	 */
 	async fetchGroups(timeoutMs: number): Promise<number | null> {
 		const id = this.#socket.generateMessageTag()
-		this.#query = id
 		let answer: BinaryNode | undefined
 		try {
 			answer = await this.#socket.query(participatingQuery(id), timeoutMs)
 		} catch (err) {
 			if (!timedOut(err)) throw err
 		} finally {
-			this.#query = undefined
 			if (answer === undefined) this.#socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
 		}
 		if (answer === undefined) return null
@@ -244,6 +311,7 @@ export class Intake implements SocketHooks {
 			upserts: { ...this.#upserts },
 			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),
 			logger: { ...this.#logged },
+			history: { recentMs: this.#fromOpen(this.recentEndAt), counterMs: this.#fromOpen(this.counterAt), chunks: this.#chunks, sets: this.#sets, pendingMs: this.#fromOpen(this.historyPendingAt) },
 		}
 	}
 
@@ -257,6 +325,36 @@ export class Intake implements SocketHooks {
 				this.#ib[tag] = { ...seen, count: seen.count + 1, notFirst: seen.notFirst + (position > 0 ? 1 : 0) }
 			}
 		} catch {} // what it cannot read it leaves uncounted
+	}
+
+	#fromOpen(at: number | null): number | null {
+		return at === null ? null : at - (this.openAt ?? this.#createdAt)
+	}
+
+	/**
+	 * Read as Baileys emits, because the buffer reorders: `upsertMessage` emits a notification, then RECENT's `complete` when its progress is 100, and
+	 * the chunk's set only after downloading it (`Socket/chats.js` about 917-1024, `Utils/process-message.js` about 262-275). Its receipt went out
+	 * before, so from the notification to the set the chunk is acknowledged and unstored. `handleMessage` holds `messageMutex` around it, so the next
+	 * set emitted is that notification's; a chunk whose download fails emits none, and the next notification replaces it. `processMessage` drops a
+	 * notification that is not our own, so it emits no set, and Baileys still emits RECENT's `complete` for it: only our own count.
+	 */
+	#seeHistory(event: keyof BaileysEventMap, data: unknown): void {
+		if (event === 'messages.upsert') {
+			const own = (data as BaileysEventMap[typeof event]).messages.flatMap((m) => {
+				const notification = m.key.fromMe ? getHistoryMsg(m.message ?? {}) : undefined
+				return notification && shouldSyncHistory(notification) ? [notification] : []
+			})
+			this.#lastUpsertRecent = own.some((h) => h.syncType === RECENT_NOTIFICATION)
+			this.#ownRecent ||= this.#lastUpsertRecent
+			this.#chunks += own.length
+			if (own.length > 0) this.historyPendingAt = Date.now()
+		} else if (event === 'messaging-history.set') {
+			this.#sets++
+			this.historyPendingAt = null
+		} else if (event === 'messaging-history.status') {
+			const { syncType, status } = data as BaileysEventMap[typeof event]
+			if (syncType === RECENT && (status === 'complete' ? this.#lastUpsertRecent : this.#ownRecent)) this.recentEndAt ??= Date.now() // `complete` follows its notification at once; `paused` is a timer's
+		} else if (event === 'creds.update' && ((data as BaileysEventMap[typeof event]).accountSyncCounter ?? 0) > 0) this.counterAt ??= Date.now()
 	}
 
 	#count(map: IngestEvents): void {

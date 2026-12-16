@@ -47,14 +47,18 @@ const note = (seen: Map<string, Emitted>, event: keyof BaileysEventMap, data: un
  * message with `Object.assign` (`Utils/event-buffer.js` about 425-438), so a receipt's or an edit's `messageTimestamp` replaces the message's own and
  * the last `status` merged replaces a higher one, and it hands over a live message whose key is in the pending history set inside that set (about
  * 414). Every socket layer calls `ev.emit` on this one object, so the wrapper sees each event first. Install it right after `makeWASocket` returns, once per socket.
+ * `also` sees every event in the order Baileys emitted it, which the buffer does not keep.
  */
-export const tapEmitted = (ev: Pick<BaileysEventEmitter, 'emit'>): EmittedMessages => {
+export const tapEmitted = (ev: Pick<BaileysEventEmitter, 'emit'>, also: (event: keyof BaileysEventMap, data: unknown) => void = () => {}): EmittedMessages => {
 	const seen = new Map<string, Emitted>()
 	const emit = ev.emit.bind(ev)
 	ev.emit = <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): boolean => {
 		try {
 			note(seen, event, data)
 		} catch {} // a malformed event is ingest's to count; Baileys' own handling of it must go on
+		try {
+			also(event, data)
+		} catch {} // apart from `note`: what one cannot read must not hide the event from the other
 		return emit(event, data)
 	}
 	return seen

@@ -101,6 +101,15 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 		expect(apply({ kind: 'stopped', stop: 'deadline' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: null, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
 	})
 
+	it('partial when a history chunk was lost: drained or quiet keeps the success time, resets failures and backs off nothing; the deadline says why too', () => {
+		const lost = { code: 'upstream', message: '2 history chunk(s) WhatsApp sent never arrived, and that history is lost' }
+		for (const stop of ['drained', 'quiet'] as const) {
+			expect(apply({ kind: 'stopped', stop, historyLost: 2 }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: lost, lastSuccessAt: NOW, consecutiveFailures: 0, nextSyncAt: NOW + 15 * MIN })
+		}
+		expect(apply({ kind: 'stopped', stop: 'deadline', historyLost: 2 }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: lost, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: NOW + 15 * MIN })
+		expect(apply({ kind: 'stopped', stop: 'budget', historyLost: 2 }, failing)).toMatchObject({ lastError: { code: 'budget' }, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+	})
+
 	it('partial at the budget: the next attempt is 00:05 UTC of the next day', () => {
 		expect(apply({ kind: 'stopped', stop: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
 	})
@@ -167,9 +176,11 @@ describe('SyncStateStore', () => {
 		withStore((_store, sql) => {
 			const store = new SyncStateStore(sql)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
-			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'command' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
+			const full: SyncState = { lastSuccessAt: 1, lastAttemptAt: 2, lastOutcome: 'partial', lastError: { code: 'budget', message: 'm' }, consecutiveFailures: 3, interruptedRuns: 4, running: { since: 5, trigger: 'alarm' }, nextSyncAt: 6, newestMessageAt: 7, budgetDay: '2026-12-14', budgetRows: 8 }
 			store.save(full)
 			expect(store.load()).toEqual(full)
+			store.save({ ...full, running: { since: 5, trigger: 'pairing' } })
+			expect(store.load().running).toEqual({ since: 5, trigger: 'command' }) // a first sync is stored as a value the previous version reads
 			store.save(INITIAL_SYNC_STATE)
 			expect(store.load()).toEqual(INITIAL_SYNC_STATE)
 			expect(sql.all('SELECT count(*) AS n FROM sync_state')).toEqual([{ n: 1 }]) // one row, however often it is saved
@@ -207,7 +218,7 @@ describe('SyncStateStore', () => {
 
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], awaitingHistory: false, budgetSpent: false, ...over }, T)
 
 	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
@@ -249,6 +260,14 @@ describe('the done rule', () => {
 	it('prefers draining to the deadline when both hold, and never waits past the deadline for quiet', () => {
 		expect(at('settling', { now: 10_000 + T.deadlineMs, activityAt: 10_000 })).toEqual({ done: true, stop: 'drained' })
 		expect(at('settling', { now: 10_000 + T.deadlineMs - 100, activityAt: 10_000 + T.deadlineMs - 100 })).toEqual({ done: false, recheckAt: 10_000 + T.deadlineMs })
+	})
+
+	it('does not call a first sync done while it waits for its history, but the deadline and the budget still end it', () => {
+		expect(at('settling', { now: 10_000 + T.quietMs, awaitingHistory: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietMs + T.pollMs })
+		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs, awaitingHistory: true })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs + T.pollMs })
+		expect(at('settling', { now: 10_000 + T.deadlineMs, awaitingHistory: true })).toEqual({ done: true, stop: 'deadline' })
+		expect(at('settling', { now: 10_000 + T.quietMs, awaitingHistory: true, budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
+		expect(T.firstDeadlineMs).toBeGreaterThan(120_000) // Baileys calls RECENT paused after 120 s without a chunk
 	})
 
 	it('stops for the budget first of all', () => {
