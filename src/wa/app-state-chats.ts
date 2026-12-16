@@ -40,8 +40,7 @@ const storedChat = (sql: Sql, id: ChatUpdate['id']): ChatRow | null => {
  * update whose chat it does not hold until it is destroyed (`Utils/event-buffer.js` about 82-89 and 311-331); the ticks' flushes have long moved the
  * chats to the store, and an update emitted while nothing buffers goes on with its test unread. So each is taken out of the emit: one whose chat is
  * stored is judged by its own test against the stored chat, then passed on plain or dropped; one whose chat is not stored is kept for `release`, at the
- * socket's end, which judges the same way and passes on what is still unmatched for ingest to count in `unknownChats`. Every update app state carries
- * is a state, not a step, so one that also reaches ingest through Baileys' buffer writes the same values twice.
+ * socket's end, which judges the same way and passes on what is still unmatched for ingest to count in `unknownChats`.
  */
 export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql): { release: () => void } => {
 	const held: Held[] = []

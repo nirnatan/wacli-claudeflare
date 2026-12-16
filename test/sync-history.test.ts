@@ -12,7 +12,7 @@ import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { ALL_SCOPES } from '../src/scopes'
-import { ANN, archive, BOB, chat, GROUP, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run, T0, upsert } from './fixtures/events'
+import { ANN, archive, BOB, chat, GROUP, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
 import { fail, hang } from './fake-whatsapp'
 import type { FakeSocket } from './fake-whatsapp'
@@ -714,9 +714,9 @@ describe('app state\'s chat updates: archive, pin, mute and marked unread', () =
 			'appstate-chats-owed',
 			async (h) => {
 				await cutFirstSync(h)
-				run(h.sql, { 'chats.upsert': [chat({ id: ANN }), chat({ id: BOB })] })
+				store(h.sql, { 'chats.upsert': [chat({ id: ANN }), chat({ id: BOB })] })
 				const answer = Promise.withResolvers<void>()
-				const { run: sync, socket } = await alarmRun(h, (queued) => {
+				const { run, socket } = await alarmRun(h, (queued) => {
 					queued.shareAppStateKey()
 					queued.appStateMutations = [archive(ANN), pin(ANN), mute(BOB), markedUnread(BOB)]
 					queued.appStateGate = answer.promise
@@ -724,7 +724,7 @@ describe('app state\'s chat updates: archive, pin, mute and marked unread', () =
 				void socket.liveMessage('messages.upsert', upsert(message({ id: 'L1', chat: BOB, at: 1000, text: 'arrives as the answer does' }))['messages.upsert']) // its buffered function is running when the mutations come
 				answer.resolve()
 				await settle(SYNC_TIMING.quietMs + 500)
-				expect(ran(await sync)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0, failures: 0 } })
+				expect(ran(await run)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0, failures: 0 } })
 				expect(socket.fullResyncs).toBe(1)
 				expect(findChat(h.sql, [ANN])?.row).toMatchObject({ archived: true, pinnedAt: PIN_AT })
 				expect(findChat(h.sql, [BOB])?.row).toMatchObject({ mutedUntil: MUTE_UNTIL, unreadCount: 1, lastMessageAt: (T0 + 1000) * 1000 })
@@ -735,12 +735,12 @@ describe('app state\'s chat updates: archive, pin, mute and marked unread', () =
 
 	it('are left to Baileys on a socket that owes nothing, as before: one held for a chat its buffer lacks is dropped at the end', () =>
 		inAccount('appstate-chats-legacy', async (h) => {
-			run(h.sql, { 'chats.upsert': [chat({ id: ANN })] })
-			const { run: sync } = await alarmRun(h, (queued) => {
+			store(h.sql, { 'chats.upsert': [chat({ id: ANN })] })
+			const { run } = await alarmRun(h, (queued) => {
 				processSyncAction(archive(ANN), queued.ev, { id: ME }, { accountSettings: { unarchiveChats: false } }) // while the queue buffers
 			})
 			await settle(SYNC_TIMING.quietMs + 500)
-			expect(ran(await sync)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0 } })
+			expect(ran(await run)).toMatchObject({ outcome: 'ok', counters: { unknownChats: 0 } })
 			expect(findChat(h.sql, [ANN])?.row.archived).toBe(false)
 			expect(vi.getTimerCount()).toBe(0)
 		}))

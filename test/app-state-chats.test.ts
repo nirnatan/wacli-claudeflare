@@ -139,3 +139,28 @@ describe('app state\'s chat updates on an initial sync', () => {
 			expect(s.totals).toMatchObject({ failures: 1, unknownChats: 0 }) // the update with no id
 		}))
 })
+
+describe('what app state\'s chat updates cost', () => {
+	const CHATS = 50
+	const jid = (i: number) => `1555000${String(i).padStart(4, '0')}@s.whatsapp.net`
+	const seed = (sql: Sql) => run(sql, { 'chats.upsert': Array.from({ length: CHATS }, (_, i) => chat({ id: jid(i) })) })
+	const everyChat = () => Array.from({ length: CHATS }, (_, i) => [archive(jid(i)), pin(jid(i)), mute(jid(i))]).flat()
+
+	it.each([
+		['buffered, one map', true, { read: 1150, written: 50 }],
+		['emitted one by one, a map each', false, { read: 1950, written: 150 }],
+	])('for 50 stored chats, each archived, pinned and muted: %s', (_name, buffered, marks) =>
+		withStore((sql) => {
+			seed(sql)
+			const s = socket(sql)
+			const before = sql.counts
+			if (buffered) s.ev.buffer()
+			s.initialSync(...everyChat())
+			s.ev.flush()
+			const after = sql.counts
+			expect({ read: after.read - before.read, written: after.written - before.written }).toEqual(marks)
+			s.initialSync(...everyChat())
+			s.ev.flush()
+			expect(sql.counts.written).toBe(after.written) // a state already stored writes nothing
+		}))
+})
