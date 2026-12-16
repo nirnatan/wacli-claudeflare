@@ -159,7 +159,7 @@ describe('the drain report itself', () => {
 	it('counts an event name Baileys does not declare as `other`, and times from its creation without an open', () =>
 		withStore((_store, sql) => {
 			const socket = new FakeSocket(initAuthCreds())
-			const intake = new Intake(socket, socket, sql, () => {}, () => ({ messages: 0, rows: 0 }))
+			const intake = new Intake(socket, { creds: socket.creds, logged: socket.logged, saveCreds: () => {} }, sql, () => {}, () => ({ messages: 0, rows: 0 }))
 			socket.ev.emit('not.an.event' as 'call', [])
 			vi.advanceTimersByTime(30)
 			socket.ib({ tag: 'offline', attrs: { count: '0' } })
@@ -170,7 +170,7 @@ describe('the drain report itself', () => {
 	it('times the history signals from creation when the socket never opened, and counts only the notifications Baileys processes', () =>
 		withStore((_store, sql) => {
 			const socket = new FakeSocket(initAuthCreds())
-			const intake = new Intake(socket, socket, sql, () => {}, () => ({ messages: 0, rows: 0 }))
+			const intake = new Intake(socket, { creds: socket.creds, logged: socket.logged, saveCreds: () => {} }, sql, () => {}, () => ({ messages: 0, rows: 0 }))
 			const { HistorySyncType } = proto.Message
 			const notification = (syncType: proto.Message.HistorySyncType, fromMe = true) => ({ key: { id: `N${syncType}`, fromMe }, message: { protocolMessage: { historySyncNotification: { syncType } } } })
 			const recentStatus = (status: 'complete' | 'paused') => socket.ev.emit('messaging-history.status', { syncType: proto.HistorySync.HistorySyncType.RECENT, status, explicit: status === 'complete' })

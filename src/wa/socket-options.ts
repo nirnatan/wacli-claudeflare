@@ -1,5 +1,5 @@
 import { fetchLatestWaWebVersion, makeWASocket, proto } from 'baileys'
-import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAVersion } from 'baileys'
+import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAPatchName, WAVersion } from 'baileys'
 import { log, loggerLine } from '../log'
 import { describeError } from './errors'
 import { installPbkdf2Shim } from './pbkdf2-shim'
@@ -48,12 +48,13 @@ type EventBus = ReturnType<typeof makeEventBuffer>
 
 export interface WaSocket { // the part of a Baileys socket the session drives, small enough for tests to fake
 	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void } & Pick<EventBus, 'emit' | 'process' | 'buffer' | 'flush' | 'isBuffering' | 'destroy'> // what the sync needs: Baileys' buffer, which hands `process` consolidated maps
-	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown; emit(event: `TAG:${string}`): boolean } // `CB:ib`: every `ib` stanza, whatever its first child, after Baileys' own handlers; `TAG:<id>`: the answer to a query
+	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown; emit(event: `TAG:${string}`): boolean; eventNames(): (string | symbol)[] } // `CB:ib`: every `ib` stanza, whatever its first child, after Baileys' own handlers; `TAG:<id>`: the answer to a query, whose wait is the only `TAG:` listener
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>
 	generateMessageTag(): string
 	query(node: BinaryNode, timeoutMs: number): Promise<BinaryNode | undefined> // undefined when Baileys' own wait for the answer timed out
+	resyncAppState(collections: readonly WAPatchName[], isInitialSync: boolean): Promise<void> // a buffered function; it resolves with a collection parked on a missing key too
 }
 
 type CreatedSocket =

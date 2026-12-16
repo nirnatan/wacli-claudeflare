@@ -3,6 +3,7 @@ import type { AuthenticationCreds, ConnectionState } from 'baileys'
 import * as v from 'valibot'
 import type { AuthStore } from './auth-store'
 import { describeError, SessionError } from './errors'
+import type { ServiceCreds } from './app-state'
 import { endSocket } from './socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from './socket-options'
 
@@ -12,15 +13,6 @@ export const SETTLE_MS = 30_000 // a connection nothing manages: the page's chec
 export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake' | 'alarm' | 'command'
 
 const FIRST_SYNC: ReadonlySet<ConnectName> = new Set(['pairing', 'pairingRestart'])
-
-/**
- * Creds as this service keeps them. A pairing writes `firstSyncRetries` (`FIRST_SYNC_RETRIES`): how many more connections may still await the
- * history and Baileys' initial app-state sync if the first sync is cut before that sync sets `accountSyncCounter`. Creds without it were paired
- * before history was on. Baileys merges every `creds.update` into this object, so the field is saved with the rest and goes with them at a logout.
- */
-export type ServiceCreds = AuthenticationCreds & { firstSyncRetries?: number }
-
-export const FIRST_SYNC_RETRIES = 3 // a try is spent by each connection that starts with the counter at 0, whether or not WhatsApp sends history on it
 
 /** How WhatsApp closed a socket. `revoked` is a logout WhatsApp forced; `restartRequired` asks for the reconnect that follows a pairing. */
 export type CloseReason = 'revoked' | 'restartRequired' | 'closed'
@@ -36,7 +28,8 @@ export interface SocketHooks {
 }
 
 export interface SocketContext {
-	creds: AuthenticationCreds
+	creds: ServiceCreds
+	saveCreds: () => void // writes `creds` as they are now, without waiting for Baileys' next `creds.update`
 	openedBy: ConnectName
 	logged: LoggerTally // what Baileys' logger wrote for this socket
 }
@@ -157,24 +150,9 @@ export class Connection<H extends SocketHooks> {
 		this.#finish(this.#current, failure.code === 'timeout' ? 'timeout' : 'failed', failure.message)
 	}
 
-	/**
-	 * At counter 0 Baileys awaits history, and the first chunk starts its initial app-state sync, `resyncAppState(ALL_WA_PATCH_NAMES, true)`
-	 * (`Socket/chats.js` about 975-1004). That is the retry a cut first sync needs, so it is left at 0 while the pairing's tries last. An account
-	 * paired before history was on, or out of tries, takes the reconnection path instead: the next `creds.update` saves the counter, as Baileys would after a first sync.
-	 */
-	#retryOrSkipFirstSync(creds: ServiceCreds): void {
-		const left = creds.firstSyncRetries ?? 0
-		if (left === 0) {
-			creds.accountSyncCounter = 1
-			return
-		}
-		creds.firstSyncRetries = left - 1
-		this.#auth.saveCreds(creds) // now: a run that ends before any `creds.update` still spends its try
-	}
-
 	#ensure(creds: ServiceCreds, openedBy: ConnectName): Attempt<H> {
 		if (this.#current) return this.#current
-		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) this.#retryOrSkipFirstSync(creds)
+		if (!FIRST_SYNC.has(openedBy) && !creds.accountSyncCounter) creds.accountSyncCounter = 1 // Baileys' reconnection path, saved with the next `creds.update`: at 0 it buffers 20 s for history that only a first connection gets (`Socket/chats.js` about 1086-1110), and an app-state sync still owed is the run's own call
 		const attempt: Attempt<H> = { controller: new AbortController(), openedBy, startedAt: Date.now(), built: Promise.withResolvers(), opened: Promise.withResolvers(), managed: false, ended: false }
 		attempt.built.promise.catch(() => {}) // a caller that waits for the open learns of a failed build from `opened`
 		this.#current = attempt
@@ -201,7 +179,7 @@ export class Connection<H extends SocketHooks> {
 		const { socket, logged } = created
 		attempt.socket = socket
 		try {
-			attempt.intake = this.#attach(socket, { creds, openedBy: attempt.openedBy, logged }) // before anything else can happen to the socket: a connection that receives must store
+			attempt.intake = this.#attach(socket, { creds, saveCreds: () => this.#auth.saveCreds(creds), openedBy: attempt.openedBy, logged }) // before anything else can happen to the socket: a connection that receives must store
 		} catch (err) {
 			this.#finish(attempt, 'failed', `could not attach to the socket: ${describeError(err)}`)
 			throw err

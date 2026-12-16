@@ -1,7 +1,8 @@
 import { DisconnectReason } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { countUndecrypted } from '../src/wa/intake'
-import type { SocketHooks } from '../src/wa/connection'
+import type { AuthStore } from '../src/wa/auth-store'
+import type { SocketContext, SocketHooks } from '../src/wa/connection'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS, Session } from '../src/wa/session'
 import type { SessionReport } from '../src/wa/session'
@@ -20,23 +21,27 @@ afterEach(() => {
 const hooks = () => ({ open: vi.fn(), flag: vi.fn(), beforeEnd: vi.fn() }) satisfies SocketHooks
 type Hooks = ReturnType<typeof hooks>
 
-const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn> }) => Promise<T>) =>
+const withPaired = <T>(attach: () => Hooks, body: (s: { session: Session<Hooks>; wa: FakeWhatsApp; reports: SessionReport[]; attach: ReturnType<typeof vi.fn>; auth: AuthStore }) => Promise<T>) =>
 	withStore((auth) => {
 		auth.saveCreds(linkedCreds())
 		auth.saveState({ kind: 'paired', jid: JID, pairedAt: 1 })
 		const wa = new FakeWhatsApp()
 		const reports: SessionReport[] = []
 		const attached = vi.fn(attach)
-		return body({ session: new Session(auth, wa.createSocket, (report) => reports.push(report), attached), wa, reports, attach: attached })
+		return body({ session: new Session(auth, wa.createSocket, (report) => reports.push(report), attached), wa, reports, attach: attached, auth })
 	})
 
 describe('the hooks of a connection', () => {
 	it('attaches once per socket, with the socket, the creds and its logger\'s tally, before anything else can touch it, and resolves the run to what it attached', () =>
-		withPaired(hooks, async ({ session, wa, attach }) => {
+		withPaired(hooks, async ({ session, wa, attach, auth }) => {
 			const opened = session.openForRun('alarm')
 			await flush()
 			expect(attach).toHaveBeenCalledTimes(1)
-			expect(attach).toHaveBeenCalledWith(wa.last, { creds: expect.objectContaining({ me: { id: JID } }), openedBy: 'alarm', logged: wa.last.logged })
+			expect(attach).toHaveBeenCalledWith(wa.last, { creds: expect.objectContaining({ me: { id: JID } }), saveCreds: expect.any(Function), openedBy: 'alarm', logged: wa.last.logged })
+			const [, context] = attach.mock.calls[0] as [unknown, SocketContext]
+			context.creds.appStateOwed = 2
+			context.saveCreds()
+			expect(auth.loadCreds()).toMatchObject({ me: { id: JID }, appStateOwed: 2 }) // the socket's own creds object, written now
 			wa.last.open()
 			expect(await opened).toBe(attach.mock.results[0]?.value)
 		}))

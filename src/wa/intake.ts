@@ -1,4 +1,4 @@
-import { DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, getHistoryMsg, proto } from 'baileys'
+import { ALL_WA_PATCH_NAMES, DisconnectReason, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, getHistoryMsg, proto } from 'baileys'
 import type { BaileysEventMap, BinaryNode, MessageUpsertType } from 'baileys'
 import { extractGroupMetadata } from 'baileys/lib/Socket/groups.js' // not re-exported at the top level
 import * as v from 'valibot'
@@ -6,6 +6,8 @@ import type { Sql } from '../db/sql'
 import { ingest } from '../ingest/ingest'
 import { addIngest, emptyResult } from '../ingest/types'
 import type { IngestEvents, IngestResult } from '../ingest/types'
+import type { ServiceCreds } from './app-state'
+import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
 import type { SocketContext, SocketHooks } from './connection'
 import { shouldSyncHistory } from './socket-options'
@@ -110,6 +112,11 @@ export interface HistoryReport {
 	pendingMs: number | null // the notification whose set had not come when the run stopped: the run held for it, up to `historyHoldMs`
 }
 
+/** The initial app-state sync a socket's creds owe: the runs that may still call it. */
+export interface AppStateDebt {
+	triesLeft: number
+}
+
 /** What ingest may still write of a history set, given how many history messages this socket has stored: the cap, and the share of the day's rows history may use. */
 export type HistoryAllowance = (stored: number) => { messages: number; rows: number }
 
@@ -167,18 +174,23 @@ export class Intake implements SocketHooks {
 	readonly #mapEvents: Partial<Record<MapEventName, number>> = {}
 	readonly #upserts: Partial<Record<MessageUpsertType | 'other', number>> = {}
 	readonly #ib: Partial<Record<IbTag, IbRecord>> = {}
-	#query: string | undefined // the id of the group query in flight
 	#chunks = 0
 	#sets = 0
-	readonly #awaitsCounter: boolean // the socket started with `accountSyncCounter` 0, so Baileys' first history chunk starts its initial app-state sync
+	readonly appStateDebt: AppStateDebt | null // what the creds owed of the initial app-state sync when this socket was built
+	readonly #creds: ServiceCreds
+	readonly #saveCreds: () => void
+	readonly #sql: Sql
 	#ownRecent = false // a RECENT notification of our own has been emitted
 	#lastUpsertRecent = false // the last `messages.upsert` emitted carried one
 
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
-	constructor(socket: WaSocket, { creds, logged }: Pick<SocketContext, 'creds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
+	constructor(socket: WaSocket, { creds, saveCreds, logged }: Pick<SocketContext, 'creds' | 'saveCreds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
 		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
 		this.#socket = socket
-		this.#awaitsCounter = !creds.accountSyncCounter // read before Baileys can set it
+		this.appStateDebt = creds.appStateOwed === undefined ? null : { triesLeft: creds.appStateOwed }
+		this.#creds = creds
+		this.#saveCreds = saveCreds
+		this.#sql = sql
 		this.#onChange = onChange
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
@@ -200,7 +212,7 @@ export class Intake implements SocketHooks {
 				this.beforeEnd()
 			} catch {} // a throw here would reject `end()` before the buffer is destroyed
 			destroy()
-			if (this.#query !== undefined) socket.ws.emit(`TAG:${this.#query}`) // Baileys' `end()` leaves a query in flight waiting, with its timer; an empty answer ends both
+			for (const tag of socket.ws.eventNames().map(String)) if (tag.startsWith('TAG:')) socket.ws.emit(tag as `TAG:${string}`) // Baileys' `end()` removes the close listeners first, so every query in flight (the group query, an app-state sync) would wait out its timer, up to 60 s; an empty answer ends each
 		}
 	}
 
@@ -226,9 +238,31 @@ export class Intake implements SocketHooks {
 		return this.recentEndAt !== null && this.counterAt !== null
 	}
 
-	/** Baileys' initial app-state sync is under way: a chunk came on a socket that started with no counter, and the counter it sets has not come. A retried first sync waits for it. */
-	get appStateSyncing(): boolean {
-		return this.#awaitsCounter && this.#chunks > 0 && this.counterAt === null
+	/** The phone has shared the key app-state patches are encrypted with (`Utils/process-message.js` about 285-292). Without it every collection is parked. */
+	get appStateKeys(): boolean {
+		return Boolean(this.#creds.myAppStateKeyId)
+	}
+
+	/**
+	 * Baileys' initial app-state sync, the call its `Syncing` state makes after a first history chunk (`Socket/chats.js` about 993-1004), made
+	 * directly: that state is entered only from the flag with the counter at 0, so a cut first sync never gets it back. Spends a try, saved before the
+	 * call so a run cut by a deploy still spends it. It sends `w:sync:app:state` queries that carry collection names and versions and no patch.
+	 */
+	resyncAppState(debt: AppStateDebt): Promise<void> {
+		debt.triesLeft--
+		this.#creds.appStateOwed = debt.triesLeft
+		this.#saveCreds()
+		return this.#socket.resyncAppState(ALL_WA_PATCH_NAMES, true)
+	}
+
+	/** Called at the end of a run that started owing the sync: clears the debt once the store holds every collection, or when the tries are spent. */
+	settleAppState(debt: AppStateDebt): boolean {
+		const synced = storedAppStateComplete(this.#sql)
+		if (synced || debt.triesLeft === 0) {
+			delete this.#creds.appStateOwed
+			this.#saveCreds()
+		}
+		return synced
 	}
 
 	open(): void {
@@ -242,14 +276,12 @@ export class Intake implements SocketHooks {
 	 */
 	async fetchGroups(timeoutMs: number): Promise<number | null> {
 		const id = this.#socket.generateMessageTag()
-		this.#query = id
 		let answer: BinaryNode | undefined
 		try {
 			answer = await this.#socket.query(participatingQuery(id), timeoutMs)
 		} catch (err) {
 			if (!timedOut(err)) throw err
 		} finally {
-			this.#query = undefined
 			if (answer === undefined) this.#socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
 		}
 		if (answer === undefined) return null

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
-import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, WAMessage } from 'baileys'
+import { ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, proto } from 'baileys'
+import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, Contact, GroupMetadata, LIDMapping, SignalKeyStore, WAMessage, WAPatchName } from 'baileys'
 import { describeError } from '../src/wa/errors'
 import { shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
@@ -38,8 +38,14 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * of a real answer, and how long it takes.
  *
  * History follows `Socket/chats.js` about 917-1115 (`SyncState`): a first connection, the flag with `accountSyncCounter` 0, buffers and waits 20 s
- * for a history notification; the first chunk moves it to `Syncing` and starts a full app-state resync (`fullResyncs`), and once `appStateGate` opens,
- * to `Online`, with a flush and the `creds.update` that sets the counter. A connection with a counter goes `Online` at once. Chunks are handled one at
+ * for a history notification; the first chunk moves it to `Syncing` and starts a full app-state resync (`fullResyncs`), and once it returns, to
+ * `Online`, with a flush and the `creds.update` that sets the counter. A connection with a counter goes `Online` at once. The state moves only from the
+ * flag: a chunk handled before it changes nothing, and starts no resync.
+ *
+ * `resyncAppState` follows `Socket/chats.js` about 410-528: a buffered function that asks with a `w:sync:app:state` query on Baileys' default 60 s
+ * wait (answered once `appStateGate` opens), and, when the phone has shared its app-state key (`myAppStateKeyId`), stores a synced version of each
+ * collection in the key store, except those in `parked`, and emits `appStateEvents`; without the key it parks every collection, stores nothing and still
+ * resolves. Chunks are handled one at
  * a time, as `handleMessage` holds `messageMutex` (`Socket/messages-recv.js` about 1293-1432), each as `upsertMessage` handles it: the notification in
  * `messages.upsert`, then `messaging-history.status`, then the set once its `download` resolves. `end()` clears both of Baileys' history timers.
  *
@@ -58,8 +64,11 @@ export class FakeSocket implements WaSocket {
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
 	closeWs: () => Promise<void> = async () => {} // the WebSocket close that `end()` awaits: a test runs Baileys' work still in flight here
-	appStateGate: Promise<void> = Promise.resolve() // the app-state sync a first chunk starts: a test holds it to play a slow one
-	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls: only a connection that awaited its first history makes one
+	appStateGate: Promise<void> = Promise.resolve() // WhatsApp's answer to an app-state sync: a test holds it to play a slow one
+	appStateEvents: Partial<BaileysEventMap> = {} // what the mutations of a synced app state emit, as `processSyncAction` would
+	parked: readonly WAPatchName[] = [] // collections whose patches name a key the phone has not shared: Baileys parks them after `MAX_SYNC_ATTEMPTS` and stores nothing for them
+	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls, Baileys' own after a first history chunk or the service's
+	readonly #keys: SignalKeyStore
 	#handling: Promise<void> = Promise.resolve() // `messageMutex`
 	#chunks = 0
 	#closed = false
@@ -68,8 +77,9 @@ export class FakeSocket implements WaSocket {
 	#paused: ReturnType<typeof setTimeout> | undefined
 	#done = { bootstrap: false, recent: false }
 
-	constructor(creds: AuthenticationCreds) {
+	constructor(creds: AuthenticationCreds, keys: SignalKeyStore = { get: async () => ({}), set: async () => {} }) {
 		this.creds = creds
+		this.#keys = keys
 		this.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => Object.assign(creds, update)) // registered inside makeWASocket, before any caller
 		this.ev.on('connection.update', ({ receivedPendingNotifications }) => {
 			if (!receivedPendingNotifications || this.#sync !== 'connecting') return
@@ -156,6 +166,26 @@ export class FakeSocket implements WaSocket {
 			answer.then(resolve, reject)
 			this.sendNode(node).catch(reject)
 		})
+	}
+
+	/** Baileys' `resyncAppState`, as the class comment says. A query answered empty, as a socket's end answers it, finds no collection, and the next query fails on the closed socket. */
+	resyncAppState(collections: readonly WAPatchName[], isInitialSync: boolean): Promise<void> {
+		return this.ev.createBufferedFunction(async () => {
+			this.calls.push('appState')
+			if (isInitialSync && collections.length === ALL_WA_PATCH_NAMES.length) this.fullResyncs++
+			const id = this.generateMessageTag()
+			const asked = this.query({ tag: 'iq', attrs: { id, to: 's.whatsapp.net', xmlns: 'w:sync:app:state', type: 'set' }, content: [{ tag: 'sync', attrs: {}, content: collections.map((name) => ({ tag: 'collection', attrs: { name, version: '0', return_snapshot: 'true' } })) }] })
+			void this.appStateGate.then(() => this.ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { id, type: 'result' } }))
+			if ((await asked) === undefined) throw boom(DisconnectReason.connectionClosed, 'Connection Closed')
+			if (!this.creds.myAppStateKeyId) return // every collection parked on the missing key
+			await this.#keys.set({ 'app-state-sync-version': Object.fromEntries(collections.filter((name) => !this.parked.includes(name)).map((name) => [name, { version: 1, hash: Buffer.alloc(128), indexValueMap: {} }])) })
+			for (const [event, data] of Object.entries(this.appStateEvents)) this.ev.emit(event as keyof BaileysEventMap, data)
+		})()
+	}
+
+	/** The phone shares its app-state key, which `processMessage` stores and announces (`Utils/process-message.js` about 285-292). */
+	shareAppStateKey(): void {
+		this.ev.emit('creds.update', { myAppStateKeyId: 'AAAAAA==' })
 	}
 
 	/** Baileys' `sendNode`, which throws `Connection Closed` when the WebSocket is not open. */
@@ -274,8 +304,7 @@ export class FakeSocket implements WaSocket {
 			}
 			const appStateSync = async () => {
 				if (this.#sync !== 'syncing') return
-				this.fullResyncs++
-				await this.appStateGate
+				await this.resyncAppState(ALL_WA_PATCH_NAMES, true)
 				this.#sync = 'online'
 				this.ev.flush()
 				this.ev.emit('creds.update', { accountSyncCounter: (this.creds.accountSyncCounter ?? 0) + 1 })
@@ -339,14 +368,14 @@ export class FakeWhatsApp {
 	readonly sockets: FakeSocket[] = []
 	fetchVersion: (signal: AbortSignal) => Promise<void> = async () => {}
 
-	readonly createSocket: CreateSocket = async ({ creds }, signal) => {
+	readonly createSocket: CreateSocket = async ({ creds, keys }, signal) => {
 		try {
 			await this.fetchVersion(signal)
 		} catch (err) {
 			return { ok: false, stage: 'version', error: describeError(err) }
 		}
 		signal.throwIfAborted()
-		const socket = new FakeSocket(creds)
+		const socket = new FakeSocket(creds, keys)
 		this.sockets.push(socket)
 		return { ok: true, socket, version: [2, 3000, 1], logged: socket.logged }
 	}

@@ -24,11 +24,11 @@ export type OpenPhase = 'draining' | 'settling'
 export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget'
 
 /**
- * Bounded work an open run waits for, whose end is neither a map nor buffering: the group query, or a history chunk between its notification and its
- * set. Held from `startedAt` for at most `boundMs`.
+ * Bounded work an open run waits for, whose end is neither a map nor buffering: the group query, the app-state sync a cut first sync still owes, or a
+ * history chunk between its notification and its set. Held from `startedAt` for at most `boundMs`.
  */
 export interface Hold {
-	readonly name: 'groups' | 'history'
+	readonly name: 'groups' | 'appState' | 'history'
 	readonly startedAt: number
 	readonly boundMs: number
 }
@@ -39,7 +39,7 @@ export interface Signals {
 	activityAt: number // the open, the last map, the last time Baileys was seen buffering, or the flag: whichever is latest
 	buffering: boolean // `ev.isBuffering()`: while Baileys buffers no map arrives, so silence is not idleness
 	holds: readonly Hold[]
-	awaitingHistory: boolean // the first sync has not yet seen RECENT's end and the account-sync counter, or a retried one Baileys' app-state sync end: until then, silence is not the end
+	awaitingHistory: boolean // the first sync has not yet seen RECENT's end and the account-sync counter: until then, silence is not the end
 	budgetSpent: boolean
 }
 

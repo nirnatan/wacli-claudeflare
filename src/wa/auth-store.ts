@@ -1,4 +1,4 @@
-import { BufferJSON, isLidUser, isPnUser, jidDecode, proto } from 'baileys'
+import { ALL_WA_PATCH_NAMES, BufferJSON, isLidUser, isPnUser, jidDecode, proto } from 'baileys'
 import type { AuthenticationCreds, SignalDataTypeMap, SignalKeyStore } from 'baileys'
 import { inList } from '../db/sql'
 import type { Sql, SqlRow } from '../db/sql'
@@ -24,6 +24,12 @@ export const storedOtherForm = (sql: Sql, jid: string): string | null => {
 	const value = text(sql.all("SELECT value FROM signal_keys WHERE type = 'lid-mapping' AND id = ?", lid ? `${user}_reverse` : user)[0], 'value')
 	const other = value === null ? null : parsedOrNull(value)
 	return typeof other === 'string' && other !== '' ? `${other}@${lid ? 's.whatsapp.net' : 'lid'}` : null
+}
+
+/** Whether Baileys' key store holds a synced state for every app-state collection, which `resyncAppState` writes as it restores each (`Socket/chats.js` about 488-497). A collection parked on a missing key, or given up, has none. */
+export const storedAppStateComplete = (sql: Sql): boolean => {
+	const list = inList('id', ALL_WA_PATCH_NAMES)
+	return sql.all(`SELECT id FROM signal_keys WHERE type = 'app-state-sync-version' AND ${list.sql}`, ...list.args).length === ALL_WA_PATCH_NAMES.length
 }
 
 /** A stored value that does not parse is no value: one bad row must not fail a lookup, or every message ingest reads it for. */
