@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events'
-import { ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, processSyncAction, proto } from 'baileys'
+import { addTransactionCapability, ALL_WA_PATCH_NAMES, assertNodeErrorFree, DisconnectReason, makeEventBuffer, processSyncAction, proto } from 'baileys'
 import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, ChatMutation, Contact, GroupMetadata, LIDMapping, SignalKeyStore, WAMessage, WAPatchName } from 'baileys'
 import { describeError } from '../src/wa/errors'
-import { shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
+import { makeSignalRepository, shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
 
 const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
@@ -50,6 +50,9 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * a time, as `handleMessage` holds `messageMutex` (`Socket/messages-recv.js` about 1293-1432), each as `upsertMessage` handles it: the notification in
  * `messages.upsert`, then `messaging-history.status`, then the set once its `download` resolves. `end()` clears both of Baileys' history timers.
  *
+ * Each `lid-mapping.update` is stored as Baileys' own listener stores it (`Socket/chats.js` about 1129-1136), through the signal repository the service
+ * gives Baileys (`makeSignalRepository`) over the account's key store: two rows a new mapping, written after the map that carried the event.
+ *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
  * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
@@ -70,6 +73,7 @@ export class FakeSocket implements WaSocket {
 	parked: readonly WAPatchName[] = [] // collections whose patches name a key the phone has not shared: Baileys parks them after `MAX_SYNC_ATTEMPTS` and stores nothing for them
 	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls, Baileys' own after a first history chunk or the service's
 	readonly #keys: SignalKeyStore
+	readonly #signal: ReturnType<typeof makeSignalRepository>
 	#handling: Promise<void> = Promise.resolve() // `messageMutex`
 	#chunks = 0
 	#closed = false
@@ -81,6 +85,8 @@ export class FakeSocket implements WaSocket {
 	constructor(creds: AuthenticationCreds, keys: SignalKeyStore = { get: async () => ({}), set: async () => {} }) {
 		this.creds = creds
 		this.#keys = keys
+		this.#signal = makeSignalRepository({ creds, keys: addTransactionCapability(keys, this.logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }) }, this.logger) // the repository the service gives Baileys
+		this.ev.on('lid-mapping.update', ({ lid, pn }) => void this.#signal.lidMapping.storeLIDPNMappings([{ lid, pn }]).catch((error: unknown) => this.logger.warn({ lid, pn, error }, 'Failed to store LID-PN mapping'))) // `Socket/chats.js` about 1129-1136: each mapping event is stored on its own
 		this.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => Object.assign(creds, update)) // registered inside makeWASocket, before any caller
 		this.ev.on('connection.update', ({ receivedPendingNotifications }) => {
 			if (!receivedPendingNotifications || this.#sync !== 'connecting') return
@@ -120,6 +126,7 @@ export class FakeSocket implements WaSocket {
 		this.calls.push('end')
 		clearTimeout(this.#awaiting) // Baileys' socket end handler (`Socket/chats.js` about 1137-1141)
 		clearTimeout(this.#paused) // and its `connection.update` close (about 1056-1059)
+		this.#signal.close?.() // `Socket/socket.js` about 484
 		this.ws.removeAllListeners('close') // so a query in flight is not rejected by the close that follows
 		void this.#teardown(error)
 	}
