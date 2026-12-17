@@ -8,7 +8,6 @@ import { storedOtherForm } from './auth-store'
 type Conditional = NonNullable<ChatUpdate['conditional']>
 
 interface Held {
-	jid: string // the chat's JID as it came, normalized
 	update: ChatUpdate // the update without its conditional
 	holds: Conditional // Baileys' own test, which reads the chat's last message time against the mutation's message range
 }
@@ -45,6 +44,16 @@ const formsOf = (sql: Sql, id: ChatUpdate['id']): string[] => {
 /** The stored chat of either form of this JID, as ingest finds it. */
 const storedChat = (sql: Sql, id: ChatUpdate['id']): ChatRow | null => findChat(sql, formsOf(sql, id))?.row ?? null
 
+const newestChat = (sql: Sql): number => sql.all<{ newest: number }>('SELECT coalesce(max(id), 0) AS newest FROM chats').reduce((_, { newest }) => newest, 0)
+
+/** Every form of the chats created after `after`, the other one through the mapping stored now: the chats a held update can have found since the last look. */
+const chatsAfter = (sql: Sql, after: number): Set<string> =>
+	new Set(
+		sql
+			.all<{ jid: string; alt: string | null }>('SELECT jid, alt_jid AS alt FROM chats WHERE id > ?', after)
+			.flatMap(({ jid, alt }) => [jid, alt, storedOtherForm(sql, jid)].filter((form): form is string => form !== null)),
+	)
+
 /**
  * App state's chat updates (archive, pin, mute, marked unread), judged against the store instead of Baileys' buffer. With `isInitialSync` true, the
  * first sync's and the service's own call, `processSyncAction` gives each a `conditional` that looks for the chat in the buffer, and the buffer holds an
@@ -52,26 +61,28 @@ const storedChat = (sql: Sql, id: ChatUpdate['id']): ChatRow | null => findChat(
  * chats to the store, and an update emitted while nothing buffers goes on with its test unread. So each is taken out of the emit: one whose chat is
  * stored is judged by its own test against the stored chat, then passed on plain or dropped; one whose chat is not stored is held. Any later update
  * for a chat with updates held, plain or not, is held behind them, so a live change is never overwritten by an older one. `settle`, after every map
- * ingest wrote, judges the held updates whose chat is now stored and hands what passes to `write`, which writes it at once; `release`, at the socket's
- * end, writes the rest too, for ingest to count in `unknownChats`. With nothing held, neither reads anything.
+ * ingest wrote, looks only at the chats created since its last look and judges the held updates whose chat is among them, handing what passes to
+ * `write`, which writes it at once; `release`, at the socket's end, judges every update still held and writes the rest too, for ingest to count in
+ * `unknownChats`. A held update found only through a mapping or an `alt_jid` learned after it was held waits for `release`. With nothing held, neither
+ * reads anything. Judging every held update after every map read 4 rows each a map: 17.9 million rows for one first sync (`test/sync-reads.test.ts`).
  */
 export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql, write: (updates: ChatUpdate[]) => void): ChatState => {
-	let held: Held[] = []
+	const held = new Map<string, Held[]>() // by the JID each came under, in arrival order within it: only the order within a chat matters
+	let looked = 0 // the newest chat when the first update was held: only a chat created after it can bring a held update's chat
 	const emit = ev.emit.bind(ev)
 	const passes = ({ update, holds }: Pick<Held, 'update' | 'holds'>, row: ChatRow): ChatUpdate[] => (holds(holding(update.id, row)) ? [update] : [])
-	const waiting = (id: ChatUpdate['id']): boolean => {
-		const forms = formsOf(sql, id)
-		return held.some((each) => forms.includes(each.jid))
-	}
+	const waiting = (id: ChatUpdate['id']): boolean => formsOf(sql, id).some((form) => held.has(form))
 	const hold = (update: ChatUpdate, holds: Conditional): ChatUpdate[] => {
-		held.push({ jid: jidNormalizedUser(update.id ?? undefined), update, holds })
+		const jid = jidNormalizedUser(update.id ?? undefined)
+		if (held.size === 0) looked = newestChat(sql)
+		held.set(jid, [...(held.get(jid) ?? []), { update, holds }])
 		return []
 	}
 	const take = (updates: ChatUpdate[]): ChatUpdate[] =>
 		updates.flatMap((each) => {
 			const { conditional, ...update } = each
 			try {
-				if (held.length > 0 && waiting(update.id)) return hold(update, conditional ?? always)
+				if (held.size > 0 && waiting(update.id)) return hold(update, conditional ?? always)
 				if (!conditional) return [each]
 				const row = storedChat(sql, update.id)
 				return row === null ? hold(update, conditional) : passes({ update, holds: conditional }, row)
@@ -79,28 +90,31 @@ export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql, 
 				return [each] // what cannot be judged goes on as Baileys hands it when nothing buffers
 			}
 		})
-	const judgeHeld = (atEnd: boolean): void => {
-		const still: Held[] = []
-		const ready = held.flatMap((each) => {
+	/** Judges and lets go the held updates of these chats, in order: those of a chat still not stored go on as they are, for ingest to count. */
+	const judge = (chats: [string, Held[]][]): void => {
+		const ready = chats.flatMap(([jid, each]) => {
+			held.delete(jid)
 			try {
-				const row = storedChat(sql, each.update.id)
-				if (row !== null) return passes(each, row)
-				if (atEnd) return [each.update]
-				still.push(each)
-				return []
+				const row = storedChat(sql, jid)
+				return each.flatMap((one) => (row === null ? [one.update] : passes(one, row)))
 			} catch {
-				return [each.update]
+				return each.map((one) => one.update)
 			}
 		})
-		held = still
 		if (ready.length > 0) write(ready)
 	}
-	ev.emit = <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): boolean =>
-		event === 'chats.update' && (held.length > 0 || (data as ChatUpdate[]).some((each) => each.conditional)) ? emit('chats.update', take(data as ChatUpdate[])) : emit(event, data)
+	ev.emit = <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): boolean => {
+		if (event !== 'chats.update' || (held.size === 0 && !(data as ChatUpdate[]).some((each) => each.conditional))) return emit(event, data)
+		const left = take(data as ChatUpdate[])
+		return left.length > 0 ? emit('chats.update', left) : false // an empty update would still reach ev.process as a map of its own, one per mutation
+	}
 	return {
 		settle: () => {
-			if (held.length > 0) judgeHeld(false)
+			if (held.size === 0) return
+			const jids = chatsAfter(sql, looked)
+			looked = newestChat(sql)
+			if (jids.size > 0) judge([...held].filter(([jid]) => jids.has(jid))) // each is stored: it is among them, by either form
 		},
-		release: () => judgeHeld(true),
+		release: () => judge([...held]),
 	}
 }

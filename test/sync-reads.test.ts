@@ -1,11 +1,10 @@
 import { DisconnectReason, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sql } from '../src/db/sql'
-import { realConsole } from '../src/log'
 import { GroupFetchStore } from '../src/wa/group-fetch'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { archive, chat, markedUnread, message, mute } from './fixtures/events'
-import { ANSWERED, flush, JID } from './helpers'
+import { ANSWERED, captureLogs, flush, JID } from './helpers'
 import { inAccount, ran, settle } from './sync-helpers'
 import type { Harness } from './sync-helpers'
 
@@ -17,6 +16,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers()
+	vi.restoreAllMocks()
 })
 
 async function pair(h: Harness): Promise<void> {
@@ -38,36 +38,56 @@ const CHATS = Array.from({ length: 1_000 }, (_v, i) => `1555${String(1_000_000 +
 const BROUGHT = 400 // chats the history brings; app state names all 1,000
 const CHUNKS = 20
 
+/** A first sync of 20 history chunks bringing 400 chats and 2,400 messages, with 3,000 app-state updates of which 1,800 name a chat no chunk brings. */
+async function firstSync(h: Harness) {
+	await pair(h)
+	const socket = h.wa.last
+	const joined = h.account.sync.run('command')
+	socket.shareAppStateKey()
+	socket.appStateMutations = CHATS.flatMap((jid) => [archive(jid), mute(jid), markedUnread(jid)])
+	socket.queueSent()
+	await settle(100)
+	const before = h.account.sql.counts.read
+	const perChunk = BROUGHT / CHUNKS
+	for (let c = 0; c < CHUNKS && !socket.closed; c++) {
+		const chats = CHATS.slice(c * perChunk, (c + 1) * perChunk)
+		void socket.history(c === CHUNKS - 1 ? RECENT : INITIAL_BOOTSTRAP, {
+			chats: chats.map((id) => chat({ id })),
+			messages: chats.flatMap((jid, i) => Array.from({ length: 6 }, (_v, m) => message({ id: `H${c}-${i}-${m}`, chat: jid, at: m, text: `history ${m}` }))),
+		})
+		await settle(2_000) // eight ticks: Baileys' flushes and ours make several maps a chunk
+	}
+	await settle(SYNC_TIMING.quietMs + 500)
+	return { report: await joined, reads: () => h.account.sql.counts.read - before, socket }
+}
+
 describe('what a first sync reads', () => {
 	it('reads a small multiple of what it stores, however many app-state updates wait for a chat no chunk brings', () =>
 		inAccount(
 			'reads-first-sync',
 			async (h) => {
-				await pair(h)
-				const socket = h.wa.last
-				const joined = h.account.sync.run('command')
-				socket.shareAppStateKey()
-				socket.appStateMutations = CHATS.flatMap((jid) => [archive(jid), mute(jid), markedUnread(jid)])
-				socket.queueSent()
-				await settle(100)
-				const before = h.account.sql.counts.read
-				const perChunk = BROUGHT / CHUNKS
-				for (let c = 0; c < CHUNKS; c++) {
-					const chats = CHATS.slice(c * perChunk, (c + 1) * perChunk)
-					const last = c === CHUNKS - 1
-					void socket.history(last ? RECENT : INITIAL_BOOTSTRAP, {
-						chats: chats.map((id) => chat({ id })),
-						messages: chats.flatMap((jid, i) => Array.from({ length: 6 }, (_v, m) => message({ id: `H${c}-${i}-${m}`, chat: jid, at: m, text: `history ${m}` }))),
-					})
-					await settle(2_000) // eight ticks: Baileys' flushes and ours make several maps a chunk
-				}
-				await settle(SYNC_TIMING.quietMs + 500)
-				const result = ran(await joined)
-				const reads = h.account.sql.counts.read - before
-				expect({ reads, maps: result.drain?.maps, stored: result.counters.historyStored, unknown: result.counters.unknownChats }).toEqual({})
-				expect(result).toMatchObject({ outcome: 'ok', counters: { failures: 0 } })
+				const { report, reads } = await firstSync(h)
+				expect(ran(report)).toMatchObject({ outcome: 'ok', counters: { historyStored: 2_400, unknownChats: 1_800, failures: 0 } })
+				expect(reads()).toBe(48_768) // about 9 a message, update and chat; judging every held update after every map read 17,911,808
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,
-		), 120_000)
+		))
+
+	it('stops a run whose reads pass its bound, after writing what it holds, and backs the next run off', () =>
+		inAccount(
+			'reads-bound',
+			async (h) => {
+				const logs = captureLogs()
+				h.account.sync.readsLimit = 10_000
+				const { report, reads, socket } = await firstSync(h)
+				expect(report).toMatchObject({ ok: false, failure: { code: 'internal', message: 'the run read more rows than a run may, and stopped to keep the day\'s read allowance' } })
+				expect(reads()).toBeLessThan(30_000) // stopped at the look after it passed the bound, well before the 48,768 of the whole sync
+				expect(socket.closed).toBe(true)
+				expect(h.state()).toMatchObject({ lastOutcome: 'failed', consecutiveFailures: 1, lastError: { code: 'internal' } })
+				expect(logs.find((line) => line.kind === 'sync')).toMatchObject({ run: 'failed', error: { code: 'internal' } })
+				expect(vi.getTimerCount()).toBe(0)
+			},
+			noGroupQuery,
+		))
 })

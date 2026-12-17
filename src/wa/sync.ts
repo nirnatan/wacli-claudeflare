@@ -105,6 +105,7 @@ interface Active {
 	readonly startedAt: number
 	readonly lateMs: number | undefined // how long after `next_sync_at` the alarm that started it fired
 	readonly rowsAtStart: number
+	readonly readsAtStart: number
 	readonly before: SyncState // the state when it started, which a failed record of its end is recorded against
 	readonly result: PromiseWithResolvers<RunReport>
 	stage: Stage
@@ -120,6 +121,9 @@ const NOT_PAIRED = {
 } as const
 
 export const HISTORY_MESSAGE_LIMIT = 2_500 // history messages stored per connection (about 17,500 budget rows at 7 a message): a guess, PLAN.md "History on first pairing"
+
+/** Rows a run may read before it stops itself: a tenth of the 5,000,000 a day the Free plan gives every account together, which a first sync once spent alone and closed the service until 00:00 UTC. A first sync reads about 50,000 (`test/sync-reads.test.ts`). */
+export const RUN_READS_LIMIT = 500_000
 
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
@@ -163,6 +167,7 @@ function failureOf(end: Exclude<RunEnd, { kind: 'stopped' }>, now: number): Sync
 export class SyncRunner implements SyncPort {
 	timing: SyncTiming = SYNC_TIMING // tests shorten it
 	historyMessageLimit = HISTORY_MESSAGE_LIMIT // so do tests
+	readsLimit = RUN_READS_LIMIT // and this
 	readonly #deps: SyncDeps
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
@@ -212,6 +217,7 @@ export class SyncRunner implements SyncPort {
 			startedAt: now,
 			lateMs: trigger === 'alarm' && due !== null ? Math.max(0, now - due) : undefined,
 			rowsAtStart: this.#meter.written,
+			readsAtStart: this.#deps.sql.counts.read,
 			before: this.#state,
 			result: Promise.withResolvers(),
 			stage: { phase: 'connecting' },
@@ -379,6 +385,11 @@ export class SyncRunner implements SyncPort {
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
+		const reads = this.#deps.sql.counts.read - run.readsAtStart
+		if (reads >= this.readsLimit) {
+			void this.#done(run, { kind: 'failed', code: 'internal', message: 'the run read more rows than a run may, and stopped to keep the day\'s read allowance' }) // a failure, so the next runs back off
+			return
+		}
 		const timing = this.#timingOf(run)
 		const chunk = intake.historyPendingAt
 		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
