@@ -49,6 +49,14 @@ export const withEnv = (extra: Record<string, unknown>): Env => ({ ...env, ...ex
 /** The deploy once AGENT_TOKEN is set: the agent's own key is the bearer. */
 export const SPLIT_ENV = withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN })
 
+export const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
+export const SHORT = 'agent-key-too-short'
+
+/** The other two auth modes: AGENT_TOKEN unset, equal to API_TOKEN, and shorter than 32 characters. */
+export const SHARED = withEnv({ AGENT_TOKEN: undefined })
+export const SAME = withEnv({ AGENT_TOKEN: API })
+export const TOO_SHORT = withEnv({ AGENT_TOKEN: SHORT })
+
 /** The one way to call the API as the agent: its own key, in the deploy that has one. */
 export const asAgent = (path: string, init: Omit<ApiInit, 'token' | 'env'> = {}): Promise<Response> => api(path, { ...init, token: AGENT_TEST_TOKEN, env: SPLIT_ENV })
 

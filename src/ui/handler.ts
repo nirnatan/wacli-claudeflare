@@ -1,4 +1,5 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
+import { forgetStoredKey, KEY_CACHE_MS } from '../api-key'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput } from '../commands/registry'
 import { runCommand } from '../commands/run'
@@ -11,11 +12,11 @@ import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
 import type { Markup } from './html'
-import { accountPath } from './paths'
+import { accountPath, keyPath } from './paths'
 import type { AccountAction } from './paths'
 import { passedAccess } from './access'
 import { clearedSession, hasSession, issueSession } from './session-cookie'
-import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, noticePage, signInPage } from './views'
+import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, newKeyPage, noticePage, signInPage } from './views'
 import type { Via } from './views'
 
 const SECURITY_HEADERS = {
@@ -30,7 +31,8 @@ interface Context {
 	readonly mode: ServiceModeSetting
 	readonly auth: AuthSetting
 	readonly via: Via // how the pages sign in on this deploy
-	readonly account: string // the validated name from the path; empty on routes without one
+	readonly account: string // the validated name from the path, or the default account on routes without one (the key's)
+	readonly origin: string
 	readonly form: URLSearchParams
 	readonly query: URLSearchParams
 	readonly signedIn: boolean
@@ -81,6 +83,21 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 	if (!status.ok) return commandFailed(context, status)
 	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
+
+const CONFIRM_NEEDED = 'Tick the box to confirm that the current key stops working.'
+const KEY_EXISTS = 'A key already exists. Tick the box to replace it.' // a stale Generate tab, or a resubmitted one
+
+const keyFailed = (context: Context, failure: CommandFailure): Response => commandFailed(context, failure.code === 'conflict' ? { ...failure, error: KEY_EXISTS } : failure)
+
+function keyIssued({ origin, auth, via }: Context, { key, send }: CommandOutput<'key.rotate'>): Response {
+	forgetStoredKey() // this isolate refuses the old key at once; others within the cache's 30 seconds
+	return reply(200, newKeyPage(key, send, origin, auth, via)) // the key is in this response and nowhere else
+}
+
+const revokeKey = onCommand('key.revoke', () => ({}), ({ via }) => {
+	forgetStoredKey()
+	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${KEY_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
+})
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
 
@@ -145,6 +162,18 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
+		pattern: new RegExp(`^${keyPath('rotate')}$`),
+		access: 'session',
+		handle: onCommand('key.rotate', (form) => ({ send: form.has('send'), replace: form.has('confirm') }), keyIssued, keyFailed),
+	},
+	{
+		method: 'POST',
+		pattern: new RegExp(`^${keyPath('revoke')}$`),
+		access: 'session',
+		handle: (context) => (context.form.has('confirm') ? revokeKey(context) : commandFailed(context, { ok: false, code: 'params', error: CONFIRM_NEEDED })),
+	},
+	{
+		method: 'POST',
 		pattern: accountPattern('connect'),
 		access: 'session',
 		handle: onCommand('auth.status', () => ({ connect: true }), ({ account, via }, status) => reply(200, connectPage(account, status, via))),
@@ -179,10 +208,11 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	const via = pages.mode
 	const signedIn = pages.mode === 'access' ? await passedAccess(request, pages, now) : await hasSession(request, api, now)
 	if (route.access === 'session' && !signedIn) return pages.mode === 'access' ? accessRefused() : reply(401, signInPage('Sign in to continue.'))
-	const account = route.pattern.exec(url.pathname)?.[1] ?? ''
-	if (account !== '' && !ACCOUNT_NAME.test(account)) return reply(400, invalidAccountPage(account, via))
+	const named = route.pattern.exec(url.pathname)?.[1]
+	if (named !== undefined && !ACCOUNT_NAME.test(named)) return reply(400, invalidAccountPage(named, via))
+	const account = named ?? DEFAULT_ACCOUNT
 	const form = new URLSearchParams(posting ? await request.text() : '')
-	return route.handle({ env, mode: readServiceMode(env), auth, via, account, form, query: url.searchParams, signedIn, now })
+	return route.handle({ env, mode: readServiceMode(env), auth, via, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
 }
 
 /** Every /ui response passes here, so each one carries the security headers and no error escapes as a bare 500. */

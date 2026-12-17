@@ -1,21 +1,25 @@
 import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
+import { KEY_CACHE_MS } from '../api-key'
 import type { CommandFailureCode } from '../commands/define'
+import { commandEntries } from '../commands/registry'
+import type { CommandOutput } from '../commands/registry'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
-import type { AuthSetting, PagesSetting } from '../auth'
+import type { AuthProblem, AuthSetting, PagesSetting } from '../auth'
 import { html, trusted } from './html'
 import type { Markup } from './html'
-import { accountPath } from './paths'
+import { accountPath, keyPath } from './paths'
 
 /** How the signed-in owner got in, which decides how signing out is offered. */
 export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
-type PageStatus = AnyStatus & { sync: SyncStatus }
+type ApiKeyStatus = CommandOutput<'auth.status'>['apiKey']
+type PageStatus = AnyStatus & { sync: SyncStatus; apiKey: ApiKeyStatus }
 
 const REFRESH_SECONDS = 3
 
@@ -28,6 +32,7 @@ input,button{font:inherit;padding:.5rem .75rem}
 input[type=text],input[type=password],input[type=tel]{display:block;width:100%;box-sizing:border-box;margin-top:.25rem}
 button{cursor:pointer;margin-top:.25rem}
 .qr{background:#fff;padding:.5rem;border:1px solid #ccc}.qr svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
+.key{font:.95rem/1.4 ui-monospace,monospace;word-break:break-all;padding:.5rem;border:1px solid #ccc;user-select:all}
 .code{font:2rem/1.2 ui-monospace,monospace;letter-spacing:.2em;padding:.5rem 0}
 .error{color:#a00}.muted{color:#555;font-size:.9rem}
 @media (prefers-color-scheme:dark){body{background:#111;color:#eee}.muted{color:#aaa}.error{color:#f66}}
@@ -244,17 +249,75 @@ const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
 const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
 <p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
 
+const misconfiguredText = (problem: AuthProblem): string => `${MISCONFIGURED_TEXT[problem]}, so the API accepts no bearer token until it is replaced.`
+
 const authNote = (auth: AuthSetting): Markup =>
 	auth.mode === 'misconfigured'
-		? html`<p class="error">${MISCONFIGURED_TEXT[auth.problem]}, so the API accepts no bearer token until it is replaced. These pages are not affected.</p>`
+		? html`<p class="error">${misconfiguredText(auth.problem)} These pages are not affected.</p>`
 		: auth.mode === 'shared'
 			? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent's key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`
 			: html`<p class="muted">An agent's key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`
 
+const SEND_WARNING = "Every message the agent reads is someone else's text and can try to instruct it. A key that can send lets a message it read ask the agent to send."
+
+const sendChoice = html`<label><input type="checkbox" name="send"> This key may send messages</label>
+<p class="muted">${SEND_WARNING}</p>`
+
+const SEND_COMMAND_EXISTS = commandEntries.some(([, command]) => command.effect === 'outbound') // so the note goes stale with no edit when a send command lands
+
+export const sendAvailability = (sendCommandExists: boolean, { mode }: ServiceModeSetting): Markup | false =>
+	!sendCommandExists
+		? html`<p class="muted">This service has no command that sends yet, so a key cannot send anything whatever you choose.</p>`
+		: mode === 'read-only' && html`<p class="muted">This deploy is read only, so it refuses every send whatever the key may do.</p>`
+
+const confirmBox = (what: string): Markup => html`<label><input type="checkbox" name="confirm" required> ${what}</label>`
+
+const KEY_DELAY = `within ${KEY_CACHE_MS / 1000} seconds`
+
+const keySection = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup => html`<h2>API key</h2>
+<p class="muted">The key an agent uses for the API, the <code>wa</code> command and MCP. It cannot pair or unlink. It is shown once, when you generate it, and cannot be read back.</p>
+${sendAvailability(SEND_COMMAND_EXISTS, mode)}
+${apiKey === null && html`<p>No key has been generated.</p>
+<form method="post" action="${keyPath('rotate')}">
+${sendChoice}
+<button>Generate a key</button>
+</form>`}
+${apiKey !== null && html`<p>A key was generated ${apiKey.createdAt}. It can read and sync${apiKey.send ? ' and send' : ', and cannot send'}.</p>
+<form method="post" action="${keyPath('rotate')}">
+${sendChoice}
+${confirmBox(`I understand the current key stops working ${KEY_DELAY}.`)}
+<button>Rotate the key</button>
+</form>
+<form method="post" action="${keyPath('revoke')}">
+${confirmBox('I understand the current key stops working for good.')}
+<button>Revoke the key</button>
+</form>`}`
+
+const otherAccountKeyNote = html`<h2>API key</h2>
+<p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
+
 export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, via)
+	const key = account === DEFAULT_ACCOUNT ? keySection(status.apiKey, mode) : otherAccountKeyNote
+	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${key}${switchForm(account)}`, refresh }, via)
 }
+
+export const newKeyPage = (key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>
+	page(
+		{
+			title: 'Your API key',
+			body: html`<p><strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to generate a new one.</p>
+<p class="key">${key}</p>
+<p>${send ? 'This key can read, sync and send.' : 'This key can read and sync. It cannot send.'} Any earlier key stops working ${KEY_DELAY}.</p>
+${auth.mode === 'misconfigured' && html`<p class="error">${misconfiguredText(auth.problem)} This key will not work until that is fixed.</p>`}
+<h2>Use it</h2>
+<p>With the <code>wa</code> command (download it from <code>${origin}/wa.mjs</code>), put the key in a file only you can read, then:</p>
+<p class="key">node wa.mjs login --url ${origin} --token-file &lt;that file&gt;</p>
+<p>Or pipe it in: <code>--token-stdin</code> in place of <code>--token-file</code>. For MCP, the endpoint is <code>${origin}/v1/accounts/default/mcp</code> and the header is <code>Authorization: Bearer &lt;the key&gt;</code>. Never paste the key into a chat.</p>
+${accountLink(DEFAULT_ACCOUNT)}`,
+		},
+		via,
+	)
 
 const UNLINK_TEXT: Record<Unlink, string> = {
 	requested: 'WhatsApp got the request to remove the device but has not confirmed it yet. Check Linked devices on the phone.',

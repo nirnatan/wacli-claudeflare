@@ -87,6 +87,8 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		'key.rotate': 'local', // changes data kept in this service only
+		'key.revoke': 'local',
 		'account.status': 'read',
 		'chats.list': 'read',
 		'chats.get': 'read',
@@ -129,7 +131,7 @@ describe('the Account object', () => {
 			const account = new Account(state, withMode('read-send'))
 			return { mode: account.mode, status: await account.execute('auth.status', {}, ALL_SCOPES) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object) } } })
+		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKey: null } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {

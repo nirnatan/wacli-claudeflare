@@ -21,7 +21,7 @@ export const errorResponse = (code: ApiErrorCode, message: string, retryAfterSec
 
 const encoder = new TextEncoder()
 
-async function digest(value: string): Promise<Uint8Array> {
+export async function digest(value: string): Promise<Uint8Array> {
 	return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
 }
 

@@ -11,13 +11,7 @@ import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
 import { AGENT_SCOPES, ALL_SCOPES, SCOPES } from '../src/scopes'
 import type { Scope } from '../src/scopes'
-import { AGENT_TEST_TOKEN, api, asAgent, asPages, captureLogs, seedPaired, SPLIT_ENV, withEnv } from './helpers'
-
-const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
-const SHORT = 'agent-key-too-short'
-const SAME = withEnv({ AGENT_TOKEN: API })
-const TOO_SHORT = withEnv({ AGENT_TOKEN: SHORT })
-const UNSET = withEnv({ AGENT_TOKEN: undefined })
+import { AGENT_TEST_TOKEN, API, api, asAgent, asPages, captureLogs, SAME, seedPaired, SHARED, SHORT, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
 
 afterEach(() => {
 	vi.restoreAllMocks()
@@ -31,6 +25,8 @@ describe('which scope each command needs', () => {
 		'account.status': 'read',
 		'auth.cancel': 'admin',
 		'auth.logout': 'admin',
+		'key.rotate': 'admin',
+		'key.revoke': 'admin',
 		'chats.list': 'read',
 		'chats.get': 'read',
 		'chats.lookup': 'read',
@@ -55,7 +51,7 @@ describe('which scope each command needs', () => {
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.rotate', 'key.revoke'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -179,10 +175,10 @@ describe('readAuth', () => {
 describe('the scopes a bearer carries', () => {
 	// (deploy, bearer) -> scopes: the whole migration rule. Titled by kind, so no test token reaches a report.
 	it.each([
-		['shared', 'the API token', UNSET, API, AGENT_SCOPES],
-		['shared', 'the agent token', UNSET, AGENT_TEST_TOKEN, []],
-		['shared', 'no token', UNSET, '', []],
-		['shared', 'a wrong token', UNSET, 'nope', []],
+		['shared', 'the API token', SHARED, API, AGENT_SCOPES],
+		['shared', 'the agent token', SHARED, AGENT_TEST_TOKEN, []],
+		['shared', 'no token', SHARED, '', []],
+		['shared', 'a wrong token', SHARED, 'nope', []],
 		['split', 'the agent token', SPLIT_ENV, AGENT_TEST_TOKEN, AGENT_SCOPES],
 		['split', 'the API token', SPLIT_ENV, API, []],
 		['split', 'no token', SPLIT_ENV, '', []],
@@ -195,19 +191,19 @@ describe('the scopes a bearer carries', () => {
 	})
 
 	it('never grants admin or send to any bearer', async () => {
-		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) for (const bearer of [API, AGENT_TEST_TOKEN, SHORT]) expect(await bearerScopes(deploy, bearer)).not.toEqual(expect.arrayContaining(['admin']))
+		for (const deploy of [SHARED, SPLIT_ENV, SAME, TOO_SHORT]) for (const bearer of [API, AGENT_TEST_TOKEN, SHORT]) expect(await bearerScopes(deploy, bearer)).not.toEqual(expect.arrayContaining(['admin']))
 		expect(AGENT_SCOPES).not.toContain('send')
 	})
 
 	it.each([
-		[UNSET, API, true],
-		[UNSET, AGENT_TEST_TOKEN, false],
+		[SHARED, API, true],
+		[SHARED, AGENT_TEST_TOKEN, false],
 		[SPLIT_ENV, API, true],
 		[SPLIT_ENV, AGENT_TEST_TOKEN, true],
 		[SPLIT_ENV, 'nope', false],
 		[TOO_SHORT, SHORT, true],
 		[TOO_SHORT, '', false],
-		[UNSET, '', false],
+		[SHARED, '', false],
 	] as const)('knows either configured secret for the version route, case %#', async (deploy, bearer, known) => {
 		expect(await holdsASecret(deploy, bearer)).toBe(known)
 	})
@@ -295,7 +291,7 @@ describe('the scopes the gateway hands the account', () => {
 	}
 
 	it.each([
-		['shared', UNSET, 'the API token', API],
+		['shared', SHARED, 'the API token', API],
 		['split', SPLIT_ENV, 'the agent token', AGENT_TEST_TOKEN],
 	] as const)('is exactly read and sync on every route, in a %s deploy, %#', async (_mode, base, _bearer, token) => {
 		const { handed, deploy } = recording(base)
@@ -313,6 +309,8 @@ describe('the options a command takes, and the scope each needs', () => {
 		'account.status': {},
 		'auth.cancel': {},
 		'auth.logout': { force: 'admin' },
+		'key.rotate': { send: 'admin', replace: 'admin' },
+		'key.revoke': {},
 		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
 		'chats.get': { chat: 'read', members: 'read' },
 		'chats.lookup': { phone: 'read' },
@@ -341,8 +339,8 @@ describe('who reads the secrets', () => {
 	const sources = import.meta.glob<string>(['../src/**/*.ts', '!../src/gen/**'], { eager: true, query: '?raw', import: 'default' })
 	const SAYS_THE_NAME = [ // user-facing text on the account page and in the public llms.txt, which read nothing
 		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
-		'../src/llms.ts: - Your key is the Worker secret \\`AGENT_TOKEN\\`: a separate secret that carries \\`read\\` and \\`sync\\` only. It must be at least 32 characters and differ from the page password.',
-		'../src/llms.ts: - Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \\`AGENT_TOKEN\\` first.',
+		'../src/llms.ts: - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account\'s page, and save what it shows once to a file only the owner can read (\\`~/wa-agent-token\\`). Or with the Worker secret \\`AGENT_TOKEN\\` (32 characters or more, not the page password), as below.',
+		'../src/llms.ts: - Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \\`AGENT_TOKEN\\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.',
 		'../src/llms.ts: npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
 		'../src/llms.ts: Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \\`Authorization: Bearer <AGENT_TOKEN>\\`. The tools are the commands above with underscores (\\`chats_list\\`).',
 		'../src/ui/views.ts: ? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent\'s key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`',
@@ -398,11 +396,11 @@ describe('GET /internal/handshake', () => {
 	const handshake = (token: string | null, deploy: Env) => api('/internal/handshake', { token, env: stub(deploy) })
 
 	it('is the owner\'s: the API token reaches it in every deploy', async () => {
-		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) expect((await handshake(API, deploy)).status).toBe(200)
+		for (const deploy of [SHARED, SPLIT_ENV, SAME, TOO_SHORT]) expect((await handshake(API, deploy)).status).toBe(200)
 	})
 
 	it('is never open, and never the agent\'s: the agent token and no token are refused', async () => {
-		for (const deploy of [UNSET, SPLIT_ENV, TOO_SHORT]) {
+		for (const deploy of [SHARED, SPLIT_ENV, TOO_SHORT]) {
 			expect((await handshake(AGENT_TEST_TOKEN, deploy)).status).toBe(401)
 			expect((await handshake(null, deploy)).status).toBe(401)
 		}
@@ -412,7 +410,7 @@ describe('GET /internal/handshake', () => {
 describe('what the logs hold', () => {
 	it('writes no line for a refused token, and none holds a token, across both deploys and every kind of bearer', async () => {
 		const lines = captureLogs()
-		for (const deploy of [UNSET, SPLIT_ENV, SAME, TOO_SHORT]) {
+		for (const deploy of [SHARED, SPLIT_ENV, SAME, TOO_SHORT]) {
 			for (const token of [API, AGENT_TEST_TOKEN, SHORT, 'nope', null]) {
 				await api('/v1/accounts/log-walk/status', { token, env: deploy })
 				await api('/v1/version', { token, env: deploy })
