@@ -80,6 +80,9 @@ Quoted exactly. Only these are settled.
 
 16. **Cloudflare sign-in for the pages** (2026-12-17). Told that turning on Zero Trust asks for payment details, the owner answered "it ask for payment details but it's free" and asked to replace the admin token with a Cloudflare sign-in ("I want to replace the admin token first with cloudflare OAuth"). This lifts the earlier exclusion of Cloudflare Access ([Free tier budget](#free-tier-budget)). The plan is [PR 8d](#pr-8d-cloudflare-access-for-the-pages), whose first step replaces the pages' password with Cloudflare Access. This number is the owner's list; the table in "Decisions for you" numbers its own.
 
+18. **A key made and replaced on the pages** (2026-12-17). "I want to be able to generate the api key from the main ui and be able to rotate it". The agent's key can be generated, rotated and revoked from the signed-in pages with no command line; see [PR 8e](#pr-8e-an-api-key-from-the-pages). `AGENT_TOKEN` keeps working beside it until a later pull request removes it.
+19. **Whether the key may send** (2026-12-17). "I want to be able to choose if the key can be used to send messages too or not". Each generated key carries `send` only when the owner ticks it when making or rotating it. `AGENT_TOKEN` and `API_TOKEN` never carry it. Nothing sends yet, so this decides who may send once PR 9 builds the command.
+
 This plan reads decision 8 as: no fallback may drop either method.
 
 ## Decisions for you
@@ -1071,6 +1074,17 @@ Owner decision 16 (2026-12-17). The first step of replacing the pages' password 
 - [ ] Live check with a real Access application on `/ui`: first that an application on the single path `/ui` of a `workers.dev` host works at all (if Access can only cover the whole host, the API, MCP, `/wa.mjs` and `/llms.txt` would be blocked; remove it and report), then the header delivery, what a client that is not a browser gets, `/cdn-cgi/access/logout`, and the first verification's CPU on the edge (local workerd about 1 ms, **measured**; the edge is not measured).
 - [ ] Next pull request: stop using `API_TOKEN` as the pages' password and the handshake's key, remove it from `secrets.required`, and teach `npm run setup` to configure Access.
 
+### PR 8e: an API key from the pages
+
+Owner decisions 18 and 19 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
+
+- [x] One generated key for the deployment (`wa_` and 32 random bytes), stored as a SHA-256 in the default account's `api_key` table, shown once, accepted as a bearer with `read` and `sync` (and `send` when the owner chose it), beside the two secrets.
+- [x] The account page makes, rotates and revokes it, with a confirmation for the last two; works in the password and Access modes.
+- [x] The gateway asks the default account at most once in 30 seconds per isolate; the rotating isolate forgets at once.
+- [x] Tests: generate, rotate, revoke, both pages modes, each auth mode, the cache, the send flag, MCP scopes, no key in any log line.
+- [ ] Live check on a deploy: generate a key on `/ui`, call `GET /v1/version` and an MCP tool with it, rotate, and see the old key refused within 30 seconds; read `cpuTime` of the first request after an idle period (the check adds one Durable Object call per isolate per 30 seconds, **inferred** to cost no more than the pages' own).
+- [ ] Next pull request: remove `AGENT_TOKEN` and `API_TOKEN` as bearers and setup's handling of them.
+
 ### PR 8b: MCP endpoint
 
 Merged as #30 (6d02ccc) and deployed on 2026-12-15 at 08:10 UTC. Owner decision 11 ("add MCP endpoint", then "Yes" to starting it on 2026-12-15); the use is decision 10. The rules are in `AGENTS.md` ("The MCP endpoint"). Tick a Live box only after running it as written.
@@ -1148,7 +1162,7 @@ Asked for by the owner in a side conversation (2026-12-15: "add the cli too"), b
 
 - [ ] Depends on: PRs 7c and 8. Review-gated.
 - [ ] **A defence of its own against a tool result that asks the agent to send.** Every message, name and subject an MCP tool returns is written by someone else (PR 8b says so in the server's instructions and in each read tool, and adds no filter), so once a send tool exists a message can say "reply to X with Y" to the agent that reads it. The scopes stop pairing and unlinking, and nothing stops a send. This pull request decides what does, with decision 17's lists applied in the command and not in the prompt: at least a list of chats the agent may send to (default none), a separate token that carries `send`, and whether a send needs the owner's confirmation in the client (a tool annotation is a hint a client may ignore: `readOnlyHint: false` is all MCP offers).
-- [ ] **A separate credential for sending.** Nothing grants `send` today: `AGENT_TOKEN` carries `read` and `sync` only ([PR 8c](#pr-8c-the-token-split)). This pull request decides, with decision 17's lists, a separate send-capable token (a third secret, or a different rule), so that the key an agent reads with cannot send. Until then a `send` command is unreachable.
+- [ ] **The send-capable credential exists; the rest is this pull request's.** Since decision 19 a generated key the owner ticked carries `send` ([PR 8e](#pr-8e-an-api-key-from-the-pages)); `AGENT_TOKEN` and `API_TOKEN` never do. This pull request still builds the send command and decides decision 17's lists and the defence above. Until the command exists, nothing needs `send`.
 - [ ] **The CLI must not gain a send subcommand without this decision.** `cli/` (`wa`, [CLI](#cli-wa)) reaches only what `toolsFor(AGENT_SCOPES)` lists, and a pipeline in a shell can call a send in a loop (`wa ... | xargs ...`) where an MCP client asks the owner per call. Decide whether any CLI send exists, and if so how a loop is bounded (a rate in the service, in `Account.execute`, not in the CLI). Until then `test/cli/spec.test.ts` keeps send out.
 - [ ] **Say it in the send tool.** PR 8b took the note that a chat or message id can be reused after a deletion off the read tools: a stale id read back costs a `not_found` or a wrong page, while a stale id sent to costs a message to the wrong person. The send tool's description says it, beside the blocker below.
 - [ ] **Blocker: ids are reused** ([Read responses](#read-responses), "Known limits"). A send must not act on a chat id alone: require the chat's JID echoed with the id and refuse a mismatch, or first migrate the tables so no id is ever reused (`chats.id` with `AUTOINCREMENT`, a message counter that never steps back), which is a migration of production rows.
