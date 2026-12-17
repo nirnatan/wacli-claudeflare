@@ -1097,7 +1097,9 @@ Owner decision 20 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
 - [x] `npm run setup` changes only its closing summary.
 - [x] Tests: change (wrong current, short, mismatch, success, other sessions end, `API_TOKEN` refused on the pages and still a handshake bearer), the throttle bound with fake time, cookie keyed by the new secret, Access on with no token, a token for another audience or team and an unlisted email, Access off, the deploy's settings winning, both pages modes, same-origin and session refusals, no secret in any log line or body, rows per change, and every existing deploy unchanged.
 - [ ] Live check on production: change the password and sign in with it (the old one 401), see an old session end within 30 seconds, create an Access application for `/ui` and turn Cloudflare sign-in on from the page, turn it off, and read the object's `cpuTime` for one password check (about 100 ms in local workerd, **inferred** to be several hundred on the edge).
-- [ ] Open: a way back in from an Access session when the stored password is lost, and whether a per-address throttle is worth trusting a header for.
+- [x] Replacing `API_TOKEN` resets the pages: the stored password and Access setting are bound to a digest of the token that was in force, and are ignored under another one (`npm run setup -- --rotate` is the way back in). Tests: a lost password, a stored Access setting that broke, the same token keeping the state, the `same-as-api-token` closure.
+- [ ] Live check: on production, store a password, run `npm run setup -- --rotate`, and sign in with the new `API_TOKEN`; the old stored password gets 401.
+- [ ] Open: whether a per-address throttle is worth trusting a header for.
 
 ### PR 8b: MCP endpoint
 

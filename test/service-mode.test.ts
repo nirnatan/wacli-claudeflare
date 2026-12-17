@@ -24,7 +24,7 @@ const noSync = undefined as unknown as SyncPort
 const noSql = undefined as unknown as Sql
 const noThrottle = undefined as unknown as Throttle
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, throttle: noThrottle, initialPassword: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))

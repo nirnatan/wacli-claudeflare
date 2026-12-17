@@ -105,7 +105,7 @@ wherever an AI agent or CI shows in the environment (wrangler's own signs of an 
   --interval <min>    minutes between syncs (default 15)
   --budget <rows>     rows written a day a sync may use (default 70000)
   --update            deploy the current code to the Worker this checkout owns, keeping its secrets
-  --rotate            make two new secrets and set them (signs you out of /ui and retires the agent key)
+  --rotate            make two new secrets and set them (signs you out of /ui, resets a page password or Cloudflare sign-in changed on the pages, and retires the agent key)
   --adopt             record an existing Worker as this checkout's, deploying nothing; you type its name in your own terminal
   --url <address>     where to run the public checks when no address is known; the keys are never sent there
   --yes               confirm without asking; required when there is no terminal (an AI agent, CI); never adopts or rotates an adopted Worker

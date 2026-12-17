@@ -60,6 +60,7 @@ describe('changing the page password', () => {
 	it('stores PBKDF2 at the edge\'s cap with a random salt, never the password, and signs this browser in again', async () => {
 		const res = await changePassword(await signIn(), SAME_PASSWORD)
 		expect(res.status).toBe(200)
+		expect(await res.clone().text()).toContain('may ask you to sign in again for that long')
 		const [row] = (await stored()) as Record<string, unknown>[]
 		expect(row).toMatchObject({ pw_iterations: PASSWORD_ITERATIONS, pw_hash: expect.stringMatching(/^[0-9a-f]{64}$/), pw_salt: expect.stringMatching(/^[0-9a-f]{32}$/), pw_secret: expect.stringMatching(/^[0-9a-f]{64}$/) })
 		expect(PASSWORD_ITERATIONS).toBe(100_000)
@@ -231,11 +232,10 @@ describe('the throttle on a stored password', () => {
 })
 
 describe('the password check', () => {
-	it('is unset with no stored password and no initial one, and takes the initial one when given', async () => {
+	it('takes the API token while no password is stored, and keys the session by it', async () => {
 		await inDefault(async (account) => {
 			const throttle = new Throttle()
-			expect(await checkPassword(account.sql, throttle, 'x', 0, null)).toEqual({ outcome: 'unset' })
-			expect(await checkPassword(account.sql, throttle, 'test-token', 0, 'test-token')).toEqual({ outcome: 'ok', secret: null })
+			expect(await checkPassword(account.sql, throttle, 'test-token', 0, 'test-token')).toEqual({ outcome: 'ok', secret: 'test-token' })
 			expect(await checkPassword(account.sql, throttle, 'nope', 0, 'test-token')).toEqual({ outcome: 'wrong' })
 		})
 	})
@@ -244,7 +244,7 @@ describe('the password check', () => {
 		await changed()
 		await inDefault(async (account) => {
 			const throttle = new Throttle()
-			for (let i = 0; i < 20; i++) expect(await checkPassword(account.sql, throttle, 'x'.repeat(MAX_PASSWORD_LENGTH + 1), 0, null)).toEqual({ outcome: 'wrong' })
+			for (let i = 0; i < 20; i++) expect(await checkPassword(account.sql, throttle, 'x'.repeat(MAX_PASSWORD_LENGTH + 1), 0, 'test-token')).toEqual({ outcome: 'wrong' })
 			expect(throttle.begin(0)).toBe(0)
 		})
 	})
@@ -256,10 +256,10 @@ describe('the password check', () => {
 
 	it('makes a different salt, hash and secret for the same password each time', async () => {
 		await inDefault(async (account) => {
-			await savePassword(account.sql, NEW, 1)
-			const first = pageAuthState(account.sql).password
-			await savePassword(account.sql, NEW, 2)
-			const second = pageAuthState(account.sql).password
+			await savePassword(account.sql, 'test-token', NEW, 1)
+			const first = (await pageAuthState(account.sql, 'test-token')).password
+			await savePassword(account.sql, 'test-token', NEW, 2)
+			const second = (await pageAuthState(account.sql, 'test-token')).password
 			expect([first?.salt === second?.salt, first?.hash === second?.hash, first?.secret === second?.secret]).toEqual([false, false, false])
 		})
 	})
@@ -349,7 +349,7 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 
 	it('is not offered when the deploy sets Access, and its settings win over the stored ones', async () => {
 		certs()
-		await inDefault((account) => saveAccess(account.sql, { team: 'stored-team', audience: OTHER_AUD, emails: '' }, 1))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'stored-team', audience: OTHER_AUD, emails: '' }, 1))
 		forgetDeploymentAuth()
 		const deploy = withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD })
 		const headers = { 'Cf-Access-Jwt-Assertion': await token() }
@@ -365,7 +365,7 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 	})
 
 	it('lets a deploy\'s broken setting close the pages whatever is stored', async () => {
-		await inDefault((account) => saveAccess(account.sql, { team: 'pages', audience: AUD, emails: '' }, 1))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'pages', audience: AUD, emails: '' }, 1))
 		forgetDeploymentAuth()
 		const res = await ui('/ui', {}, withEnv({ ACCESS_TEAM_DOMAIN: 'only-team' }))
 		expect(res.status).toBe(500)
@@ -422,7 +422,8 @@ describe('the sign-in section of the account page', () => {
 		const text = await res.text()
 		expect(text).toContain('the password the installer made')
 		expect(text).toContain('<code>example.test/ui</code>')
-		expect(text).toContain('A lost password is replaced only by setting ACCESS_TEAM_DOMAIN')
+		expect(text).toContain('replace the API token secret (<code>npm run setup -- --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent')
+		expect(text).not.toContain('only by setting ACCESS_TEAM_DOMAIN')
 	})
 
 	it('says when the password was changed, and never shows the hash, the secret or the audience', async () => {
@@ -477,16 +478,16 @@ describe('what is never written down', () => {
 	})
 
 	it('reports the stored Access setting by who may sign in, never by the audience', async () => {
-		await inDefault((account) => saveAccess(account.sql, { team: 'Pages', audience: AUD, emails: 'A@example.test, b@example.test' }, 5))
-		const status = await inDefault((account) => pageAuthStatus(account.sql))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'Pages', audience: AUD, emails: 'A@example.test, b@example.test' }, 5))
+		const status = await inDefault((account) => pageAuthStatus(account.sql, 'test-token'))
 		expect(status).toEqual({ password: null, access: { issuer: ISSUER, emails: ['a@example.test', 'b@example.test'], changedAt: '1970-01-01T00:00:00.005Z' } })
 		expect(JSON.stringify(status)).not.toContain(AUD)
 	})
 
 	it('reads a damaged stored Access setting as no setting, and the pages stay on the password', async () => {
-		await inDefault((account) => saveAccess(account.sql, { team: 'not a team', audience: 'x', emails: '' }, 5))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'not a team', audience: 'x', emails: '' }, 5))
 		forgetDeploymentAuth()
-		expect((await inDefault((account) => pageAuthStatus(account.sql))).access).toBeNull()
+		expect((await inDefault((account) => pageAuthStatus(account.sql, 'test-token'))).access).toBeNull()
 		expect((await ui('/ui/login', { method: 'POST', form: { token: 'test-token' } }, DEPLOY)).status).toBe(303)
 	})
 })
@@ -521,5 +522,72 @@ describe('a lookup that fails', () => {
 		expect(res.status).toBe(500)
 		expect(await res.text()).toContain('Try again in a minute')
 		expect(lines).toEqual([expect.objectContaining({ kind: 'unexpected', surface: 'api' })])
+	})
+})
+
+describe('replacing API_TOKEN resets the pages', () => {
+	const ROTATED = 'rotated-api-token-value'
+	const setObjectToken = (value: string) => inDefault((account) => { (account as unknown as { env: Record<string, unknown> }).env.API_TOKEN = value })
+	const rotate = async (extra: Record<string, unknown> = {}): Promise<Env> => {
+		await setObjectToken(ROTATED)
+		forgetDeploymentAuth()
+		return withEnv({ API_TOKEN: ROTATED, ...extra })
+	}
+	afterEach(() => setObjectToken('test-token'))
+	const login = (password: string, deploy: Env) => ui('/ui/login', { method: 'POST', form: { token: password } }, deploy)
+
+	it('signs in with the new API token after a stored password was lost, and keeps the row', async () => {
+		await changed()
+		expect((await login(NEW, DEPLOY)).status).toBe(303)
+		const deploy = await rotate()
+		const res = await login(ROTATED, deploy)
+		expect([res.status, res.headers.get('Location')]).toEqual([303, '/ui/accounts/default'])
+		expect((await ui('/ui/accounts/default', { cookie: cookiePair(res) }, deploy)).status).toBe(200)
+		expect((await login(NEW, deploy)).status).toBe(401)
+		expect((await stored()) as unknown[]).toHaveLength(1)
+	})
+
+	it('returns to the password when a stored Access setting no longer works', async () => {
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'pages', audience: AUD, emails: '' }, 1))
+		forgetDeploymentAuth()
+		expect((await ui('/ui', {}, DEPLOY)).status).toBe(403) // Access is in force: no password form
+		const deploy = await rotate()
+		expect((await ui('/ui', {}, deploy)).status).toBe(200)
+		expect((await login(ROTATED, deploy)).status).toBe(303)
+	})
+
+	it('keeps the stored password and Access setting while the API token stays', async () => {
+		await changed()
+		forgetDeploymentAuth()
+		expect((await login(NEW, DEPLOY)).status).toBe(303)
+		expect((await login('test-token', DEPLOY)).status).toBe(401)
+	})
+
+	it('does not bring the old half back when the owner saves under the new token', async () => {
+		await changed()
+		const deploy = await rotate()
+		certs()
+		await inDefault((account) => saveAccess(account.sql, ROTATED, { team: 'pages', audience: AUD, emails: '' }, 2))
+		forgetDeploymentAuth()
+		const row = ((await stored()) as Record<string, unknown>[])[0]
+		expect(row?.pw_hash).toBeNull()
+		expect((await ui('/ui', {}, deploy)).status).toBe(403) // only the new Access setting is in force
+	})
+
+	it('treats a row stored with no digest as bound to the API token', async () => {
+		await inDefault((_account, sql) => sql.exec("INSERT INTO page_auth (id, team, audience, emails, access_changed_at) VALUES (1, 'pages', ?, '', 1)", AUD))
+		forgetDeploymentAuth()
+		expect((await inDefault((account) => pageAuthStatus(account.sql, 'test-token'))).access).not.toBeNull()
+		expect((await inDefault((account) => pageAuthStatus(account.sql, ROTATED))).access).not.toBeNull() // no digest to compare, so it stays
+	})
+
+	it('keeps the pages open for AGENT_TOKEN equal to API_TOKEN while a stored password is in force, and closes them otherwise', async () => {
+		await changed()
+		forgetDeploymentAuth()
+		const same = withEnv({ AGENT_TOKEN: 'test-token' })
+		const open = await login(NEW, same)
+		expect(open.status).toBe(303)
+		const deploy = await rotate({ AGENT_TOKEN: ROTATED })
+		expect((await ui('/ui', {}, deploy)).status).toBe(500) // the stored password is not in force under the new token
 	})
 })

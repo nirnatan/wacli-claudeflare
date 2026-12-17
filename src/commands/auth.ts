@@ -33,9 +33,9 @@ export const authCommands = {
 			connect: v.optional(v.boolean('connect must be a boolean'), false),
 			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false),
 		}),
-		run: async ({ session, sync, sql }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus; apiKey: ReturnType<typeof apiKeyStatus>; pageAuth: ReturnType<typeof pageAuthStatus> }> => {
+		run: async ({ session, sync, sql, apiToken }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus; apiKey: ReturnType<typeof apiKeyStatus>; pageAuth: Awaited<ReturnType<typeof pageAuthStatus>> }> => {
 			const status = await session.status({ connect })
-			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status(), apiKey: apiKeyStatus(sql), pageAuth: pageAuthStatus(sql) } // the schedule, the last run and the day's budget, and this object's key and page sign-in (only the default account's are the deployment's), beside the session
+			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status(), apiKey: apiKeyStatus(sql), pageAuth: await pageAuthStatus(sql, apiToken) } // the schedule, the last run and the day's budget, and this object's key and page sign-in (only the default account's are the deployment's), beside the session
 		},
 	}),
 	'auth.cancel': defineCommand({

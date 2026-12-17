@@ -75,7 +75,7 @@ export interface CommandContext {
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
-	readonly initialPassword: string // the API token: the page password until the owner stores one
+	readonly apiToken: string // the page password until the owner stores one, and what a stored password or Access setting is bound to
 	readonly throttle: Throttle // the object's password attempts, shared by the page sign-in and the password change
 	readonly scopes: ReadonlySet<Scope> // what the caller's credential carries; the account builds one for each call
 }

@@ -96,13 +96,13 @@ export class Account extends DurableObject<Env> {
 	}
 
 	/** The gateway's question about the generated key and how the pages sign in. Not a command: every key-shaped bearer and every page request asks, and a command writes a log line each time. */
-	deploymentAuth(): DeploymentAuth {
-		return { key: storedKey(this.sql), pages: pagesGrant(this.sql) }
+	async deploymentAuth(): Promise<DeploymentAuth> {
+		return { key: storedKey(this.sql), pages: await pagesGrant(this.sql, secretsOf(this.env).api) }
 	}
 
 	/** The pages' password sign-in once a password is stored. Not a command, for the same reason; its throttle lives here. */
 	signIn(password: unknown): Promise<PasswordCheck> {
-		return checkPassword(this.sql, this.throttle, typeof password === 'string' ? password : '', Date.now(), null) // RPC checks no type
+		return checkPassword(this.sql, this.throttle, typeof password === 'string' ? password : '', Date.now(), secretsOf(this.env).api) // RPC checks no type
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {
@@ -111,7 +111,7 @@ export class Account extends DurableObject<Env> {
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
-			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, throttle: this.throttle, initialPassword: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
+			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {

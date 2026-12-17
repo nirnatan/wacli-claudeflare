@@ -123,7 +123,7 @@ const changePassword = onCommand(
 		if (value.outcome === 'wait') return tooMany(value.seconds, noticePage({ title: 'Password not changed', text: waitText(value.seconds), signedIn: via, back }))
 		if (value.outcome === 'wrong') return reply(403, noticePage({ title: 'Password not changed', text: 'The current password is not right.', signedIn: via, back }))
 		forgetDeploymentAuth()
-		const response = reply(200, noticePage({ title: 'Password changed', text: `This browser is signed in again. Every other session ends within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: via, back }))
+		const response = reply(200, noticePage({ title: 'Password changed', text: `This browser is signed in again. Every other session ends within ${AUTH_CACHE_MS / 1000} seconds, and a page already open in another tab may ask you to sign in again for that long.`, signedIn: via, back }))
 		response.headers.set('Set-Cookie', await issueSession(value.secret, now))
 		return response
 	},
@@ -133,7 +133,7 @@ const accessInput = (form: URLSearchParams) => ({ team: form.get('team') ?? '', 
 
 const NOT_VOUCHED = 'Cloudflare Access did not vouch for this request under these settings, so nothing was saved. Create the application for this address first, open these pages through it, and check the team domain and audience tag.'
 
-const saveAccess = onCommand(
+const storeAccess = onCommand(
 	'pages.access.enable',
 	(form) => accessInput(form),
 	() => {
@@ -147,7 +147,7 @@ async function enableAccess(context: Context): Promise<Response> {
 	const setting = parsePages(accessInput(form))
 	if (setting.mode !== 'access') return reply(400, noticePage({ title: 'Not saved', text: PAGES_PROBLEM_TEXT[setting.mode === 'password' ? 'half-set' : setting.problem], signedIn: via, back }))
 	if (!(await passedAccess(request, setting, now))) return reply(403, noticePage({ title: 'Not saved', text: NOT_VOUCHED, signedIn: via, back })) // so the owner cannot lock themselves out
-	return saveAccess(context)
+	return storeAccess(context)
 }
 
 const disableAccess = onCommand(
@@ -184,7 +184,7 @@ export const UI_ROUTES: readonly Route[] = [
 		handle: async ({ env, form, now, signInIsStored }) => {
 			if (signInIsStored) {
 				const check = await env.ACCOUNT.getByName(DEFAULT_ACCOUNT).signIn(form.get('token') ?? '') // checked in the object, which throttles
-				if (check.outcome === 'ok' && check.secret !== null) return redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(check.secret, now))
+				if (check.outcome === 'ok') return redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(check.secret, now))
 				return check.outcome === 'wait' ? tooMany(check.seconds, signInPage(waitText(check.seconds), true)) : reply(401, signInPage('That password was not accepted.', true))
 			}
 			return (await tokenMatches((form.get('token') ?? '').trim(), secretsOf(env).api))
@@ -283,8 +283,8 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	const deploy = readPages(env)
 	if (deploy.mode === 'misconfigured') return closed(MISCONFIGURED)
 	const auth = readAuth(env)
-	if (deploy.mode === 'password' && auth.mode === 'misconfigured' && auth.problem === 'same-as-api-token') return closed(MISCONFIGURED) // the agent would hold the pages' password
 	const grant: PagesGrant | null = deploy.mode === 'password' ? (await deploymentAuth(env)).pages : null // a deploy whose settings choose Access never asks
+	if (deploy.mode === 'password' && auth.mode === 'misconfigured' && auth.problem === 'same-as-api-token' && grant?.secret === null) return closed(MISCONFIGURED) // the agent would hold the pages' password, unless a stored one is in force
 	const choice = choosePages(deploy, grant?.access ?? null)
 	const pages = choice.setting
 	const url = new URL(request.url)

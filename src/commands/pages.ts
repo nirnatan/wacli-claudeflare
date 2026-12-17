@@ -17,20 +17,20 @@ export const pagesCommands = {
 				v.maxLength(MAX_PASSWORD_LENGTH, `the new password must be at most ${MAX_PASSWORD_LENGTH} characters`),
 			),
 		}),
-		run: async ({ sql, throttle, initialPassword }, { current, next }) => {
-			const check = await checkPassword(sql, throttle, current, Date.now(), initialPassword)
+		run: async ({ sql, throttle, apiToken }, { current, next }) => {
+			const check = await checkPassword(sql, throttle, current, Date.now(), apiToken)
 			if (check.outcome === 'wait') return { outcome: 'wait' as const, seconds: check.seconds }
 			if (check.outcome !== 'ok') return { outcome: 'wrong' as const }
-			return { outcome: 'changed' as const, secret: await savePassword(sql, next, Date.now()) } // the secret goes to the page that signs this browser in again, and nowhere else
+			return { outcome: 'changed' as const, secret: await savePassword(sql, apiToken, next, Date.now()) } // the secret goes to the page that signs this browser in again, and nowhere else
 		},
 	}),
 	'pages.access.enable': defineCommand({
 		effect: 'local',
 		params: paramsOf({ team: text('team'), audience: text('audience'), emails: v.optional(text('emails'), '') }),
-		run: ({ sql }, input) => {
+		run: async ({ sql, apiToken }, input) => {
 			const setting = parsePages({ team: input.team, audience: input.audience, emails: input.emails })
 			if (setting.mode !== 'access') throw new CommandError('params', setting.mode === 'password' ? PAGES_PROBLEM_TEXT['half-set'] : PAGES_PROBLEM_TEXT[setting.problem])
-			saveAccess(sql, { team: input.team.trim(), audience: input.audience.trim(), emails: input.emails.trim() }, Date.now())
+			await saveAccess(sql, apiToken, { team: input.team.trim(), audience: input.audience.trim(), emails: input.emails.trim() }, Date.now())
 			return { enabled: true as const }
 		},
 	}),
