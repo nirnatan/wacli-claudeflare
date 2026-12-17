@@ -10,4 +10,4 @@ export const ALL_SCOPES: readonly Scope[] = SCOPES
 export const AGENT_SCOPES: readonly Scope[] = ['read', 'sync']
 
 /** What a generated key carries when the owner marked it as one that may send. The secrets never do. */
-export const SEND_KEY_SCOPES: readonly Scope[] = ['read', 'sync', 'send']
+export const SEND_KEY_SCOPES: readonly Scope[] = [...AGENT_SCOPES, 'send']

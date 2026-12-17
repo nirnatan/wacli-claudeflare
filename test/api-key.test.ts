@@ -1,28 +1,27 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Account } from '../src/gateway'
-import { API_KEY_SHAPE, forgetStoredKey, generatedKeyScopes, KEY_CACHE_MS, newApiKey, sha256Hex } from '../src/api-key'
-import type { KeyGrant } from '../src/api-key'
+import { API_KEY_SHAPE, FAILED_LOOKUP_MS, forgetStoredKey, generatedKeyScopes, KEY_CACHE_MS, KeyLookupFailed, newApiKey, sha256Hex } from '../src/api-key'
+import type { StoredKey } from '../src/api-key'
 import { bearerScopes, holdsASecret } from '../src/auth'
+import { runCommand } from '../src/commands/run'
 import { ALL_SCOPES, AGENT_SCOPES, SEND_KEY_SCOPES } from '../src/scopes'
+import type { Scope } from '../src/scopes'
 import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
-import { AGENT_TEST_TOKEN, api, captureLogs, SPLIT_ENV, withEnv } from './helpers'
+import { AGENT_TEST_TOKEN, API, api, captureLogs, SAME, SHARED, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
+import type { LoggedLine } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
-import { accountPage, newKeyPage } from '../src/ui/views'
+import { accountPage, newKeyPage, sendAvailability } from '../src/ui/views'
 
-const API = 'test-token'
-const SHARED = withEnv({ AGENT_TOKEN: undefined })
-const SAME = withEnv({ AGENT_TOKEN: API })
-const TOO_SHORT = withEnv({ AGENT_TOKEN: 'short' })
 const KEY_IN_PAGE = /wa_[A-Za-z0-9_-]{43}/
 
-const asDefault = <T>(body: (account: Account) => T | Promise<T>) => runInDurableObject(env.ACCOUNT.getByName('default'), (instance: Account) => body(instance))
+const asKeyHolder = (name: 'key.rotate' | 'key.revoke', params: unknown = {}, scopes: readonly Scope[] = ALL_SCOPES) => runCommand(env, 'default', name, params, scopes)
+const storedRows = () => runInDurableObject(env.ACCOUNT.getByName('default'), (_instance, state) => state.storage.sql.exec('SELECT * FROM api_key').toArray())
 
 beforeEach(async () => {
 	forgetStoredKey()
-	await asDefault((account) => account.execute('key.revoke', {}, ALL_SCOPES))
+	await asKeyHolder('key.revoke')
 })
 
 afterEach(() => {
@@ -68,7 +67,7 @@ describe('generating, rotating and revoking on the pages', () => {
 		const account = await (await ui('/ui/accounts/default', { cookie })).text()
 		expect(account).not.toContain(key)
 		expect(account).toMatch(/A key was generated \d{4}-\d{2}-\d{2}T[\d:.]+Z\. It can read and sync, and cannot send\./)
-		const stored = await asDefault((instance) => instance.sql.all('SELECT * FROM api_key'))
+		const stored = await storedRows()
 		expect(JSON.stringify(stored)).not.toContain(key) // only the hash is kept
 		expect(stored).toEqual([{ id: 1, hash: await sha256Hex(key), created_at: expect.any(Number), send: 0 }])
 	})
@@ -91,13 +90,17 @@ describe('generating, rotating and revoking on the pages', () => {
 		expect((await chats(second)).status).toBe(200)
 	})
 
-	it('does not rotate, and does not show a key, without the confirmation', async () => {
+	it('does not rotate, and does not show a key, without the confirmation: a stale or repeated Generate says so', async () => {
 		const cookie = await signIn()
 		const first = await generate(cookie)
-		const res = await ui('/ui/key/rotate', { method: 'POST', form: {}, cookie })
-		expect(res.status).toBe(400)
-		expect(await res.text()).not.toMatch(KEY_IN_PAGE)
+		const res = await ui('/ui/key/rotate', { method: 'POST', form: { send: 'on' }, cookie })
+		expect(res.status).toBe(409)
+		const text = await res.text()
+		expect(text).not.toMatch(KEY_IN_PAGE)
+		expect(text).toContain('A key already exists. Tick the box to replace it.')
+		expect(text).toContain('href="/ui/accounts/default"')
 		expect((await chats(first)).status).toBe(200)
+		expect(await bearerScopes(SPLIT_ENV, first)).toEqual(['read', 'sync']) // and the refused request did not give it send
 	})
 
 	it('revokes on a confirmed request, refuses the key afterwards, and may be repeated', async () => {
@@ -105,6 +108,7 @@ describe('generating, rotating and revoking on the pages', () => {
 		const key = await generate(cookie)
 		const refused = await ui('/ui/key/revoke', { method: 'POST', form: {}, cookie })
 		expect(refused.status).toBe(400)
+		expect(await refused.text()).toContain('Tick the box to confirm')
 		expect((await chats(key)).status).toBe(200)
 		for (let again = 0; again < 2; again++) {
 			const res = await ui('/ui/key/revoke', { method: 'POST', form: { confirm: 'on' }, cookie })
@@ -119,10 +123,30 @@ describe('generating, rotating and revoking on the pages', () => {
 		const cookie = await signIn()
 		expect((await readPage(await ui('/ui/accounts/default', { cookie }))).forms).toEqual(expect.arrayContaining(['Generate a key -> /ui/key/rotate']))
 		await generate(cookie)
-		const page = await readPage(await ui('/ui/accounts/other', { cookie }))
+		const page = await readPage(await ui('/ui/accounts/default', { cookie }))
 		expect(page.forms).toEqual(expect.arrayContaining(['Rotate the key -> /ui/key/rotate', 'Revoke the key -> /ui/key/revoke']))
 		expect(page.forms).not.toContain('Generate a key -> /ui/key/rotate')
-		expect(page.text.match(/name="confirm" required/g)).toHaveLength(2) // the page of another account shows the deployment's key too
+		expect(page.text.match(/name="confirm" required/g)).toHaveLength(2)
+		expect(page.text).toContain('stops working within 30 seconds.')
+	})
+
+	it('shows no key form on another account\'s page, only a link to the default account\'s', async () => {
+		const cookie = await signIn()
+		await generate(cookie)
+		const page = await readPage(await ui('/ui/accounts/other', { cookie }))
+		expect(page.forms.filter((form) => form.includes('/ui/key/'))).toEqual([])
+		expect(page.text).toContain('belongs to the deployment')
+		expect(page.text).toContain('href="/ui/accounts/default"')
+	})
+
+	it('says the old key stops working within 30 seconds, and, in a misconfigured deploy, that the new one will not work yet', async () => {
+		const cookie = await signIn()
+		const text = await (await ui('/ui/key/rotate', { method: 'POST', form: {}, cookie })).text()
+		expect(text).toContain('Any earlier key stops working within 30 seconds.')
+		expect(text).not.toContain('will not work until')
+		const broken = await (await ui('/ui/key/rotate', { method: 'POST', form: { confirm: 'on' }, cookie }, TOO_SHORT)).text()
+		expect(broken).toContain('AGENT_TOKEN is shorter than 32 characters, so the API accepts no bearer token until it is replaced. This key will not work until that is fixed.')
+		expect(newKeyPage('wa_x', false, 'https://h.test', { mode: 'misconfigured', problem: 'too-short' }, 'password').text).toContain('AGENT_TOKEN is shorter than 32 characters')
 	})
 
 	it('refuses a request that did not come from this site, and one with no session', async () => {
@@ -133,7 +157,7 @@ describe('generating, rotating and revoking on the pages', () => {
 			}
 			expect((await ui(path, { method: 'POST', form: { confirm: 'on' } })).status, path).toBe(401)
 		}
-		expect(await asDefault((instance) => instance.apiKeyGrant())).toBeNull()
+		expect(await env.ACCOUNT.getByName('default').apiKeyGrant()).toBeNull()
 	})
 
 	it('answers a GET to the key paths with 404', async () => {
@@ -160,8 +184,8 @@ describe('whether the key may send', () => {
 		const cookie = await signIn()
 		const plain = await generate(cookie)
 		expect(await bearerScopes(SPLIT_ENV, plain)).toEqual(['read', 'sync'])
-		const stored = await asDefault((instance) => instance.apiKeyGrant())
-		expect(stored).toEqual({ hash: await sha256Hex(plain), send: false })
+		const stored = await env.ACCOUNT.getByName('default').apiKeyGrant()
+		expect(stored).toEqual({ hash: await sha256Hex(plain), createdAt: expect.any(Number), send: false })
 		const sending = await generate(cookie, { send: 'on', confirm: 'on' })
 		expect(await bearerScopes(SPLIT_ENV, sending)).toEqual(['read', 'sync', 'send'])
 		expect(await (await ui('/ui/accounts/default', { cookie })).text()).toContain('It can read and sync and send.')
@@ -186,26 +210,29 @@ describe('whether the key may send', () => {
 	})
 
 	it('names the warning and, while no command sends, says so; and says read only when one does', () => {
-		const status = { state: { kind: 'unpaired' } as const, sync: undefined as never }
-		const key = (sendCommandExists: boolean, send = false) => ({ apiKey: { createdAt: '2026-12-17T00:00:00.000Z', send }, sendCommandExists })
-		const none = accountPage('default', status, { mode: 'read-only' }, { mode: 'split' }, 'password', key(false)).text
+		const status = (send: boolean) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKey: { createdAt: '2026-12-17T00:00:00.000Z', send } })
+		const none = accountPage('default', status(false), { mode: 'read-only' }, { mode: 'split' }, 'password').text // no send command exists yet
 		expect(none).toContain('no command that sends yet')
 		expect(none).toContain('can try to instruct it')
-		expect(accountPage('default', status, { mode: 'read-only' }, { mode: 'split' }, 'password', key(true)).text).toContain('This deploy is read only')
-		const open = accountPage('default', status, { mode: 'read-send' }, { mode: 'split' }, 'password', key(true, true)).text
-		expect(open).not.toMatch(/no command that sends|This deploy is read only/)
+		expect(sendAvailability(true, { mode: 'read-only' })).toMatchObject({ text: expect.stringContaining('This deploy is read only') })
+		expect(sendAvailability(true, { mode: 'read-send' })).toBe(false)
+		const open = accountPage('default', status(true), { mode: 'read-send' }, { mode: 'split' }, 'password').text
 		expect(open).toContain('It can read and sync and send.')
-		expect(newKeyPage('wa_x', true, 'https://h.test', 'access').text).toContain('read, sync and send')
+		expect(newKeyPage('wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('read, sync and send')
 	})
 })
 
+/** A deploy whose default account answers the gateway's key question with `apiKeyGrant`, and any command with success. */
+const keyStub = (apiKeyGrant: () => Promise<StoredKey | null>): Env =>
+	withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN, ACCOUNT: { getByName: () => ({ apiKeyGrant, execute: async () => ({ ok: true, value: {} }) }) } })
+
 describe('what a key-shaped bearer costs', () => {
-	const counting = (grant: KeyGrant | null) => {
+	const counting = (grant: StoredKey | null) => {
 		const calls = { n: 0 }
-		const stub = { getByName: () => ({ apiKeyGrant: async () => (calls.n++, grant), execute: async () => ({ ok: true, value: {} }) }) }
-		return { calls, deploy: { ...SPLIT_ENV, ACCOUNT: stub as unknown as Env['ACCOUNT'] } as Env }
+		return { calls, deploy: keyStub(async () => (calls.n++, grant)) }
 	}
 	const shaped = newApiKey()
+	const stored = async (send: boolean): Promise<StoredKey> => ({ hash: await sha256Hex(shaped), createdAt: 0, send })
 
 	it('makes no object call for a bearer that does not have the key\'s shape', async () => {
 		const { calls, deploy } = counting(null)
@@ -232,63 +259,106 @@ describe('what a key-shaped bearer costs', () => {
 		expect(calls.n).toBe(1)
 	})
 
-	it('does not cache a failure, and lets it reach the gateway as an unexpected error', async () => {
-		let fail = true
-		const stub = { getByName: () => ({ apiKeyGrant: async () => { if (fail) throw new Error('object lost'); return null } }) }
-		const deploy = { ...SPLIT_ENV, ACCOUNT: stub as unknown as Env['ACCOUNT'] } as Env
-		captureLogs()
-		expect((await chats(shaped, deploy)).status).toBe(500)
-		fail = false
-		expect((await chats(shaped, deploy)).status).toBe(401)
-	})
-
 	it('holds what the key may do with its hash', async () => {
-		const hash = await sha256Hex(shaped)
 		for (const [send, scopes] of [[false, ['read', 'sync']], [true, ['read', 'sync', 'send']]] as const) {
 			forgetStoredKey()
-			expect(await generatedKeyScopes(counting({ hash, send }).deploy, shaped)).toEqual(scopes)
+			expect(await generatedKeyScopes(counting(await stored(send)).deploy, shaped)).toEqual(scopes)
 		}
 		forgetStoredKey()
-		expect(await generatedKeyScopes(counting({ hash, send: true }).deploy, newApiKey())).toEqual([]) // a key-shaped bearer that is not the key
+		expect(await generatedKeyScopes(counting(await stored(true)).deploy, newApiKey())).toEqual([]) // a key-shaped bearer that is not the key
 	})
 
 	it('drops the cache of the isolate that rotated, and a call in flight cannot put the old answer back', async () => {
-		let release: (grant: KeyGrant | null) => void = () => {}
-		let calls = 0
-		const stub = { getByName: () => ({ apiKeyGrant: () => (calls++, new Promise<KeyGrant | null>((resolve) => (release = resolve))) }) }
-		const deploy = { ...SPLIT_ENV, ACCOUNT: stub as unknown as Env['ACCOUNT'] } as Env
-		const hash = await sha256Hex(shaped)
+		const resolvers: ((grant: StoredKey | null) => void)[] = []
+		const deploy = keyStub(() => new Promise<StoredKey | null>((resolve) => resolvers.push(resolve)))
 		const slow = generatedKeyScopes(deploy, shaped)
 		forgetStoredKey() // a rotation lands while the old answer is on its way
-		const old = release
 		const fresh = generatedKeyScopes(deploy, shaped)
-		expect(calls).toBe(2)
-		old({ hash, send: true })
-		expect(await slow).toEqual(['read', 'sync', 'send']) // that request had asked before the change
-		release(null)
+		expect(resolvers).toHaveLength(2)
+		resolvers[1]?.(null) // the new answer first, the old one after it
 		expect(await fresh).toEqual([])
+		resolvers[0]?.(await stored(true))
+		expect(await slow).toEqual(['read', 'sync', 'send']) // that request had asked before the change
 		expect(await generatedKeyScopes(deploy, shaped)).toEqual([])
-		expect(calls).toBe(2)
+		expect(resolvers).toHaveLength(2)
 	})
 })
 
-describe('a failed call that a rotation overtakes', () => {
-	it('leaves the newer call in place', async () => {
+describe('a key lookup that fails', () => {
+	const TEXT = 'the key could not be checked; try again shortly'
+	const shaped = newApiKey // each bearer is a different key-shaped string
+	const failing = () => {
+		const state = { calls: 0, fail: true }
+		const deploy = keyStub(async () => {
+			state.calls++
+			if (state.fail) throw new Error('object lost')
+			return null
+		})
+		return { state, deploy }
+	}
+	const unexpected = (lines: LoggedLine[]) => lines.filter((line) => line.kind === 'unexpected')
+
+	it('costs one object call and one error line in FAILED_LOOKUP_MS however many bearers ask, and answers the rest with a fixed message', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		const lines = captureLogs()
+		const { state, deploy } = failing()
+		const burst = await Promise.all(Array.from({ length: 10 }, () => chats(shaped(), deploy)))
+		expect(burst.map((res) => res.status)).toEqual(Array(10).fill(500))
+		expect(await burst[0]?.json()).toEqual({ error: { code: 'internal', message: TEXT } })
+		for (let i = 0; i < 20; i++) expect((await chats(shaped(), deploy)).status).toBe(500)
+		expect([state.calls, unexpected(lines)]).toEqual([1, [{ kind: 'unexpected', surface: 'api', outcome: 'error', error: { code: 'internal', message: 'object lost' } }]])
+		vi.advanceTimersByTime(FAILED_LOOKUP_MS - 1)
+		await chats(shaped(), deploy)
+		expect(state.calls).toBe(1)
+		vi.advanceTimersByTime(1)
+		await chats(shaped(), deploy)
+		expect([state.calls, unexpected(lines).length]).toEqual([2, 2]) // one more lookup, one more line
+	})
+
+	it('is asked again after the window, and a recovery is cached like any answer', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		captureLogs()
+		const { state, deploy } = failing()
+		expect((await chats(shaped(), deploy)).status).toBe(500)
+		state.fail = false
+		vi.advanceTimersByTime(FAILED_LOOKUP_MS)
+		expect((await chats(shaped(), deploy)).status).toBe(401)
+		expect((await chats(shaped(), deploy)).status).toBe(401)
+		expect(state.calls).toBe(2)
+	})
+
+	it('answers the version route with the same fixed message', async () => {
+		captureLogs()
+		const { deploy } = failing()
+		const res = await api('/v1/version', { token: shaped(), env: deploy })
+		expect([res.status, await res.json()]).toEqual([500, { error: { code: 'internal', message: TEXT } }])
+	})
+
+	it('keeps the lookup\'s own error out of the answer and writes it once', async () => {
+		const lines = captureLogs()
+		const { deploy } = failing()
+		const text = await (await chats(shaped(), deploy)).text()
+		expect(text).not.toContain('object lost')
+		expect(unexpected(lines)).toHaveLength(1)
+		expect(new KeyLookupFailed().message).toBe(TEXT)
+	})
+
+	it('leaves the newer call in place when an older one fails after a rotation', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		captureLogs()
 		const rejections: ((error: Error) => void)[] = []
-		let asked = 0
-		const stub = { getByName: () => ({ apiKeyGrant: () => (asked++, new Promise<KeyGrant | null>((_resolve, reject) => rejections.push(reject))) }) }
-		const deploy = { ...SPLIT_ENV, ACCOUNT: stub as unknown as Env['ACCOUNT'] } as Env
-		const shaped = newApiKey()
-		const stale = generatedKeyScopes(deploy, shaped)
+		const deploy = keyStub(() => new Promise<StoredKey | null>((_resolve, reject) => rejections.push(reject)))
+		const stale = generatedKeyScopes(deploy, shaped())
 		forgetStoredKey()
-		const fresh = generatedKeyScopes(deploy, shaped)
-		const joined = generatedKeyScopes(deploy, shaped)
+		const fresh = generatedKeyScopes(deploy, shaped())
 		rejections[0]?.(new Error('lost'))
-		await expect(stale).rejects.toThrow('lost')
-		expect(asked).toBe(2) // the newer call was not forgotten, so the third request joined it
+		await expect(stale).rejects.toThrow(KeyLookupFailed)
+		vi.advanceTimersByTime(FAILED_LOOKUP_MS + 1) // the old failure's window is over, the newer call's has not begun
+		const joined = generatedKeyScopes(deploy, shaped())
+		expect(rejections).toHaveLength(2) // the newer call was not forgotten, so this request joined it
 		rejections[1]?.(new Error('lost too'))
-		await expect(fresh).rejects.toThrow('lost too')
-		await expect(joined).rejects.toThrow('lost too')
+		await expect(fresh).rejects.toThrow(KeyLookupFailed)
+		await expect(joined).rejects.toThrow(KeyLookupFailed)
 	})
 })
 
@@ -325,22 +395,33 @@ describe('every auth mode', () => {
 
 describe('the commands', () => {
 	it('are the pages\': an agent\'s scopes are refused, and the parameters are checked', async () => {
-		for (const name of ['key.status', 'key.rotate', 'key.revoke'] as const) {
-			expect(await asDefault((account) => account.execute(name, {}, AGENT_SCOPES))).toMatchObject({ ok: false, code: 'forbidden' })
-		}
-		expect(await asDefault((account) => account.execute('key.rotate', { send: 'yes' }, ALL_SCOPES))).toEqual({ ok: false, code: 'params', error: 'send must be a boolean' })
-		expect(await asDefault((account) => account.execute('key.rotate', { other: 1 }, ALL_SCOPES))).toMatchObject({ ok: false, code: 'params' })
-		expect(await asDefault((account) => account.execute('key.status', {}, ALL_SCOPES))).toEqual({ ok: true, value: { apiKey: null } })
+		for (const name of ['key.rotate', 'key.revoke'] as const) expect(await asKeyHolder(name, {}, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
+		expect(await asKeyHolder('key.rotate', { send: 'yes' })).toEqual({ ok: false, code: 'params', error: 'send must be a boolean' })
+		expect(await asKeyHolder('key.rotate', { replace: 1 })).toEqual({ ok: false, code: 'params', error: 'replace must be a boolean' })
+		expect(await asKeyHolder('key.rotate', { other: 1 })).toMatchObject({ ok: false, code: 'params' })
 	})
 
-	it('are open in read-only mode, and report the time as ISO', async () => {
-		const rotated = await asDefault((account) => account.execute('key.rotate', { send: true }, ALL_SCOPES))
-		expect(rotated).toEqual({ ok: true, value: { key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: true } })
-		expect(await asDefault((account) => account.execute('key.status', {}, ALL_SCOPES))).toEqual({ ok: true, value: { apiKey: { createdAt: expect.stringMatching(/Z$/), send: true } } })
+	it('make a key, refuse a second without replace, and replace it with replace', async () => {
+		const first = await asKeyHolder('key.rotate', { send: true })
+		expect(first).toEqual({ ok: true, value: { key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: true } })
+		const refused = await asKeyHolder('key.rotate', {})
+		expect(refused).toEqual({ ok: false, code: 'conflict', error: expect.any(String) })
+		expect(JSON.stringify(refused)).not.toMatch(API_KEY_SHAPE)
+		expect(await env.ACCOUNT.getByName('default').apiKeyGrant()).toMatchObject({ send: true }) // the refusal changed nothing
+		const second = await asKeyHolder('key.rotate', { replace: true })
+		expect(second).toMatchObject({ ok: true, value: { send: false } })
+		expect((await env.ACCOUNT.getByName('default').apiKeyGrant())?.hash).toBe(await sha256Hex((second as { value: { key: string } }).value.key))
 	})
 
-	it('write one row to rotate, one to revoke and none to revoke again, and a check reads one', async () => {
-		const counts = await asDefault(async (account) => {
+	it('let one of two rotations that arrive together win, whichever finishes its hash first', async () => {
+		const results = await Promise.all([asKeyHolder('key.rotate'), asKeyHolder('key.rotate'), asKeyHolder('key.rotate')])
+		expect(results.map((result) => (result.ok ? 'ok' : result.code)).sort()).toEqual(['conflict', 'conflict', 'ok'])
+		const winner = results.find((result) => result.ok) as { value: { key: string } }
+		expect((await env.ACCOUNT.getByName('default').apiKeyGrant())?.hash).toBe(await sha256Hex(winner.value.key))
+	})
+
+	it('write one row to rotate, none to a refused rotation, one to revoke and none to revoke again, and a check reads one', async () => {
+		const counts = await runInDurableObject(env.ACCOUNT.getByName('default'), async (account) => {
 			const step = async (run: () => unknown) => {
 				const before = account.sql.counts
 				await run()
@@ -349,7 +430,8 @@ describe('the commands', () => {
 			}
 			return {
 				rotate: await step(() => account.execute('key.rotate', {}, ALL_SCOPES)),
-				again: await step(() => account.execute('key.rotate', {}, ALL_SCOPES)),
+				refused: await step(() => account.execute('key.rotate', {}, ALL_SCOPES)),
+				replaced: await step(() => account.execute('key.rotate', { replace: true }, ALL_SCOPES)),
 				check: await step(() => account.apiKeyGrant()),
 				revoke: await step(() => account.execute('key.revoke', {}, ALL_SCOPES)),
 				revokeAgain: await step(() => account.execute('key.revoke', {}, ALL_SCOPES)),
@@ -357,21 +439,35 @@ describe('the commands', () => {
 			}
 		})
 		expect(counts.rotate.written).toBe(1)
-		expect(counts.again.written).toBe(1)
+		expect(counts.refused.written).toBe(0)
+		expect(counts.replaced.written).toBe(1)
 		expect(counts.check).toEqual({ written: 0, read: 1 })
 		expect(counts.revoke.written).toBe(1)
 		expect(counts.revokeAgain.written).toBe(0)
 		expect(counts.checkNone).toEqual({ written: 0, read: 1 }) // the engine counts the lookup that finds nothing
 	})
 
-	it('fail on the page as a failure page that links to a real account', async () => {
+	it('are reported by auth.status of the default account, and a key written in another account\'s table is not the deployment\'s', async () => {
+		expect(await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true, value: { apiKey: null } })
+		await asKeyHolder('key.rotate', { send: true })
+		expect(await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true, value: { apiKey: { createdAt: expect.stringMatching(/Z$/), send: true } } })
+		const status = await runCommand(env, 'key-elsewhere', 'auth.status', {}, ALL_SCOPES)
+		expect(status).toMatchObject({ ok: true, value: { apiKey: null } })
+		expect(JSON.stringify(await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES))).not.toContain('hash')
+		expect(await runCommand(env, 'default', 'auth.status', {}, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
+	})
+
+	it('fail on the page as a failure page that links to the default account, and a conflict says what to tick', async () => {
 		const cookie = await signIn()
-		const failing = (failOn: string): Env => withEnv({ ACCOUNT: { getByName: () => ({ execute: async (name: string) => (name === failOn ? { ok: false, code: 'internal', error: 'broke' } : { ok: true, value: { apiKey: null, key: 'k', send: false } }) }) } })
-		for (const [failOn, path, form] of [['key.status', '/ui/key/rotate', {}], ['key.rotate', '/ui/key/rotate', {}], ['key.revoke', '/ui/key/revoke', { confirm: 'on' }], ['key.status', '/ui/accounts/default', undefined]] as const) {
-			const res = await ui(path, { method: form ? 'POST' : 'GET', form, cookie }, failing(failOn))
-			expect([failOn, res.status]).toEqual([failOn, 500])
+		const failing = (code: string, error: string): Env => withEnv({ ACCOUNT: { getByName: () => ({ execute: async () => ({ ok: false, code, error }) }) } })
+		for (const [path, form] of [['/ui/key/rotate', {}], ['/ui/key/revoke', { confirm: 'on' }]] as const) {
+			const res = await ui(path, { method: 'POST', form, cookie }, failing('internal', 'broke'))
+			expect([path, res.status]).toEqual([path, 500])
 			expect(await res.text()).toContain('href="/ui/accounts/default"')
 		}
+		const conflict = await ui('/ui/key/rotate', { method: 'POST', form: {}, cookie }, failing('conflict', 'a key already exists: pass replace to replace it'))
+		expect(conflict.status).toBe(409)
+		expect(await conflict.text()).toContain('A key already exists. Tick the box to replace it.')
 	})
 })
 
@@ -389,6 +485,6 @@ describe('what the logs and the pages hold', () => {
 		const text = JSON.stringify(lines)
 		expect(lines.length).toBeGreaterThan(0)
 		for (const secret of [first, second, await sha256Hex(first), await sha256Hex(second)]) expect(text).not.toContain(secret)
-		expect(lines.filter((line) => line.kind === 'command' && String(line.name).startsWith('key.')).map((line) => line.name)).toEqual(['key.status', 'key.rotate', 'key.status', 'key.rotate', 'key.status', 'key.revoke'])
+		expect(lines.filter((line) => line.kind === 'command' && String(line.name).startsWith('key.')).map((line) => line.name)).toEqual(['key.rotate', 'key.rotate', 'key.revoke'])
 	})
 })

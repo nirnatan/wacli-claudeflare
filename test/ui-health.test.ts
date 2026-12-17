@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { accountPage } from '../src/ui/views'
-import type { KeyView } from '../src/ui/views'
-
-const NO_KEY: KeyView = { apiKey: null, sendCommandExists: false }
 import type { SyncStatus } from '../src/wa/sync'
 import { JID } from './helpers'
 
@@ -24,7 +21,7 @@ const IDLE: SyncStatus = {
 
 /** The sync section of a paired account's page, one line per paragraph. */
 const health = (sync: Partial<SyncStatus>): string[] => {
-	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync } }, { mode: 'read-only' }, { mode: 'split' }, 'password', NO_KEY).text
+	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync }, apiKey: null }, { mode: 'read-only' }, { mode: 'split' }, 'password').text
 	const section = /<h2>Sync<\/h2>(.*?)<h2>/s.exec(page)?.[1] ?? ''
 	return Array.from(section.matchAll(/<p( class="error")?>(.*?)<\/p>/gs), ([, warn, text]) => `${warn === undefined ? '' : 'WARN '}${text}`)
 }
@@ -91,7 +88,7 @@ describe('the sync section of the account page', () => {
 	})
 
 	it('is not on the page of an account that is not paired', () => {
-		const page = accountPage('default', { state: { kind: 'unpaired' }, sync: IDLE }, { mode: 'read-only' }, { mode: 'split' }, 'password', NO_KEY).text
+		const page = accountPage('default', { state: { kind: 'unpaired' }, sync: IDLE, apiKey: null }, { mode: 'read-only' }, { mode: 'split' }, 'password').text
 		expect(page).not.toContain('<h2>Sync</h2>')
 	})
 })

@@ -33,12 +33,10 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 
 ## 2. Get your key (the owner does this once)
 
-- Or the owner presses "Generate a key" at ${origin}/ui.
-- Your key is the Worker secret \`AGENT_TOKEN\`: a separate secret that carries \`read\` and \`sync\` only. It must be at least 32 characters and differ from the page password.
-- Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \`AGENT_TOKEN\` first.
-- Setting it changes the deployment: from then on the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
 - Ask the owner whether they installed with \`npm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds the page password.
-- To set it, the owner runs this in the folder of their deployment. The value goes into a file and to Cloudflare, not into the chat or the shell history:
+- Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account's page, and save what it shows once to a file only the owner can read (\`~/wa-agent-token\`). Or with the Worker secret \`AGENT_TOKEN\` (32 characters or more, not the page password), as below.
+- Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \`AGENT_TOKEN\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
+- Set the secret from the deployment's folder. The value goes to a file and to Cloudflare, never the chat or the shell history:
 \`\`\`
 openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token
 npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token

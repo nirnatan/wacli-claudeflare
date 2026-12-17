@@ -34,14 +34,9 @@ export function readAuth(env: Env): AuthSetting {
 /** The scopes a bearer carries on an account route; none means it is not a credential for one. */
 export async function bearerScopes(env: Env, presented: string): Promise<readonly Scope[]> {
 	const { api, agent } = secretsOf(env)
-	switch (readAuth(env).mode) {
-		case 'shared':
-			return (await tokenMatches(presented, api)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
-		case 'split':
-			return (await tokenMatches(presented, agent)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
-		case 'misconfigured':
-			return []
-	}
+	const { mode } = readAuth(env)
+	if (mode === 'misconfigured') return []
+	return (await tokenMatches(presented, mode === 'shared' ? api : agent)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
 }
 
 /** Whether the bearer is either configured secret or the generated key, which is all `GET /v1/version` asks. */
