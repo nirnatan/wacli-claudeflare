@@ -1,4 +1,4 @@
-// `npm run setup`: installs this service on the signed-in Cloudflare account. AGENTS.md ("Installing") has the rules and why.
+// `pnpm run setup`: installs this service on the signed-in Cloudflare account. AGENTS.md ("Installing") has the rules and why.
 // Every wrangler call goes through one function (`spawnWrangler`), and no secret is ever an argument or a line of output.
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -92,7 +92,7 @@ export function terminalAsk(input, output) {
 	}
 }
 
-const HELP = `Usage: npm run setup -- [options]
+const HELP = `Usage: pnpm run setup [options]
 
 Installs the service on the Cloudflare account wrangler is signed in to, and prints its address.
 It deploys only to a name that is free or to a Worker this checkout owns (.install/install.json names it). It never deploys over any other Worker.
@@ -269,7 +269,7 @@ export async function main(argv, overrides = {}) {
 		if (!(error instanceof Stop)) throw error
 		say(`\nStopped: ${error.message}`)
 		const next = error.next ?? { args: argv.filter((arg) => arg !== '--yes'), terminal: true }
-		say(`Next: ${next.first ? `${next.first}, then run` : 'run'} npm run setup${next.args.length > 0 ? ` -- ${next.args.join(' ')}` : ''}${next.terminal ? ' in your own terminal, without --yes' : ''}`)
+		say(`Next: ${next.first ? `${next.first}, then run` : 'run'} pnpm run setup${next.args.length > 0 ? ` ${next.args.join(' ')}` : ''}${next.terminal ? ' in your own terminal, without --yes' : ''}`)
 		return 1
 	}
 }
@@ -387,7 +387,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	step(1, 'Checking prerequisites')
 	const wanted = Number(readFileSync(join(deps.root, '.nvmrc'), 'utf8').trim().split('.')[0])
 	if (Number(process.versions.node.split('.')[0]) < wanted) throw stop(`Node ${wanted} or later is needed (this is ${process.versions.node}).`, { ...retry, first: `install it from https://nodejs.org or with nvm` })
-	if (!existsSync(join(deps.root, 'node_modules', 'wrangler'))) throw stop('Dependencies are not installed.', { ...retry, first: 'run `npm ci`' })
+	if (!existsSync(join(deps.root, 'node_modules', 'wrangler'))) throw stop('Dependencies are not installed.', { ...retry, first: 'run `pnpm install --frozen-lockfile`' })
 	const defaults = configDefaults(deps.root)
 	const record = home.record(retry)
 	const kept = home.read(home.secrets)
@@ -410,10 +410,10 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	} catch {
 		accounts = null
 	}
-	if (who.code !== 0 || accounts === null) throw stop('wrangler is not signed in to Cloudflare.', { ...retry, first: 'run `npx wrangler login` (a free account is enough)' })
-	if (accounts.length > 1 && !deps.env.CLOUDFLARE_ACCOUNT_ID) throw stop('This login reaches more than one Cloudflare account.', { ...retry, first: 'set CLOUDFLARE_ACCOUNT_ID to the id of the one to use (`npx wrangler whoami` lists them)' })
+	if (who.code !== 0 || accounts === null) throw stop('wrangler is not signed in to Cloudflare.', { ...retry, first: 'run `pnpm exec wrangler login` (a free account is enough)' })
+	if (accounts.length > 1 && !deps.env.CLOUDFLARE_ACCOUNT_ID) throw stop('This login reaches more than one Cloudflare account.', { ...retry, first: 'set CLOUDFLARE_ACCOUNT_ID to the id of the one to use (`pnpm exec wrangler whoami` lists them)' })
 	account = deps.env.CLOUDFLARE_ACCOUNT_ID ?? accounts[0]?.id
-	if (!account) throw stop('This login reaches no Cloudflare account.', { ...retry, first: 'check `npx wrangler whoami`' })
+	if (!account) throw stop('This login reaches no Cloudflare account.', { ...retry, first: 'check `pnpm exec wrangler whoami`' })
 	const accountName = accounts.find((entry) => entry.id === account)?.name
 	const where = `account ${accountName ? `"${accountName}" (${account})` : account}`
 	if (record && record.account !== account) throw stop(`This checkout owns "${record.name}" on another Cloudflare account (${record.account}).`, { ...retry, first: `set CLOUDFLARE_ACCOUNT_ID=${record.account}` })
@@ -425,7 +425,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	step(2, `Checking whether "${name}" exists on ${where}`)
 	const probe = await run(['deployments', 'list', '--name', name, '--json'])
 	const exists = probe.code === 0
-	if (!exists && !FREE.test(probe.stdout + probe.stderr)) throw stop(`Could not tell whether a Worker named "${name}" exists, so nothing was deployed:\n${tail(probe.stdout + probe.stderr)}`, { ...retry, first: 'check your network and that `npx wrangler whoami` works with this account' })
+	if (!exists && !FREE.test(probe.stdout + probe.stderr)) throw stop(`Could not tell whether a Worker named "${name}" exists, so nothing was deployed:\n${tail(probe.stdout + probe.stderr)}`, { ...retry, first: 'check your network and that `pnpm exec wrangler whoami` works with this account' })
 	if (exists && record && !record.known) await claimOrStop(run, name, record, home.state, say)
 	const vars = { ...defaults, ...record?.vars }
 	for (const [flag, setting] of Object.entries(SETTINGS)) if (args[flag] !== undefined) vars[setting.var] = args[flag]
@@ -452,7 +452,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	if (plan.adopt) {
 		home.setAside(say)
 		save({ holdsKeys: false, done: true, known: true, label: null, url: null })
-		say(`\nAdopted "${name}". Run \`npm run setup -- --update\` to deploy this checkout's code to it (its secrets are kept), or \`npm run setup -- --rotate\` at a terminal to set a pair this checkout holds.`)
+		say(`\nAdopted "${name}". Run \`pnpm run setup --update\` to deploy this checkout's code to it (its secrets are kept), or \`pnpm run setup --rotate\` at a terminal to set a pair this checkout holds.`)
 		return 0
 	}
 
@@ -527,10 +527,10 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	step(6, 'Done')
 	say(`\nYour service is at ${origin}\n`)
 	say(`  Pair your phone:  ${origin}/ui`)
-	say(pair ? '  The page password is API_TOKEN in .install/secrets.env. Never paste it into a chat.' : `  This checkout does not hold the page password: it is the API_TOKEN the Worker had before. Run \`npm run setup -- --rotate\`${holdsKeys ? '' : ' in your own terminal'} to set a pair this checkout holds.`)
+	say(pair ? '  The page password is API_TOKEN in .install/secrets.env. Never paste it into a chat.' : `  This checkout does not hold the page password: it is the API_TOKEN the Worker had before. Run \`pnpm run setup --rotate\`${holdsKeys ? '' : ' in your own terminal'} to set a pair this checkout holds.`)
 	say(`  Give an agent:    ${origin}/llms.txt`)
 	if (pair) say('  Its key is the one line of .install/agent-token: give the agent that file, or its content through the agent\'s secret setting. Never paste it into a chat.')
-	if (pair && keysTo && result.otherBuild) say('  The keys were not checked: the Worker serves another build of wa.mjs than this checkout holds (normal after a git pull, before an update). `npm run setup -- --update` deploys this checkout\'s code and checks them.')
+	if (pair && keysTo && result.otherBuild) say('  The keys were not checked: the Worker serves another build of wa.mjs than this checkout holds (normal after a git pull, before an update). `pnpm run setup --update` deploys this checkout\'s code and checks them.')
 	if (pair && !keysTo) say(`  The keys were not checked: no deploy of this checkout printed this address, and a key goes only to such an address. Check them with the CLI: \`node wa.mjs login --url ${origin} --token-file .install/agent-token\`, then \`node wa.mjs account status\`.`)
 	if (!pair) say('  The keys were not checked: this checkout does not hold them. Only /ui, /llms.txt and /wa.mjs were checked.')
 	say(vars.SERVICE_MODE === 'read-send'

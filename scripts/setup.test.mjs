@@ -228,7 +228,7 @@ function assertInvariants(h, r, where = '') {
 	for (const call of deploys.filter((one) => one.secretsFile)) assert.equal(call.secretsFile.mode, '600')
 }
 
-const NEXT = /^Next: (?:(.*), then run|run) npm run setup(?: -- (.*?))?( in your own terminal, without --yes)?$/m
+const NEXT = /^Next: (?:(.*), then run|run) pnpm run setup(?: (--.*?))?( in your own terminal, without --yes)?$/m
 
 /** What a person does before the printed command, done to the fake world: each is a step the setup names. */
 function doFirst(h, first) {
@@ -239,7 +239,7 @@ function doFirst(h, first) {
 	if (/register your subdomain/.test(first)) return void (h.world().deployFails = null)
 	if (/in place of YOUR-SUBDOMAIN/.test(first)) return // follow puts the subdomain into the command
 	if (/check your network/.test(first)) return void (h.world().listFails = null)
-	if (/npx wrangler login/.test(first)) return void (h.world().loggedIn = true)
+	if (/pnpm exec wrangler login/.test(first)) return void (h.world().loggedIn = true)
 	const account = /^set CLOUDFLARE_ACCOUNT_ID=(\S+)$/.exec(first)
 	if (account) return void (h.state.env.CLOUDFLARE_ACCOUNT_ID = h.state.human.CLOUDFLARE_ACCOUNT_ID = account[1])
 	assert.fail(`a first step the test cannot follow: ${first}`)
@@ -480,7 +480,7 @@ test('the second review, as written: a failed deploy over a Worker not owned can
 	assert.equal((await h.run(['--adopt'], { interactive: true, human: true })).code, 0)
 	const update = await h.run(['--yes', '--update'])
 	assert.match(update.text, /holds none of the required secrets/)
-	assert.match(update.text, /^Next: run npm run setup -- --rotate in your own terminal, without --yes$/m)
+	assert.match(update.text, /^Next: run pnpm run setup --rotate in your own terminal, without --yes$/m)
 	assert.equal(h.record().holdsKeys, false)
 	const agent = await h.run(['--yes', '--rotate'])
 	assert.equal(agent.code, 1)
@@ -537,7 +537,7 @@ test('keys go only to the address the deploy printed or a completed run recorded
 	for (const bad of ['https://evil.example', `https://${NAME}.acme.workers.dev.evil.example`, `https://x${NAME}.acme.workers.dev`, `https://${NAME}.a.b.workers.dev`, `http://${NAME}.acme.workers.dev`, `${ADDRESS}/`]) assert.equal(workerOrigin(NAME, bad), null, bad)
 	const quiet = harness({ world: { quiet: true } })
 	const first = await quiet.run(['--yes'])
-	const placeholder = /^Next: find your workers\.dev subdomain in the Cloudflare dashboard \(Workers & Pages, "Your subdomain"\) and put it in place of YOUR-SUBDOMAIN, then run npm run setup -- --yes --url https:\/\/wacli-claudeflare\.YOUR-SUBDOMAIN\.workers\.dev$/m
+	const placeholder = /^Next: find your workers\.dev subdomain in the Cloudflare dashboard \(Workers & Pages, "Your subdomain"\) and put it in place of YOUR-SUBDOMAIN, then run pnpm run setup --yes --url https:\/\/wacli-claudeflare\.YOUR-SUBDOMAIN\.workers\.dev$/m
 	assert.match(first.text, placeholder)
 	const copied = await quiet.run(['--yes', '--url', `https://${NAME}.YOUR-SUBDOMAIN.workers.dev`]) // the line copied as printed stops with the same line, not another
 	assert.match(copied.text, /--url still holds the placeholder YOUR-SUBDOMAIN/)
@@ -609,7 +609,7 @@ test('a lock keeps two runs apart and names the way out', async () => {
 	const [a, b] = await Promise.all([h.run(['--yes']), h.run(['--yes'])])
 	assert.deepEqual([a.code, b.code].toSorted((x, y) => x - y), [0, 1])
 	assert.match((a.code === 1 ? a : b).text, new RegExp(`holds \\S+lock \\(process ${process.pid}\\)`))
-	assert.match((a.code === 1 ? a : b).text, /^Next: if none is running, delete \S+lock, then run npm run setup -- --yes$/m)
+	assert.match((a.code === 1 ? a : b).text, /^Next: if none is running, delete \S+lock, then run pnpm run setup --yes$/m)
 	writeFileSync(h.file('lock'), 'not a pid\n')
 	assert.match((await h.run(['--yes'])).text, /Another run of the setup holds \S+lock\. Wait/)
 	rmSync(h.file('lock'))
@@ -682,7 +682,7 @@ test('--dry-run prints the plan and reaches nothing; --help and README list ever
 	}
 	const bad = await h.run(['--nope'])
 	assert.equal(bad.code, 1)
-	assert.match(bad.text, /Usage: npm run setup/)
+	assert.match(bad.text, /Usage: pnpm run setup/)
 })
 
 test('runs from another working directory, as a script, and --dry-run there touches nothing and shows the repository\'s own defaults', () => {
@@ -695,7 +695,7 @@ test('runs from another working directory, as a script, and --dry-run there touc
 	assert.equal(existsSync(join(REPO, '.install')), false)
 })
 
-test('the install folder is ignored by git and `npm run setup` runs this script', () => {
+test('the install folder is ignored by git and `pnpm run setup` runs this script', () => {
 	assert.match(readFileSync(join(REPO, '.gitignore'), 'utf8'), /^\.install\/$/m)
 	assert.equal(JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).scripts.setup, 'node scripts/setup.mjs')
 })
@@ -733,7 +733,7 @@ test('a Worker changed outside this checkout is not overwritten unasked: wrangle
 	assert.equal(h.worker().deploys, 1)
 	assert.equal(h.worker().changed, true)
 	assert.match(agent.text, /wrangler stopped before uploading anything: "wacli-claudeflare" was changed outside this checkout/)
-	assert.match(agent.text, /^Next: run npm run setup -- --update in your own terminal, without --yes$/m)
+	assert.match(agent.text, /^Next: run pnpm run setup --update in your own terminal, without --yes$/m)
 	const declined = await h.run(['--update'], { interactive: true, human: true, answer: 'declines' })
 	assert.match(declined.text, /Not confirmed\. Nothing was uploaded\./)
 	assert.equal(h.worker().changed, true)
@@ -760,7 +760,7 @@ test('wrangler acts on the account the setup chose and printed: it is passed to 
 		assert.equal(pinned.code, refused ? 1 : 0, pinned.text)
 		if (refused) {
 			assert.match(pinned.text, /wrangler\.jsonc sets account_id b{32}, which wrangler takes before anything the setup passes/)
-			assert.match(pinned.text, /^Next: remove account_id from wrangler\.jsonc, then run npm run setup -- --yes$/m)
+			assert.match(pinned.text, /^Next: remove account_id from wrangler\.jsonc, then run pnpm run setup --yes$/m)
 			assert.equal(pinned.calls.length, 1)
 		}
 	}
@@ -785,7 +785,7 @@ test('a failed first deploy whose name someone else then takes is not deployed o
 			assert.equal(next.calls.filter(isDeploy).length, 0)
 			assert.deepEqual(h.worker().secrets, THEIRS)
 			assert.match(next.text, /no deploy of this checkout is known to have reached it: the last one did not finish, and none of its recent versions carries this install's tag \(setup-[0-9a-f]{16}\)\. Either that deploy landed without saying so, or someone else made a Worker of this name since/)
-			assert.match(next.text, /^Next: move \S+install\.json away, then run npm run setup -- --adopt --name wacli-claudeflare in your own terminal, without --yes$/m)
+			assert.match(next.text, /^Next: move \S+install\.json away, then run pnpm run setup --adopt --name wacli-claudeflare in your own terminal, without --yes$/m)
 			h.world().versionsFail = 'Authentication error [code: 10000]'
 			assert.match((await h.run(['--yes'])).text, /its versions could not be read/)
 		} else {
@@ -804,7 +804,7 @@ test('keys that fail on a run that deploys nothing lead to --rotate, with what i
 	assertInvariants(h, r)
 	assert.equal(r.code, 1)
 	assert.match(r.text, /Running the same command again changes nothing\. --rotate sets a new pair: it signs everyone out of \/ui, and the agent key you gave out stops working until you give the new one\./)
-	assert.match(r.text, /^Next: run npm run setup -- --yes --rotate$/m)
+	assert.match(r.text, /^Next: run pnpm run setup --yes --rotate$/m)
 	assert.equal((await follow(h, r, 'keys fail')).code, 0)
 	assert.deepEqual({ ...h.worker().secrets }, h.pair())
 })

@@ -12,7 +12,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 ## What you need
 
 - A Cloudflare account on the Free plan, and a `workers.dev` subdomain registered on it (Cloudflare dashboard, Workers & Pages, "Your subdomain").
-- Node 22 or later, and `git`.
+- Node 22 or later, pnpm 11 (`npm install --global pnpm@11`, or `corepack enable`), and `git`.
 - A phone with WhatsApp.
 - A terminal, or an AI agent you trust with your Cloudflare login. An agent runs the setup with `--yes`, which installs on a free name or deploys to the Worker this checkout owns, and prints the account and the Worker name before it deploys. Adopting a Worker, rotating the secrets of an adopted one, and replacing changes someone made to your Worker outside this checkout take you typing the Worker's name in your own terminal. Typing the name is a confirmation, not proof that a person typed it: an agent can drive a terminal. So the setup refuses those steps under `--yes`, without a terminal, and wherever CI or one of wrangler's own signs of an AI agent is set (`CLAUDECODE`, `CODEX_THREAD_ID` and the others wrangler checks). An agent it does not recognise is not stopped by this. The setup hides from wrangler that an agent runs it, because wrangler otherwise registers a `workers.dev` subdomain on its own, named after the folder; without a subdomain the deploy stops and says where to register one.
 
@@ -23,14 +23,14 @@ macOS and Linux are the tested systems. Windows is untested.
 ```
 git clone <this repository> wacli-claudeflare
 cd wacli-claudeflare
-npm ci
-npx wrangler login
-npm run setup
+pnpm install --frozen-lockfile
+pnpm exec wrangler login
+pnpm run setup
 ```
 
-`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it: first `/ui`, `/llms.txt` and `/wa.mjs`, then both keys, sent only to the address the deploy printed. It ends by printing your address. After a failure it prints a `Next:` line with the command to run. Usually that is the same command again: it sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy.
+`pnpm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it: first `/ui`, `/llms.txt` and `/wa.mjs`, then both keys, sent only to the address the deploy printed. It ends by printing your address. After a failure it prints a `Next:` line with the command to run. Usually that is the same command again: it sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy.
 
-Options go after `--`, for example `npm run setup -- --name my-whatsapp --interval 30`:
+Options go right after the script name, with no `--` (pnpm would pass it on), for example `pnpm run setup --name my-whatsapp --interval 30`:
 
 | Option | Meaning |
 |---|---|
@@ -75,8 +75,8 @@ Nothing here needs a payment method.
 
 ```
 git pull
-npm ci
-npm run setup -- --update
+pnpm install --frozen-lockfile
+pnpm run setup --update
 ```
 
 `--update` deploys the new code and keeps your secrets and your data.
@@ -86,10 +86,10 @@ npm run setup -- --update
 If you installed from another clone, or lost `.install/`, this checkout does not own your Worker, and the setup refuses to deploy to it, with every flag. To make it this checkout's, run, in your own terminal:
 
 ```
-npm run setup -- --adopt --name <name>
+pnpm run setup --adopt --name <name>
 ```
 
-It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. It is refused under `--yes`, without a terminal, and where CI or an agent's variable is set: run it yourself, outside the agent. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `npm run setup -- --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
+It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. It is refused under `--yes`, without a terminal, and where CI or an agent's variable is set: run it yourself, outside the agent. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `pnpm run setup --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
 
 ## What the setup never does
 
@@ -107,14 +107,14 @@ What remains: if a Worker this checkout installed is deleted and someone on your
 ## Remove
 
 1. Open `/ui` and unlink the phone. If that fails, remove the device in WhatsApp on your phone (Settings, Linked devices).
-2. `npx wrangler delete --name <name>`. This deletes the Worker. Treat its database as gone with it (every stored chat, message and the WhatsApp session) and do not count on getting it back. Whether Cloudflare erases the stored data at once has not been checked.
+2. `pnpm exec wrangler delete --name <name>`. This deletes the Worker. Treat its database as gone with it (every stored chat, message and the WhatsApp session) and do not count on getting it back. Whether Cloudflare erases the stored data at once has not been checked.
 3. `rm -rf .install`.
 
 ## Secrets
 
 - `.install/secrets.env` holds `API_TOKEN` (the page password) and `AGENT_TOKEN` (the agent's key). `.install/agent-token` holds the agent key alone. The folder is mode 700 and the files 600. Nothing else holds them but Cloudflare.
 - The setup never prints a secret and never passes one on a command line.
-- To replace both: `npm run setup -- --rotate`. It signs you out of `/ui` and the old agent key stops working. Give the agent the new one.
+- To replace both: `pnpm run setup --rotate`. It signs you out of `/ui` and the old agent key stops working. Give the agent the new one.
 - Give an agent only `.install/agent-token`, or its content through the agent's secret setting. `.install/secrets.env` holds the page password and is yours alone.
 - Anyone who holds `API_TOKEN` can pair and unlink the account. Anyone who holds `AGENT_TOKEN` can read every stored message.
 

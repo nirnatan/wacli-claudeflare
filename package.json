@@ -10,13 +10,13 @@
     "setup": "node scripts/setup.mjs",
     "types": "wrangler types",
     "dev": "wrangler dev --local --port 8788",
-    "typecheck": "npm run gen && wrangler types && tsc --noEmit",
+    "typecheck": "pnpm run gen && wrangler types && tsc --noEmit",
     "lint": "wrangler types && oxlint --report-unused-disable-directives --deny-warnings",
-    "test": "npm run gen && vitest run --project 'unit-*' --coverage",
+    "test": "pnpm run gen && vitest run --project 'unit-*' --coverage",
     "gen:cli": "CLI_SPEC_WRITE=1 vitest run --project unit-cli",
-    "test:canary": "npm run gen && vitest run --project canary",
-    "check:local-auth": "npm run gen && node scripts/check-local-auth.mjs",
-    "check:local-mcp": "npm run gen && node scripts/check-local-mcp.mjs"
+    "test:canary": "pnpm run gen && vitest run --project canary",
+    "check:local-auth": "pnpm run gen && node scripts/check-local-auth.mjs",
+    "check:local-mcp": "pnpm run gen && node scripts/check-local-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
@@ -34,6 +34,8 @@
     "@vitest/coverage-istanbul": "4.1.11",
     "esbuild": "0.28.1",
     "jsqr": "1.4.0",
+    "libsignal": "6.0.0",
+    "miniflare": "5.20261123.1-beta",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
@@ -41,7 +43,5 @@
     "wrangler": "4.168.0",
     "ws": "8.23.1"
   },
-  "overrides": {
-    "workerd": "1.20261123.1"
-  }
+  "packageManager": "pnpm@11.17.0"
 }

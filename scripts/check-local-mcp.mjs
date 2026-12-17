@@ -62,7 +62,7 @@ async function main() {
   const split = CASES.find((each) => each.name === 'AGENT_TOKEN given with --var')
   const envFile = join(scratch, 'secrets.env')
   writeFileSync(envFile, envFileFor(split, tokens), { mode: 0o600 })
-  const child = startGroup('npx', argsFor(split, { port: PORT, envFile, persistTo: join(scratch, 'state'), tokens }), scratch)
+  const child = startGroup('pnpm', ['exec', ...argsFor(split, { port: PORT, envFile, persistTo: join(scratch, 'state'), tokens })], scratch)
   let failed = false
   try {
     const base = `http://127.0.0.1:${PORT}`

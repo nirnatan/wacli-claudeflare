@@ -343,7 +343,7 @@ describe('who reads the secrets', () => {
 		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
 		'../src/llms.ts: - Your key is the Worker secret \\`AGENT_TOKEN\\`: a separate secret that carries \\`read\\` and \\`sync\\` only. It must be at least 32 characters and differ from the page password.',
 		'../src/llms.ts: - Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \\`AGENT_TOKEN\\` first.',
-		'../src/llms.ts: npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
+		'../src/llms.ts: pnpm exec wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
 		'../src/llms.ts: Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \\`Authorization: Bearer <AGENT_TOKEN>\\`. The tools are the commands above with underscores (\\`chats_list\\`).',
 		'../src/ui/views.ts: ? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent\'s key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`',
 		'../src/ui/views.ts: : html`<p class="muted">An agent\'s key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`',

@@ -101,7 +101,7 @@ async function runCase(testCase, port) {
   const tokens = freshTokens()
   const envFile = join(scratch, 'secrets.env')
   writeFileSync(envFile, envFileFor(testCase, tokens), { mode: 0o600 })
-  const child = startGroup('npx', argsFor(testCase, { port, envFile, persistTo: join(scratch, 'state'), tokens }), scratch)
+  const child = startGroup('pnpm', ['exec', ...argsFor(testCase, { port, envFile, persistTo: join(scratch, 'state'), tokens })], scratch)
   try {
     const base = `http://127.0.0.1:${port}`
     await ready(base, child)

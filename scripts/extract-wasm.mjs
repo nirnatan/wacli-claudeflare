@@ -1,12 +1,16 @@
 // Turns whatsapp-rust-bridge's inlined base64 WASM into a static .wasm import that workerd can load.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { findPackageJSON } from 'node:module'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const outDir = `${root}src/gen`
 mkdirSync(outDir, { recursive: true })
 
-const lines = readFileSync(`${root}node_modules/whatsapp-rust-bridge/dist/index.js`, 'utf8').split('\n')
+const baileys = pathToFileURL(realpathSync(`${root}node_modules/baileys/package.json`))
+const bridge = join(dirname(findPackageJSON('whatsapp-rust-bridge', baileys)), 'dist/index.js') // resolved as Baileys imports it, since pnpm does not hoist it; its exports hide dist/index.js
+const lines = readFileSync(bridge, 'utf8').split('\n')
 const start = lines.findIndex((l) => l.startsWith('var forceNoSimd'))
 const end = lines.findIndex((l) => l.startsWith('var __wasmSimdActive'))
 if (start === -1 || end === -1 || end < start) {
