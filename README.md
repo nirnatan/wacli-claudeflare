@@ -68,9 +68,16 @@ Cloudflare Zero Trust has a free plan, and it asks for payment details when you 
 1. In the Cloudflare dashboard, open Zero Trust and create a self-hosted Access application. Give it the one path `<name>.<your-subdomain>.workers.dev/ui`, and a policy that allows only you. Leave every other path outside it: `/v1/...` (the API and MCP), `/wa.mjs` and `/llms.txt` take the agent's key, not an Access login.
 2. Copy two values: your team domain (`<team>.cloudflareaccess.com`) and the application's AUD tag (on the application's overview page).
 3. Set them as secrets, one at a time, so neither is typed on a command line: `npx wrangler secret put ACCESS_TEAM_DOMAIN`, then `npx wrangler secret put ACCESS_AUD`. If wrangler refuses because the newest version is not the deployed one, read "Auth" in `AGENTS.md` first.
-4. Check: `GET /v1/version` with a bearer reads `pages: { mode: "access" }`. A value that is malformed, or only one of the two set, reads `misconfigured` and the pages stay closed.
+4. Recommended: set `ACCESS_EMAILS` the same way, to a comma-separated list of the emails that may sign in (`you@example.com,partner@example.com`). Whoever is signed in can pair and unlink your WhatsApp, and without this list every email your Access policy lets through is accepted, so a loosened policy is enough to hand over the account. Emails are compared without regard to case. A list with an entry that has no `@`, or a list set without the two Access settings, closes the pages.
+5. Check: `GET /v1/version` with a bearer reads `pages: { mode: "access" }`. A value that is malformed, or only one of the two set, reads `misconfigured` and the pages stay closed.
 
-Not verified against a live Access application: that an application on one path of a `workers.dev` host delivers its token to the Worker, what a client that is not a browser gets, and the sign-out link (`/cdn-cgi/access/logout`). Check them on your first sign-in. If sign-in fails, remove both settings to return to the password.
+Things to know:
+
+- `npm run setup` does not know about Access yet. After you turn it on, `--update` and `--rotate` still deploy, then report that `/ui` did not answer 200 (it now answers 403 without a token). The next pull request teaches the installer.
+- The settings belong to the deploy that holds them. A Preview deployment keeps the password sign-in unless you set the same settings for it too.
+- If sign-in fails, remove the settings to return to the password.
+
+Not verified against a live Access application: that an application on one path of a `workers.dev` host delivers its token to the Worker, what a client that is not a browser gets, and the sign-out link (`/cdn-cgi/access/logout`). **Check the first one before anything else.** Cloudflare may only let Access cover a whole `workers.dev` host. Then the API, the MCP endpoint, `/wa.mjs` and `/llms.txt` would be blocked for the agent too. If that happens, remove the Access application and the settings, which restores everything, and report it.
 
 ## What the Free plan limits
 
