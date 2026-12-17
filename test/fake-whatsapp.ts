@@ -53,8 +53,13 @@ export const fail = (message: string) => (): Promise<never> => Promise.reject(ne
  * Each `lid-mapping.update` is stored as Baileys' own listener stores it (`Socket/chats.js` about 1129-1136), through the signal repository the service
  * gives Baileys (`makeSignalRepository`) over the account's key store: two rows a new mapping, written after the map that carried the event.
  *
+ * The offline queue (`offlineQueue`) follows WhatsApp as WA Web meets it (WhiskeySockets/Baileys#3014, from `WAWebOfflineHandler`; and #2926, measured
+ * on an rc14 account): `<ib><offline_preview count=.../>`, then one batch per `<ib><offline_batch count="N"/></ib>` sent (`batchRequests`), the
+ * first of which Baileys' own `offline_preview` handler sends, and the `<ib><offline/>` end marker with the batch that empties the queue (as the
+ * upstream test plays it; **inferred**). Each stanza reaches `ws` as a `frame` with an `offline` attribute, then goes the way `receive` takes it.
+ *
  * What it does not model, which only a live check proves: a rejected phone number, an expired code, a failed request, Baileys' decryption, the
- * offline queue's size and its processing ten stanzas at a time, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
+ * offline queue's processing ten stanzas at a time, that the server holds live stanzas behind an unfinished queue, what WhatsApp redelivers, and any crypto. It runs none of Baileys' socket code;
  * `deliver`, `receive` and `liveMessage` imitate the paths a message takes, and `receive` records the receipt that Baileys sends before it emits.
  */
 export class FakeSocket implements WaSocket {
@@ -64,6 +69,7 @@ export class FakeSocket implements WaSocket {
 	readonly ws = new EventEmitter() // Baileys' frame emitter: only the `CB:ib` the service listens to is played
 	readonly calls: string[] = []
 	readonly groupQueries: string[] = [] // the ids of the group queries sent, answered or not
+	readonly batchRequests: number[] = [] // the count of each `offline_batch` request sent, Baileys' first included
 	readonly creds: AuthenticationCreds
 	sendLogout: () => Promise<void> = async () => {}
 	sendPairingRequest: () => Promise<string> = async () => 'ABCD1234'
@@ -81,6 +87,8 @@ export class FakeSocket implements WaSocket {
 	#awaiting: ReturnType<typeof setTimeout> | undefined
 	#paused: ReturnType<typeof setTimeout> | undefined
 	#done = { bootstrap: false, recent: false }
+	#queue: WAMessage[] = [] // what WhatsApp still holds of the offline queue
+	#queueTotal = 0
 
 	constructor(creds: AuthenticationCreds, keys: SignalKeyStore = { get: async () => ({}), set: async () => {} }) {
 		this.creds = creds
@@ -196,8 +204,38 @@ export class FakeSocket implements WaSocket {
 		this.ev.emit('creds.update', { myAppStateKeyId: 'AAAAAA==' })
 	}
 
-	/** Baileys' `sendNode`, which throws `Connection Closed` when the WebSocket is not open. */
-	sendNode: (node: BinaryNode) => Promise<void> = async () => {}
+	/** Baileys' `sendNode`, which throws `Connection Closed` when the WebSocket is not open. WhatsApp answers an `offline_batch` request with the next batch of the queue. */
+	sendNode: (node: BinaryNode) => Promise<void> = async (node) => this.#answerBatch(node)
+
+	/** WhatsApp holds these stanzas for the device: it announces them, and Baileys asks for the first batch (`Socket/socket.js` about 805-812). */
+	offlineQueue(messages: readonly WAMessage[]): Promise<void> {
+		this.#queue = [...messages]
+		this.#queueTotal = messages.length
+		this.ib({ tag: 'offline_preview', attrs: { count: String(messages.length), message: String(messages.length), receipt: '0', notification: '0', appdata: '0', call: '0', status: '0' } })
+		return this.#answerBatch({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] })
+	}
+
+	get queueLeft(): number {
+		return this.#queue.length
+	}
+
+	async #answerBatch(node: BinaryNode): Promise<void> {
+		const child = Array.isArray(node.content) ? node.content[0] : undefined
+		if (node.tag !== 'ib' || child?.tag !== 'offline_batch') return
+		const count = Number(child.attrs.count)
+		this.batchRequests.push(count)
+		await Promise.resolve() // the answer comes after the request
+		if (this.#closed || this.#queueTotal === 0) return
+		const batch = this.#queue.splice(0, count)
+		await Promise.all(batch.map((message) => {
+			this.ws.emit('frame', { tag: 'message', attrs: { id: message.key.id ?? '', offline: '1' } })
+			return this.receive(message)
+		}))
+		if (this.#queue.length === 0) {
+			this.queueSent(this.#queueTotal)
+			this.#queueTotal = 0
+		}
+	}
 
 	#waitForMessage(id: string, timeoutMs: number): Promise<BinaryNode | undefined> {
 		return new Promise((resolve, reject) => {
@@ -330,9 +368,11 @@ export class FakeSocket implements WaSocket {
 		return handled
 	}
 
-	/** An `ib` stanza with these children, as Baileys' frame decoder emits it after its own handlers. */
+	/** An `ib` stanza with these children, as Baileys' frame decoder emits it: as a `frame` first, then to `CB:ib` after its own handlers. */
 	ib(...children: BinaryNode[]): void {
-		this.ws.emit('CB:ib', { tag: 'ib', attrs: { from: 's.whatsapp.net' }, content: children })
+		const node: BinaryNode = { tag: 'ib', attrs: { from: 's.whatsapp.net' }, content: children }
+		this.ws.emit('frame', node)
+		this.ws.emit('CB:ib', node)
 	}
 
 	/** The server has sent the whole queue: `CB:ib,,offline` flushes, then announces `receivedPendingNotifications` (`Socket/socket.js` about 832-840). Production never saw it (2026-12-14). */

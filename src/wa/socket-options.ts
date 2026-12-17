@@ -61,7 +61,14 @@ type EventBus = ReturnType<typeof makeEventBuffer>
 
 export interface WaSocket { // the part of a Baileys socket the session drives, small enough for tests to fake
 	readonly ev: { on<E extends SocketEvent>(event: E, listener: (arg: BaileysEventMap[E]) => void): void } & Pick<EventBus, 'emit' | 'process' | 'buffer' | 'flush' | 'isBuffering' | 'destroy'> // what the sync needs: Baileys' buffer, which hands `process` consolidated maps
-	readonly ws: { on(event: 'CB:ib', listener: (node: BinaryNode) => void): unknown; emit(event: `TAG:${string}`): boolean; eventNames(): (string | symbol)[] } // `CB:ib`: every `ib` stanza, whatever its first child, after Baileys' own handlers; `TAG:<id>`: the answer to a query, whose wait is the only `TAG:` listener
+	readonly ws: { // Baileys' frame emitter
+		on(event: 'CB:ib' | 'CB:status', listener: (node: BinaryNode) => void): unknown // `CB:ib`: every `ib` stanza, whatever its first child, after Baileys' own handlers
+		on(event: 'frame', listener: (frame: BinaryNode | Uint8Array) => void): unknown // every frame, before any `CB:` handler
+		emit(event: `TAG:${string}`): boolean // the answer to a query, whose wait is the only `TAG:` listener
+		emit(event: 'CB:message', node: BinaryNode): boolean
+		eventNames(): (string | symbol)[]
+	}
+	sendNode(node: BinaryNode): Promise<void>
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>

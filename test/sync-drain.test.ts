@@ -61,6 +61,7 @@ describe('the drain report on the sync line', () => {
 				mapEvents: { 'creds.update': 1, 'connection.update': 2, 'messages.upsert': 1 },
 				upserts: { append: 1 },
 				ib: { offline: { count: 1, firstMs: 500, notFirst: 0, attrs: { count: 0 } } },
+				offline: { stanzas: 0, requests: 0 }, // the queue was delivered as events, not frames
 				logger: { written: 0, dropped: 0 },
 				history: { recentMs: null, counterMs: null, chunks: 0, sets: 0, pendingMs: null },
 			})
@@ -200,7 +201,7 @@ describe('the drain report itself', () => {
 		const lines = captureLogs()
 		const mapEvents = { 'messaging-history.set': 1, 'newsletter-participants.update': 2, 'message-receipt.update': 3, other: 4 }
 		const ib = { offline_preview: { count: 1, firstMs: -40, notFirst: 0, attrs: { count: 12, notification: 1 } }, downgrade_webclient: { count: 1, firstMs: 3, notFirst: 0 } }
-		log(syncLine('acct', { trigger: 'alarm', run: 'partial', durationMs: 60_000, ended: 'deadline', counters: EMPTY_COUNTERS, drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, logger: { written: 1, dropped: 0 }, history: { recentMs: null, counterMs: null, chunks: 0, sets: 0, pendingMs: null } }, consecutiveFailures: 0, budgetRows: 1, budgetLimit: 70_000 }))
-		expect(lines[0]).toMatchObject({ kind: 'sync', drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, logger: { written: 1, dropped: 0 } } })
+		log(syncLine('acct', { trigger: 'alarm', run: 'partial', durationMs: 60_000, ended: 'deadline', counters: EMPTY_COUNTERS, drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, offline: { stanzas: 100, requests: 0 }, logger: { written: 1, dropped: 0 }, history: { recentMs: null, counterMs: null, chunks: 0, sets: 0, pendingMs: null } }, consecutiveFailures: 0, budgetRows: 1, budgetLimit: 70_000 }))
+		expect(lines[0]).toMatchObject({ kind: 'sync', drain: { flagMs: null, maps: 10, lastMapMs: null, lastBufferingMs: 0, buffering: true, mapEvents, upserts: { append: 2 }, ib, offline: { stanzas: 100, requests: 0 }, logger: { written: 1, dropped: 0 } } })
 	})
 })

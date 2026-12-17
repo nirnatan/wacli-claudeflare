@@ -389,6 +389,7 @@ export class SyncRunner implements SyncPort {
 			this.#askGroups(run, intake, now)
 			this.#askAppState(run, intake, now)
 		}
+		intake.continueQueue(now)
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
