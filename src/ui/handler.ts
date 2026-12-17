@@ -1,6 +1,8 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
+import { forgetStoredKey } from '../api-key'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput } from '../commands/registry'
+import { commandEntries } from '../commands/registry'
 import { runCommand } from '../commands/run'
 import { readAuth, readPages, secretsOf } from '../auth'
 import type { AuthSetting } from '../auth'
@@ -11,12 +13,12 @@ import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
 import type { Markup } from './html'
-import { accountPath } from './paths'
+import { accountPath, keyPath } from './paths'
 import type { AccountAction } from './paths'
 import { passedAccess } from './access'
 import { clearedSession, hasSession, issueSession } from './session-cookie'
-import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, noticePage, signInPage } from './views'
-import type { Via } from './views'
+import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, newKeyPage, noticePage, signInPage } from './views'
+import type { KeyView, Via } from './views'
 
 const SECURITY_HEADERS = {
 	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -31,6 +33,7 @@ interface Context {
 	readonly auth: AuthSetting
 	readonly via: Via // how the pages sign in on this deploy
 	readonly account: string // the validated name from the path; empty on routes without one
+	readonly origin: string
 	readonly form: URLSearchParams
 	readonly query: URLSearchParams
 	readonly signedIn: boolean
@@ -75,11 +78,40 @@ const cancelFailed = (context: Context, failure: CommandFailure): Response =>
 
 const ACCOUNT_PAGE_STATUS = { drawQr: true } // the account draws the QR, so the gateway stays inside its 10 ms of CPU
 
+const SEND_COMMAND_EXISTS = commandEntries.some(([, command]) => command.effect === 'outbound')
+
+/** The key lives in the default account, whichever account's page is open. */
+async function keyView(context: Context): Promise<KeyView | CommandFailure> {
+	const status = await runCommand(context.env, DEFAULT_ACCOUNT, 'key.status', {}, ALL_SCOPES)
+	return status.ok ? { apiKey: status.value.apiKey, sendCommandExists: SEND_COMMAND_EXISTS } : status
+}
+
+async function accountResponse(context: Context, status: Parameters<typeof accountPage>[1], httpStatus: number, retry?: Parameters<typeof accountPage>[6]): Promise<Response> {
+	const key = await keyView(context)
+	if ('ok' in key) return commandFailed(context, key)
+	return reply(httpStatus, accountPage(context.account, status, context.mode, context.auth, context.via, key, retry))
+}
+
 async function startFailed(context: Context, failure: CommandFailure): Promise<Response> {
 	if (failure.code !== 'params') return commandFailed(context, failure)
 	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS, ALL_SCOPES)
 	if (!status.ok) return commandFailed(context, status)
-	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, { error: failure.error, phone: context.form.get('phone') ?? '' }))
+	return accountResponse(context, status.value, 400, { error: failure.error, phone: context.form.get('phone') ?? '' })
+}
+
+const CONFIRM_NEEDED = 'Tick the box to confirm that the current key stops working.'
+
+async function changeKey(context: Context, action: 'rotate' | 'revoke'): Promise<Response> {
+	const here = { ...context, account: DEFAULT_ACCOUNT } // the failure page links back to a real account
+	const key = await keyView(context)
+	if ('ok' in key) return commandFailed(here, key)
+	if ((key.apiKey !== null || action === 'revoke') && !context.form.has('confirm')) return reply(400, failurePage(DEFAULT_ACCOUNT, 'params', CONFIRM_NEEDED, context.via))
+	const send = context.form.has('send')
+	const result = await runCommand(context.env, DEFAULT_ACCOUNT, action === 'rotate' ? 'key.rotate' : 'key.revoke', action === 'rotate' ? { send } : {}, ALL_SCOPES)
+	forgetStoredKey() // this isolate refuses the old key at once; others within the cache's 30 seconds
+	if (!result.ok) return commandFailed(here, result)
+	if ('key' in result.value) return reply(200, newKeyPage(result.value.key, result.value.send, context.origin, context.via)) // the key is in this response and nowhere else
+	return reply(200, noticePage({ title: 'Key revoked', text: 'The key no longer works.', signedIn: context.via, back: accountPath(DEFAULT_ACCOUNT) }))
 }
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
@@ -123,7 +155,7 @@ export const UI_ROUTES: readonly Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, ({ account, mode, auth, via }, status) => reply(200, accountPage(account, status, mode, auth, via))),
+		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, (context, status) => accountResponse(context, status, 200)),
 	},
 	{
 		method: 'POST',
@@ -143,6 +175,8 @@ export const UI_ROUTES: readonly Route[] = [
 		access: 'session',
 		handle: onCommand('auth.logout', (form) => ({ force: form.has('force') }), ({ account, via }, { unlink }) => reply(200, logoutPage(account, unlink, via))),
 	},
+	{ method: 'POST', pattern: new RegExp(`^${keyPath('rotate')}$`), access: 'session', handle: (context) => changeKey(context, 'rotate') },
+	{ method: 'POST', pattern: new RegExp(`^${keyPath('revoke')}$`), access: 'session', handle: (context) => changeKey(context, 'revoke') },
 	{
 		method: 'POST',
 		pattern: accountPattern('connect'),
@@ -182,7 +216,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	const account = route.pattern.exec(url.pathname)?.[1] ?? ''
 	if (account !== '' && !ACCOUNT_NAME.test(account)) return reply(400, invalidAccountPage(account, via))
 	const form = new URLSearchParams(posting ? await request.text() : '')
-	return route.handle({ env, mode: readServiceMode(env), auth, via, account, form, query: url.searchParams, signedIn, now })
+	return route.handle({ env, mode: readServiceMode(env), auth, via, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
 }
 
 /** Every /ui response passes here, so each one carries the security headers and no error escapes as a bare 500. */

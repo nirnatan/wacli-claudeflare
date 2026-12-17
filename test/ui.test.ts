@@ -243,6 +243,7 @@ describe('account page: unpaired', () => {
 		expect(page.forms).toEqual([
 			'Show a QR code -> /ui/accounts/ui-fresh/start',
 			'Get a pairing code -> /ui/accounts/ui-fresh/start',
+			'Generate a key -> /ui/key/rotate',
 			'Switch account -> /ui/accounts',
 			'Sign out -> /ui/logout-session',
 		])

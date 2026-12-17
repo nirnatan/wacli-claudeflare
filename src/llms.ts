@@ -33,6 +33,7 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 
 ## 2. Get your key (the owner does this once)
 
+- Or the owner presses "Generate a key" at ${origin}/ui.
 - Your key is the Worker secret \`AGENT_TOKEN\`: a separate secret that carries \`read\` and \`sync\` only. It must be at least 32 characters and differ from the page password.
 - Until the owner sets it, the page password also works as a bearer and protects nothing. Do not use the page password as a key: ask the owner to set \`AGENT_TOKEN\` first.
 - Setting it changes the deployment: from then on the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
