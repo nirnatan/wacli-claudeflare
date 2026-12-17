@@ -322,7 +322,7 @@ describe('the first sync after pairing', () => {
 			noGroupQuery,
 		))
 
-	it('stops a first sync\'s history at the pairing\'s limit less the reserve, whatever the configured budget', () =>
+	it('stops a first sync\'s history at the pairing\'s limit less the reserve, 10,000 above the configured budget', () =>
 		inAccount(
 			'hist-budget',
 			async (h) => {
@@ -339,12 +339,12 @@ describe('the first sync after pairing', () => {
 				expect(counters.historyStored).toBeGreaterThan(0)
 				expect(counters.historyStored).toBeLessThan(400)
 				expect(counters.historyStored + counters.historySkipped).toBe(400)
-				expect(h.state().budgetRows).toBeLessThan(88_050) // 90,000 less the reserve, and the one write that passes the stop
-				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', budgetLimit: 90_000 })
+				expect(h.state().budgetRows).toBeLessThan(10_550) // 12,500 less the reserve, and the one write that passes the stop
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', budgetLimit: 12_500 })
 			},
 			{ paired: false, vars: { ROWS_BUDGET: '2500' }, seed: (sql) => {
 				noGroupQuery.seed(sql)
-				new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, budgetDay: new Date().toISOString().slice(0, 10), budgetRows: 87_000 }) // the day's rows so far: the 2,500 configured would refuse the run, and half of it would store nothing
+				new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, budgetDay: new Date().toISOString().slice(0, 10), budgetRows: 9_000 }) // the day's rows so far: the 2,500 configured would refuse the run, and half of it would store nothing
 			} },
 		))
 

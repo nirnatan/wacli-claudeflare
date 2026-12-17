@@ -99,7 +99,7 @@ describe('a pairing of the owner\'s size', () => {
 				const report = ran(await joined)
 				expect(contacts).toBe(CONTACTS)
 				expect(report).toMatchObject({ outcome: 'ok', ended: 'drained', counters: { historyStored: MESSAGES, historySkipped: 0, historyStopped: null, failures: 0 } })
-				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', budgetLimit: 90_000, drain: { history: { chunks: CHUNKS, sets: CHUNKS } } })
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', budgetLimit: 80_000, drain: { history: { chunks: CHUNKS, sets: CHUNKS } } })
 				expect(report.counters.rowsWritten).toBe(56_753) // about 5 a contact and 7 a history message; production adds what the fake does not write, such as a Signal session row a message
 				expect(h.state().budgetRows).toBe(56_758) // the day's: the run and the pairing before it, under the ordinary 70,000 less the reserve, so the day's later runs still connect
 				expect(report.counters.rowsRead).toBe(191_225) // about 21 a contact, as `test/sync-writes.test.ts` measures, and 10 a history message: a sixth of a run's bound
@@ -108,7 +108,7 @@ describe('a pairing of the owner\'s size', () => {
 			noGroupQuery,
 		), 120_000)
 
-	it('keeps an ordinary run\'s history to half the day\'s budget, which the address book has already spent', () =>
+	it('keeps history to half the day\'s budget on a run that owes no first sync, after an address book has spent that half', () =>
 		inAccount('pairing-budget-ordinary', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
@@ -119,17 +119,87 @@ describe('a pairing of the owner\'s size', () => {
 			expect(report).toMatchObject({ outcome: 'ok', counters: { historyStored: 0, historySkipped: MESSAGES, historyStopped: 'budget', failures: 0 } })
 		}), 120_000)
 
-	it('connects a first sync that the configured budget would refuse, while the pairing\'s limit leaves the reserve', () =>
+	it('stores the history a cut first sync\'s next run receives before the flag, though the day has passed half its budget', () =>
 		inAccount(
-			'pairing-budget-start',
+			'pairing-budget-owed',
+			async (h) => {
+				const pairing = await pair(h)
+				pairing.close(DisconnectReason.connectionClosed) // a deploy or a close cuts the first sync before any history
+				await settle(100)
+				const lines = captureLogs()
+				const run = h.account.sync.run('alarm')
+				await flush()
+				const socket = h.wa.last
+				socket.open()
+				socket.startQueue()
+				void socket.history(INITIAL_BOOTSTRAP, chunk(0)) // the chunks WhatsApp had not had a receipt for, in the queue
+				await settle(100)
+				void socket.history(RECENT, chunk(1))
+				await settle(100)
+				socket.queueSent()
+				await settle(SYNC_TIMING.quietMs + 500)
+				expect(ran(await run)).toMatchObject({ outcome: 'ok', counters: { historyStored: 2 * MESSAGES / CHUNKS, historySkipped: 0, historyStopped: null } })
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'alarm', budgetLimit: 70_000, appState: { result: 'noKeys' } }) // the run's own stop stays the ordinary one
+			},
+			spent(40_000), // the address book the cut first sync stored: half of 70,000 would leave history nothing
+		))
+
+	it('stores a chunk that arrives while the pairing\'s run closes its socket by the pairing\'s rule, not the half', () =>
+		inAccount(
+			'pairing-budget-after-done',
 			async (h) => {
 				const socket = await pair(h)
 				const joined = h.account.sync.run('command')
 				socket.queueSent()
 				await settle(100)
+				const download = Promise.withResolvers<void>()
+				socket.closeWs = async () => {
+					download.resolve() // the download ends in the close that `end()` awaits, after the run was done
+					await flush()
+				}
+				void socket.history(RECENT, { ...chunk(0), download: download.promise })
+				await settle(SYNC_TIMING.historyHoldMs + SYNC_TIMING.quietMs + 500)
+				expect(ran(await joined)).toMatchObject({ outcome: 'partial', counters: { historyStored: 0 } }) // the run counted the chunk lost
+				await flush()
+				expect(h.sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM messages')[0]?.n).toBe(MESSAGES / CHUNKS)
+			},
+			spent(40_000),
+		))
+
+	it('stops a first sync after the map that passes the pairing\'s limit, a whole history set over it', () =>
+		inAccount(
+			'pairing-budget-stop',
+			async (h) => {
+				const lines = captureLogs()
+				const socket = await pair(h)
+				const joined = h.account.sync.run('command')
+				socket.queueSent()
+				await settle(100)
+				const chats = Array.from({ length: 2_000 }, (_v, i) => chatJid(CHATS + i))
+				void socket.history(RECENT, { chats: chats.map((id) => chat({ id })), messages: chats.slice(0, 500).map((id, m) => message({ id: `BIG-${m}`, chat: id, at: m, text: `history ${m}` })) })
+				await settle(SYNC_TIMING.quietMs + 500)
+				const report = ran(await joined)
+				expect(report).toMatchObject({ outcome: 'partial', ended: 'budget', counters: { historyStored: 0, historySkipped: 500, historyStopped: 'budget' } }) // the chats come first and pass history's bound
+				expect(report.counters.rowsWritten).toBe(8_003) // the set's 2,000 new chats, about 4 rows each, written whole: the stop is judged after the map
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', ended: 'budget', budgetLimit: 80_000 })
+				expect(h.state().budgetRows).toBe(85_008) // 5,008 past the limit; a set that starts just under it passes it by its whole size
+			},
+			spent(77_000),
+		))
+
+	it('connects a first sync that the configured budget would refuse, and reports the pairing\'s limit while it runs', () =>
+		inAccount(
+			'pairing-budget-start',
+			async (h) => {
+				const socket = await pair(h)
+				const joined = h.account.sync.run('command')
+				expect(h.account.sync.status().budget).toMatchObject({ limit: 80_000 })
+				socket.queueSent()
+				await settle(100)
 				void socket.history(RECENT, chunk(0))
 				await settle(SYNC_TIMING.quietMs + 500)
-				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained' }) // 1,000 of the configured 70,000 left, under the reserve; 21,000 of the pairing's
+				expect(ran(await joined)).toMatchObject({ outcome: 'ok', ended: 'drained' }) // 1,000 of the configured 70,000 left, under the reserve; 11,000 of the pairing's
+				expect(h.account.sync.status().budget).toMatchObject({ limit: 70_000, left: 0 }) // after it, the day's later runs are skipped until the reset
 			},
 			spent(69_000),
 		))
@@ -141,9 +211,9 @@ describe('a pairing of the owner\'s size', () => {
 				const lines = captureLogs()
 				await pair(h)
 				await settle(10)
-				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', run: 'skipped', budgetLimit: 90_000, error: { code: 'budget', message: expect.stringContaining('of today\'s 90000 budget rows are left') } })
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', run: 'skipped', budgetLimit: 80_000, error: { code: 'budget', message: expect.stringContaining('of today\'s 80000 budget rows are left') } })
 				expect(h.state()).toMatchObject({ lastOutcome: 'skipped', lastError: { code: 'budget' } })
 			},
-			spent(88_500),
+			spent(78_500),
 		))
 })

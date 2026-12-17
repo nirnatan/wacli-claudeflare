@@ -3,7 +3,7 @@ import { isoTime } from '../read/time'
 import type { IsoTime } from '../read/types'
 import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
-import { BudgetMeter, limitOf, RESERVE_ROWS, secondsToReset } from './budget'
+import { BudgetMeter, limitOf, pairingLimit, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
 import { APP_STATE } from './app-state'
 import type { AppStateReport } from './app-state'
@@ -191,16 +191,27 @@ export class SyncRunner implements SyncPort {
 	}
 
 	/** Passed to the `Connection`, which owns what it returns: the tap and the ingest handler, on each socket before anything else can happen to it. */
-	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate(), (stored) => this.#historyAllowance(stored))
+	attach = (socket: WaSocket, context: SocketContext): Intake => {
+		const bound = this.#historyBound(context)
+		return new Intake(socket, context, this.#deps.sql, () => this.#evaluate(), (stored) => this.#historyAllowance(stored, bound))
+	}
 
 	/**
-	 * What a history set may still write: the cap less what this socket stored, and rows up to half the day's budget, so live messages keep the
-	 * other half. On a pairing's first sync, rows up to its limit less the reserve: app state's contacts, which Baileys syncs beside the history,
-	 * would otherwise take the half, and WhatsApp sends that history once.
+	 * The day's rows a history set on this socket may bring the count to, decided when the socket is built, so a map flushed after its run ended gets
+	 * the same rule. Half the day's budget, so live messages keep the other half; but while the first sync is unfinished (the pairing's own sockets, or
+	 * creds that still owe its app-state sync after a cut) the run's limit less the reserve: app state's contacts, which Baileys syncs beside the
+	 * history, would otherwise take the half, and WhatsApp sends that history once.
 	 */
-	#historyAllowance(stored: number): { messages: number; rows: number } {
+	#historyBound({ openedBy, creds }: SocketContext): number {
+		const { budget } = this.#deps
+		if (openedBy === 'pairing' || openedBy === 'pairingRestart') return pairingLimit(budget) - RESERVE_ROWS
+		if (creds.appStateOwed !== undefined) return budget.limit - RESERVE_ROWS
+		return Math.floor(budget.limit / 2)
+	}
+
+	/** What a history set may still write: the cap less what this socket stored, and rows up to the socket's bound. */
+	#historyAllowance(stored: number, bound: number): { messages: number; rows: number } {
 		const { rows } = this.#meter.charge(Date.now())
-		const bound = this.#active?.trigger === 'pairing' ? limitOf(this.#deps.budget, 'pairing') - RESERVE_ROWS : Math.floor(this.#deps.budget.limit / 2)
 		return { messages: Math.max(0, this.historyMessageLimit - stored), rows: Math.max(0, bound - rows) }
 	}
 
@@ -243,7 +254,8 @@ export class SyncRunner implements SyncPort {
 	status(): SyncStatus {
 		const state = this.#state
 		const { day, rows } = this.#meter.charge(Date.now())
-		const { limit } = this.#deps.budget
+		const { budget } = this.#deps
+		const limit = this.#active ? limitOf(budget, this.#active.trigger) : budget.limit // the limit in force: a pairing's run may pass the configured one
 		return {
 			lastSuccessAt: state.lastSuccessAt,
 			lastAttemptAt: state.lastAttemptAt,

@@ -2,7 +2,8 @@ import type { Sql } from '../db/sql'
 import type { SyncTrigger } from './sync-state'
 
 export const DEFAULT_ROWS_BUDGET = 70_000 // of the 100,000 rows a day the Free plan allows the whole account (PLAN.md, "The daily write budget")
-export const PAIRING_ROWS_BUDGET = 90_000 // a pairing stores the address book and the history on one day; 10,000 under the plan's 100,000 for rows the count misses (PLAN.md)
+const PAIRING_EXTRA_ROWS = 10_000 // a pairing stores the address book and the history on one day, so its first sync may pass the configured limit by this much
+const PAIRING_CEILING_ROWS = 80_000 // but not past this, unless configured higher: the stop comes after a whole map, and a history chunk's chats can be thousands of rows (PLAN.md)
 export const RESERVE_ROWS = 2_000 // a sync with less left does not connect: it would receive messages, send their receipts, and fail to store them
 const MAX_ROWS_BUDGET = 100_000
 const DAY_MS = 86_400_000
@@ -21,8 +22,11 @@ export function rowsBudget(env: Env): RowsBudget {
 	return { limit: DEFAULT_ROWS_BUDGET, fallback: raw !== undefined }
 }
 
-/** The day's rows a run may reach: a pairing's first sync gets the larger of `PAIRING_ROWS_BUDGET` and the configured limit. */
-export const limitOf = (budget: RowsBudget, trigger: SyncTrigger): number => (trigger === 'pairing' ? Math.max(PAIRING_ROWS_BUDGET, budget.limit) : budget.limit)
+/** The day's rows a pairing's first sync may reach: never below the configured limit, at most `PAIRING_EXTRA_ROWS` above it, and not above `PAIRING_CEILING_ROWS` unless the limit is. */
+export const pairingLimit = ({ limit }: RowsBudget): number => Math.max(limit, Math.min(limit + PAIRING_EXTRA_ROWS, PAIRING_CEILING_ROWS))
+
+/** The day's rows a run may reach. */
+export const limitOf = (budget: RowsBudget, trigger: SyncTrigger): number => (trigger === 'pairing' ? pairingLimit(budget) : budget.limit)
 
 export const utcDay = (now: number): string => new Date(now).toISOString().slice(0, 10)
 

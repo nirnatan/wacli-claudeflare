@@ -46,10 +46,14 @@ describe('the settings', () => {
 	})
 
 	it.each([
-		['95000', 95_000, 95_000],
-		['50000', 90_000, 50_000],
-		['lots', 90_000, DEFAULT_ROWS_BUDGET],
-		[undefined, 90_000, DEFAULT_ROWS_BUDGET],
+		['100000', 100_000, 100_000],
+		['85000', 85_000, 85_000],
+		['80000', 80_000, 80_000],
+		['75000', 80_000, 75_000],
+		['17500', 27_500, 17_500], // 70,000 shared by four accounts
+		['2500', 12_500, 2_500],
+		['lots', 80_000, DEFAULT_ROWS_BUDGET],
+		[undefined, 80_000, DEFAULT_ROWS_BUDGET],
 	])('gives a first sync with the budget %j a limit of %i, and every other run %i', (raw, pairing, other) => {
 		const budget = rowsBudget(withVars({ ROWS_BUDGET: raw }))
 		expect([limitOf(budget, 'pairing'), limitOf(budget, 'alarm'), limitOf(budget, 'command')]).toEqual([pairing, other, other])
