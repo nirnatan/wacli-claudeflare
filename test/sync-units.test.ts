@@ -110,6 +110,12 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 		expect(apply({ kind: 'stopped', stop: 'budget', historyLost: 2 }, failing)).toMatchObject({ lastError: { code: 'budget' }, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
 	})
 
+	it('partial when it read past its bound: the error says so and any history lost, failures unchanged, the next attempt after the reset', () => {
+		const message = 'the run read more rows than a run may and stopped itself, to keep the day\'s read allowance'
+		expect(apply({ kind: 'stopped', stop: 'reads' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget', message }, consecutiveFailures: 2, lastSuccessAt: 5, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
+		expect(apply({ kind: 'stopped', stop: 'reads', historyLost: 2 }, failing)).toMatchObject({ lastError: { code: 'budget', message: `${message}; 2 history chunk(s) WhatsApp sent never arrived, and that history is lost` } })
+	})
+
 	it('partial at the budget: the next attempt is 00:05 UTC of the next day', () => {
 		expect(apply({ kind: 'stopped', stop: 'budget' }, failing)).toMatchObject({ lastOutcome: 'partial', lastError: { code: 'budget' }, consecutiveFailures: 2, nextSyncAt: Date.UTC(2026, 11, 15, 0, 5, 0) })
 	})
@@ -218,7 +224,7 @@ describe('SyncStateStore', () => {
 
 describe('the done rule', () => {
 	const T = SYNC_TIMING
-	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], awaitingHistory: false, budgetSpent: false, ...over }, T)
+	const at = (phase: OpenPhase, over: Partial<Signals>) => judge(phase, { now: 10_000, startedAt: 10_000, activityAt: 10_000, buffering: false, holds: [], awaitingHistory: false, budgetSpent: false, readsSpent: false, ...over }, T)
 
 	it('waits the longer quiet time before the flag, and looks again one poll later in every phase', () => {
 		expect(at('draining', { now: 10_000 + T.quietWithoutFlagMs - 1 })).toEqual({ done: false, recheckAt: 10_000 + T.quietWithoutFlagMs - 1 + T.pollMs })
@@ -273,5 +279,10 @@ describe('the done rule', () => {
 	it('stops for the budget first of all', () => {
 		expect(at('draining', { budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
 		expect(at('settling', { now: 10_000 + T.quietMs, budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
+	})
+
+	it('stops for its reads past their bound, after the budget, whatever holds or history it waits for', () => {
+		expect(at('draining', { readsSpent: true, buffering: true, awaitingHistory: true, holds: [{ name: 'history', startedAt: 10_000, boundMs: T.historyHoldMs }] })).toEqual({ done: true, stop: 'reads' })
+		expect(at('settling', { readsSpent: true, budgetSpent: true })).toEqual({ done: true, stop: 'budget' })
 	})
 })

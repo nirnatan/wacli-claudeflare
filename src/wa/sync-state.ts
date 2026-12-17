@@ -41,7 +41,7 @@ export const INITIAL_SYNC_STATE: SyncState = {
 
 /** How a run ended, which is all `applyRun` needs to know. */
 export type RunEnd =
-	| { kind: 'stopped'; stop: RunStop; historyLost?: number } // by its own rule: the done rule, the deadline, or the day's allowance spent mid-run; `historyLost` counts history chunks acknowledged whose set never came
+	| { kind: 'stopped'; stop: RunStop; historyLost?: number } // by its own rule: the done rule, the deadline, the day's allowance spent mid-run, or its own reads past their bound; `historyLost` counts history chunks acknowledged whose set never came
 	| { kind: 'failed'; code: 'upstream' | 'timeout' | 'internal'; message: string }
 	| { kind: 'revoked'; message: string } // WhatsApp logged the device out
 	| { kind: 'cancelled'; message: string } // a logout ended it
@@ -84,6 +84,7 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 			const lost = end.historyLost ? { code: 'upstream' as const, message: `${end.historyLost} history chunk(s) WhatsApp sent never arrived, and that history is lost` } : null // a code the previous version reads
 			if (end.stop === 'drained' || end.stop === 'quiet') return { ...base, lastOutcome: lost ? 'partial' : 'ok', lastError: lost, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs } // the queue drained, so no backoff
 			if (end.stop === 'deadline') return { ...base, lastOutcome: 'partial', lastError: lost, nextSyncAt: now + intervalMs }
+			if (end.stop === 'reads') return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: `the run read more rows than a run may and stopped itself, to keep the day's read allowance${lost ? `; ${lost.message}` : ''}` }, nextSyncAt: nextAttemptAfterBudget(now) } // after the reset, as the write budget: a run that reads past its bound again would spend the day; `budget` is a code the previous version reads
 			return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: 'the day\'s write budget was spent during the run' }, nextSyncAt: nextAttemptAfterBudget(now) } // the budget's code decides the next attempt; the line still has `drain.history`
 		}
 		case 'failed':

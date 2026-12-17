@@ -138,6 +138,42 @@ describe('app state\'s chat updates on an initial sync', () => {
 			expect(s.totals.unknownChats).toBe(0)
 		}))
 
+	it('wait for the end when only a mapping learned after their chat was stored finds it, and are written then', () =>
+		withStore(async (sql) => {
+			const s = socket(sql)
+			s.initialSync(archive(ANN_LID))
+			s.history(chat({ id: ANN })) // the chat comes under the other form, and nothing yet ties the two
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			s.history(chat({ id: BOB }))
+			expect(stored(sql, ANN)?.archived).toBe(false) // a settle looks only at chats created since its last look
+			s.release()
+			expect(stored(sql, ANN)?.archived).toBe(true)
+			expect(s.totals.unknownChats).toBe(0)
+		}))
+
+	it.each([
+		['with the map that stores the chat', (s: ReturnType<typeof socket>) => s.history(chat({ id: ANN }))],
+		['at the socket\'s end', (s: ReturnType<typeof socket>, sql: Sql) => { run(sql, { 'chats.upsert': [chat({ id: ANN })] }); s.release() }],
+	])('keep the order they arrived in when one chat\'s updates come under both forms of its JID, written %s', (_name, bring) =>
+		withStore(async (sql) => {
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			const s = socket(sql)
+			s.initialSync(archive(ANN_LID))
+			s.live(unarchive(ANN)) // held behind the archive, under the phone number
+			s.live(archive(ANN_LID)) // held under the LID, after the unarchive
+			bring(s, sql)
+			expect(stored(sql, ANN)?.archived).toBe(true)
+		}))
+
+	it('are written with the map that stores their chat under the other form, when the mapping is known', () =>
+		withStore(async (sql) => {
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			const s = socket(sql)
+			s.initialSync(archive(ANN_LID), pin(ANN_LID))
+			s.history(chat({ id: ANN }))
+			expect(stored(sql, ANN)).toMatchObject({ archived: true, pinnedAt: PIN_AT })
+		}))
+
 	it('are judged at the end by Baileys\' rule too', () =>
 		withStore((sql) => {
 			const s = socket(sql)
@@ -202,7 +238,7 @@ describe('what app state\'s chat updates cost', () => {
 			expect(sql.counts.written).toBe(after.written) // a state already stored writes nothing
 		}))
 
-	it('while 50 updates wait for chats no map brings: what every map reads more', () =>
+	it('while 50 updates wait for chats no map brings: what every map reads more, whatever is held', () =>
 		withStore((sql) => {
 			const s = socket(sql)
 			const read = (emit: () => void) => {
@@ -211,7 +247,20 @@ describe('what app state\'s chat updates cost', () => {
 				return sql.counts.read - before
 			}
 			const plain = read(() => s.history(chat({ id: ANN })))
+			const again = read(() => s.history(chat({ id: ANN })))
 			s.initialSync(...Array.from({ length: CHATS }, (_, i) => archive(jid(i))))
-			expect(read(() => s.history(chat({ id: BOB }))) - plain).toBe(200) // four for each: the other form and the chat by both forms; none with nothing held
+			expect(read(() => s.history(chat({ id: BOB }))) - plain).toBe(2) // the chats created since the last look, one here, and the newest id; judging every held update read 4 rows each, on every map
+			expect(read(() => s.history(chat({ id: ANN }))) - again).toBe(2) // no chat created: the same two statements, and no held update judged
+		}))
+
+	it('emit no empty update for what they hold, which would reach every listener as a map of its own', () =>
+		withStore((sql) => {
+			const s = socket(sql)
+			let maps = 0
+			s.ev.process(() => {
+				maps++
+			})
+			s.initialSync(...Array.from({ length: CHATS }, (_, i) => archive(jid(i))))
+			expect(maps).toBe(0)
 		}))
 })

@@ -105,6 +105,7 @@ interface Active {
 	readonly startedAt: number
 	readonly lateMs: number | undefined // how long after `next_sync_at` the alarm that started it fired
 	readonly rowsAtStart: number
+	readonly readsAtStart: number
 	readonly before: SyncState // the state when it started, which a failed record of its end is recorded against
 	readonly result: PromiseWithResolvers<RunReport>
 	stage: Stage
@@ -120,6 +121,16 @@ const NOT_PAIRED = {
 } as const
 
 export const HISTORY_MESSAGE_LIMIT = 2_500 // history messages stored per connection (about 17,500 budget rows at 7 a message): a guess, PLAN.md "History on first pairing"
+
+/**
+ * Rows a run may read before it stops itself: a quarter of the 5,000,000 a day the Free plan gives every account together, which a first sync once
+ * spent alone and closed the service until 00:00 UTC. A legitimate first sync must stay far below it, because a stop loses the history chunks already
+ * acknowledged: it read 48,768 on the `test/sync-reads.test.ts` fixture and 154,750 at five times its size, without Baileys' own key-store reads, which
+ * the fake does not make, so the bound is eight times the larger figure. The other three quarters are the day's: 96 ordinary runs, which read little,
+ * and an agent's reads. It counts every read of the object while the run is open, a command's included: exact per run would need every read tagged,
+ * and a run's seconds of commands read a few thousand rows at most.
+ */
+export const RUN_READS_LIMIT = 1_250_000
 
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
@@ -163,6 +174,7 @@ function failureOf(end: Exclude<RunEnd, { kind: 'stopped' }>, now: number): Sync
 export class SyncRunner implements SyncPort {
 	timing: SyncTiming = SYNC_TIMING // tests shorten it
 	historyMessageLimit = HISTORY_MESSAGE_LIMIT // so do tests
+	readsLimit = RUN_READS_LIMIT // and this
 	readonly #deps: SyncDeps
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
@@ -212,6 +224,7 @@ export class SyncRunner implements SyncPort {
 			startedAt: now,
 			lateMs: trigger === 'alarm' && due !== null ? Math.max(0, now - due) : undefined,
 			rowsAtStart: this.#meter.written,
+			readsAtStart: this.#deps.sql.counts.read,
 			before: this.#state,
 			result: Promise.withResolvers(),
 			stage: { phase: 'connecting' },
@@ -382,7 +395,7 @@ export class SyncRunner implements SyncPort {
 		const timing = this.#timingOf(run)
 		const chunk = intake.historyPendingAt
 		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit }, timing)
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit, readsSpent: this.#deps.sql.counts.read - run.readsAtStart >= this.readsLimit }, timing) // read at each look: one map's reads can pass the bound before the next
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
@@ -487,7 +500,7 @@ export class SyncRunner implements SyncPort {
 		const now = Date.now()
 		const groupFetch = this.#settleGroups(run, now)
 		const appState = this.#settleAppState(run, intake, now)
-		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart }
+		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart, rowsRead: this.#deps.sql.counts.read - run.readsAtStart }
 		const historyLost = drain ? drain.history.chunks - drain.history.sets : 0 // each notification Baileys processes emits at most one set, after its download
 		let recorded: RunEnd = end.kind === 'stopped' && historyLost > 0 ? { ...end, historyLost } : end
 		let next = this.#next(redacted(recorded), now, counters.newestMessageAt)

@@ -18,9 +18,10 @@ import type { LoggerTally, WaSocket } from './socket-options'
 /** What the maps of one socket added up to: ingest's counters, and the messages Baileys could not decrypt. */
 export type SyncCounters = IngestResult & {
 	undecrypted: number // messages that arrived as a CIPHERTEXT stub: Baileys asks the sender to send them again
+	rowsRead: number // every row the object read while the run was open, set by the runner at its end
 }
 
-export const EMPTY_COUNTERS: SyncCounters = { ...emptyResult(), undecrypted: 0 }
+export const EMPTY_COUNTERS: SyncCounters = { ...emptyResult(), undecrypted: 0, rowsRead: 0 }
 
 /** Every event Baileys 7.0.0-rc14 can hand `ev.process`, as a record so a name Baileys adds or drops fails to compile. A map key outside it counts as `other`. */
 const MAP_EVENT_NAMES: Record<keyof BaileysEventMap, true> = {
@@ -197,7 +198,7 @@ export class Intake implements SocketHooks {
 				emitted,
 				history: history(this.totals.historyStored), // held per socket: a history set arrives in partial maps, each of which would otherwise get the whole cap
 			})
-			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + undecrypted }
+			this.totals = { ...addIngest(this.totals, result), undecrypted: this.totals.undecrypted + undecrypted, rowsRead: 0 }
 		}
 		this.appStateDebt = creds.appStateOwed === undefined ? null : { triesLeft: creds.appStateOwed }
 		this.#chatState = this.appStateDebt && judgeChatState(socket.ev, sql, (updates) => write({ 'chats.update': updates }))
