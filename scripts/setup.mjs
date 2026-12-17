@@ -105,7 +105,7 @@ wherever an AI agent or CI shows in the environment (wrangler's own signs of an 
   --interval <min>    minutes between syncs (default 15)
   --budget <rows>     rows written a day a sync may use (default 70000)
   --update            deploy the current code to the Worker this checkout owns, keeping its secrets
-  --rotate            make two new secrets and set them (signs you out of /ui and retires the agent key)
+  --rotate            make two new secrets and set them (signs you out of /ui, resets a page password or Cloudflare sign-in changed on the pages, and retires the agent key)
   --adopt             record an existing Worker as this checkout's, deploying nothing; you type its name in your own terminal
   --url <address>     where to run the public checks when no address is known; the keys are never sent there
   --yes               confirm without asking; required when there is no terminal (an AI agent, CI); never adopts or rotates an adopted Worker
@@ -527,6 +527,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	step(6, 'Done')
 	say(`\nYour service is at ${origin}\n`)
 	say(`  Pair your phone:  ${origin}/ui`)
+	say('  Sign in with the page password, then on the account page change it, turn on Cloudflare sign-in, and generate the agent\'s key.')
 	say(pair ? '  The page password is API_TOKEN in .install/secrets.env. Never paste it into a chat.' : `  This checkout does not hold the page password: it is the API_TOKEN the Worker had before. Run \`pnpm run setup --rotate\`${holdsKeys ? '' : ' in your own terminal'} to set a pair this checkout holds.`)
 	say(`  Give an agent:    ${origin}/llms.txt`)
 	if (pair) say('  Its key is the one line of .install/agent-token: give the agent that file, or its content through the agent\'s secret setting. Never paste it into a chat.')

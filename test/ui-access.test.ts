@@ -62,7 +62,7 @@ describe('pages in access mode', () => {
 
 	it('answers every route that needs an owner with 403 when there is no valid token', async () => {
 		certs()
-		for (const row of UI_ROUTES.filter((each) => each.access === 'session')) {
+		for (const row of UI_ROUTES.filter((each) => each.access === 'session' && each.only !== 'password')) {
 			const path = row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default')
 			const res = await ui(path, { method: row.method, form: row.method === 'POST' ? {} : undefined }, ACCESS)
 			expect([row.method, path, res.status]).toEqual([row.method, path, 403])

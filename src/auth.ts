@@ -57,6 +57,15 @@ export const MISCONFIGURED_TEXT: Record<AuthProblem, string> = {
 
 export type PagesProblem = 'half-set' | 'bad-team-domain' | 'bad-audience' | 'bad-emails' | 'emails-without-access'
 
+/** What the account page and the command say about a refused Access setting. They name the field, never its value. */
+export const PAGES_PROBLEM_TEXT: Record<PagesProblem, string> = {
+	'half-set': 'Give both the team domain and the application audience tag.',
+	'bad-team-domain': 'The team domain must look like your-team or your-team.cloudflareaccess.com.',
+	'bad-audience': 'The application audience tag must be 16 to 128 letters, digits, hyphens or underscores.',
+	'bad-emails': 'List emails separated by commas, each with an @, or leave the field empty.',
+	'emails-without-access': 'Give the team domain and the application audience tag before listing emails.',
+}
+
 /**
  * How the pages sign the owner in.
  * `password`: the shared page password (API_TOKEN) and its cookie. This is every deploy that sets neither Access setting.
@@ -71,10 +80,16 @@ export type PagesSetting =
 const TEAM_DOMAIN = /^(?:https:\/\/)?([a-z0-9-]+)(?:\.cloudflareaccess\.com)?\/?$/i
 const AUDIENCE = /^[A-Za-z0-9_-]{16,128}$/ // Cloudflare's AUD tag is a long hex string; its exact length was not confirmed, so the shape is loose
 
-/** The only reader of the Access settings. Neither is in the generated `Env`: they may be vars or secrets. */
-export function readPages(env: Env): PagesSetting {
-	const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: audience, ACCESS_EMAILS: emailList } = env as { ACCESS_TEAM_DOMAIN?: unknown; ACCESS_AUD?: unknown; ACCESS_EMAILS?: unknown }
-	const [teamDomain, aud, listed] = [trimmed(team), trimmed(audience), trimmed(emailList)]
+/** What the Access settings are made of, as typed or stored: the one input of the rules below, from the Worker's settings or from the pages' form. */
+export interface AccessInput {
+	readonly team: unknown
+	readonly audience: unknown
+	readonly emails: unknown
+}
+
+/** The rules for an Access setting, shared by the Worker settings and the form on the account page. */
+export function parsePages(input: AccessInput): PagesSetting {
+	const [teamDomain, aud, listed] = [trimmed(input.team), trimmed(input.audience), trimmed(input.emails)]
 	if (teamDomain === '' && aud === '') return listed === '' ? { mode: 'password' } : { mode: 'misconfigured', problem: 'emails-without-access' }
 	if (teamDomain === '' || aud === '') return { mode: 'misconfigured', problem: 'half-set' }
 	const label = TEAM_DOMAIN.exec(teamDomain)?.[1]
@@ -83,4 +98,25 @@ export function readPages(env: Env): PagesSetting {
 	const emails = listed.split(',').map((email) => email.trim().toLowerCase()).filter((email) => email !== '')
 	if (listed !== '' && (emails.length === 0 || !emails.every((email) => email.includes('@')))) return { mode: 'misconfigured', problem: 'bad-emails' }
 	return { mode: 'access', issuer: `https://${label.toLowerCase()}.cloudflareaccess.com`, audience: aud, emails }
+}
+
+/** The only reader of the Worker's Access settings. Neither is in the generated `Env`: they may be vars or secrets. */
+export function readPages(env: Env): PagesSetting {
+	const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: audience, ACCESS_EMAILS: emails } = env as { ACCESS_TEAM_DOMAIN?: unknown; ACCESS_AUD?: unknown; ACCESS_EMAILS?: unknown }
+	return parsePages({ team, audience, emails })
+}
+
+/** Who set the Access sign-in: the deploy (its settings win, whatever they say), the owner on the pages, or no one. */
+export type UsablePages = Exclude<PagesSetting, { readonly mode: 'misconfigured' }>
+
+export interface PagesChoice {
+	readonly setting: UsablePages
+	readonly setBy: 'deploy' | 'owner' | null
+}
+
+/** `deploy` is what the Worker's settings say, already known to be usable. A stored setting is validated when it is saved, and one that no longer parses as Access is ignored. */
+export function choosePages(deploy: UsablePages, stored: AccessInput | null): PagesChoice {
+	if (deploy.mode !== 'password') return { setting: deploy, setBy: 'deploy' }
+	const owner = stored === null ? deploy : parsePages(stored)
+	return owner.mode === 'access' ? { setting: owner, setBy: 'owner' } : { setting: deploy, setBy: null }
 }

@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_KEY_SHAPE, FAILED_LOOKUP_MS, forgetStoredKey, generatedKeyScopes, KEY_CACHE_MS, KeyLookupFailed, newApiKey, sha256Hex } from '../src/api-key'
+import { API_KEY_SHAPE, generatedKeyScopes, newApiKey, sha256Hex } from '../src/api-key'
+import { AUTH_CACHE_MS as KEY_CACHE_MS, AuthLookupFailed as KeyLookupFailed, FAILED_LOOKUP_MS, forgetDeploymentAuth as forgetStoredKey } from '../src/deployment-auth'
 import type { StoredKey } from '../src/api-key'
 import { bearerScopes, holdsASecret } from '../src/auth'
 import { runCommand } from '../src/commands/run'
@@ -157,7 +158,7 @@ describe('generating, rotating and revoking on the pages', () => {
 			}
 			expect((await ui(path, { method: 'POST', form: { confirm: 'on' } })).status, path).toBe(401)
 		}
-		expect(await env.ACCOUNT.getByName('default').apiKeyGrant()).toBeNull()
+		expect((await env.ACCOUNT.getByName('default').deploymentAuth()).key).toBeNull()
 	})
 
 	it('answers a GET to the key paths with 404', async () => {
@@ -184,7 +185,7 @@ describe('whether the key may send', () => {
 		const cookie = await signIn()
 		const plain = await generate(cookie)
 		expect(await bearerScopes(SPLIT_ENV, plain)).toEqual(['read', 'sync'])
-		const stored = await env.ACCOUNT.getByName('default').apiKeyGrant()
+		const stored = (await env.ACCOUNT.getByName('default').deploymentAuth()).key
 		expect(stored).toEqual({ hash: await sha256Hex(plain), createdAt: expect.any(Number), send: false })
 		const sending = await generate(cookie, { send: 'on', confirm: 'on' })
 		expect(await bearerScopes(SPLIT_ENV, sending)).toEqual(['read', 'sync', 'send'])
@@ -210,21 +211,22 @@ describe('whether the key may send', () => {
 	})
 
 	it('names the warning and, while no command sends, says so; and says read only when one does', () => {
-		const status = (send: boolean) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKey: { createdAt: '2026-12-17T00:00:00.000Z', send } })
-		const none = accountPage('default', status(false), { mode: 'read-only' }, { mode: 'split' }, 'password').text // no send command exists yet
+		const status = (send: boolean) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKey: { createdAt: '2026-12-17T00:00:00.000Z', send }, pageAuth: { password: null, access: null } })
+		const VIEW = { setBy: null, host: 'h.test' } as const
+		const none = accountPage('default', status(false), { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text // no send command exists yet
 		expect(none).toContain('no command that sends yet')
 		expect(none).toContain('can try to instruct it')
 		expect(sendAvailability(true, { mode: 'read-only' })).toMatchObject({ text: expect.stringContaining('This deploy is read only') })
 		expect(sendAvailability(true, { mode: 'read-send' })).toBe(false)
-		const open = accountPage('default', status(true), { mode: 'read-send' }, { mode: 'split' }, 'password').text
+		const open = accountPage('default', status(true), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
 		expect(open).toContain('It can read and sync and send.')
 		expect(newKeyPage('wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('read, sync and send')
 	})
 })
 
-/** A deploy whose default account answers the gateway's key question with `apiKeyGrant`, and any command with success. */
-const keyStub = (apiKeyGrant: () => Promise<StoredKey | null>): Env =>
-	withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN, ACCOUNT: { getByName: () => ({ apiKeyGrant, execute: async () => ({ ok: true, value: {} }) }) } })
+/** A deploy whose default account answers the gateway's question with `key`, and any command with success. */
+const keyStub = (key: () => Promise<StoredKey | null>): Env =>
+	withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN, ACCOUNT: { getByName: () => ({ deploymentAuth: async () => ({ key: await key(), pages: { secret: null, access: null } }), execute: async () => ({ ok: true, value: {} }) }) } })
 
 describe('what a key-shaped bearer costs', () => {
 	const counting = (grant: StoredKey | null) => {
@@ -407,20 +409,20 @@ describe('the commands', () => {
 		const refused = await asKeyHolder('key.rotate', {})
 		expect(refused).toEqual({ ok: false, code: 'conflict', error: expect.any(String) })
 		expect(JSON.stringify(refused)).not.toMatch(API_KEY_SHAPE)
-		expect(await env.ACCOUNT.getByName('default').apiKeyGrant()).toMatchObject({ send: true }) // the refusal changed nothing
+		expect((await env.ACCOUNT.getByName('default').deploymentAuth()).key).toMatchObject({ send: true }) // the refusal changed nothing
 		const second = await asKeyHolder('key.rotate', { replace: true })
 		expect(second).toMatchObject({ ok: true, value: { send: false } })
-		expect((await env.ACCOUNT.getByName('default').apiKeyGrant())?.hash).toBe(await sha256Hex((second as { value: { key: string } }).value.key))
+		expect((await env.ACCOUNT.getByName('default').deploymentAuth()).key?.hash).toBe(await sha256Hex((second as { value: { key: string } }).value.key))
 	})
 
 	it('let one of two rotations that arrive together win, whichever finishes its hash first', async () => {
 		const results = await Promise.all([asKeyHolder('key.rotate'), asKeyHolder('key.rotate'), asKeyHolder('key.rotate')])
 		expect(results.map((result) => (result.ok ? 'ok' : result.code)).sort()).toEqual(['conflict', 'conflict', 'ok'])
 		const winner = results.find((result) => result.ok) as { value: { key: string } }
-		expect((await env.ACCOUNT.getByName('default').apiKeyGrant())?.hash).toBe(await sha256Hex(winner.value.key))
+		expect((await env.ACCOUNT.getByName('default').deploymentAuth()).key?.hash).toBe(await sha256Hex(winner.value.key))
 	})
 
-	it('write one row to rotate, none to a refused rotation, one to revoke and none to revoke again, and a check reads one', async () => {
+	it('write one row to rotate, none to a refused rotation, one to revoke and none to revoke again, and a check reads two', async () => {
 		const counts = await runInDurableObject(env.ACCOUNT.getByName('default'), async (account) => {
 			const step = async (run: () => unknown) => {
 				const before = account.sql.counts
@@ -432,19 +434,19 @@ describe('the commands', () => {
 				rotate: await step(() => account.execute('key.rotate', {}, ALL_SCOPES)),
 				refused: await step(() => account.execute('key.rotate', {}, ALL_SCOPES)),
 				replaced: await step(() => account.execute('key.rotate', { replace: true }, ALL_SCOPES)),
-				check: await step(() => account.apiKeyGrant()),
+				check: await step(() => account.deploymentAuth()),
 				revoke: await step(() => account.execute('key.revoke', {}, ALL_SCOPES)),
 				revokeAgain: await step(() => account.execute('key.revoke', {}, ALL_SCOPES)),
-				checkNone: await step(() => account.apiKeyGrant()),
+				checkNone: await step(() => account.deploymentAuth()),
 			}
 		})
 		expect(counts.rotate.written).toBe(1)
 		expect(counts.refused.written).toBe(0)
 		expect(counts.replaced.written).toBe(1)
-		expect(counts.check).toEqual({ written: 0, read: 1 })
+		expect(counts.check).toEqual({ written: 0, read: 2 }) // the key's row and the pages' sign-in row
 		expect(counts.revoke.written).toBe(1)
 		expect(counts.revokeAgain.written).toBe(0)
-		expect(counts.checkNone).toEqual({ written: 0, read: 1 }) // the engine counts the lookup that finds nothing
+		expect(counts.checkNone).toEqual({ written: 0, read: 2 }) // the engine counts the lookup that finds nothing
 	})
 
 	it('are reported by auth.status of the default account, and a key written in another account\'s table is not the deployment\'s', async () => {

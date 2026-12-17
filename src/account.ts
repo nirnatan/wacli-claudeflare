@@ -1,12 +1,16 @@
 import { DurableObject } from 'cloudflare:workers'
 import { ensureApiKeyTable, storedKey } from './api-key'
-import type { StoredKey } from './api-key'
+import type { DeploymentAuth } from './deployment-auth'
+import { checkPassword, ensurePageAuthTable, pagesGrant } from './page-auth'
+import type { PasswordCheck } from './page-auth'
+import { Throttle } from './throttle'
 import { Sql } from './db/sql'
 import { ensureStoreSchema } from './store/schema'
 import { CommandError } from './commands/define'
 import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
 import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
+import { secretsOf } from './auth'
 import { readServiceMode } from './service-mode'
 import type { Scope } from './scopes'
 import type { ServiceMode } from './service-mode'
@@ -39,6 +43,7 @@ export class Account extends DurableObject<Env> {
 	readonly session: Session<Intake>
 	readonly sync: SyncRunner
 	readonly sql: Sql
+	readonly throttle = new Throttle() // password attempts, in memory
 	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
 	readonly mode: ServiceMode
@@ -53,6 +58,7 @@ export class Account extends DurableObject<Env> {
 		this.sql = sql
 		ensureStoreSchema(sql)
 		ensureApiKeyTable(sql)
+		ensurePageAuthTable(sql)
 		const write = sessionLog(this.#account)
 		this.session = new Session(
 			new AuthStore(sql),
@@ -89,9 +95,14 @@ export class Account extends DurableObject<Env> {
 		return { ...result, pairingKey, protobufLongString }
 	}
 
-	/** The gateway's question about the generated key. Not a command: every key-shaped bearer asks, and a command writes a log line each time. */
-	apiKeyGrant(): StoredKey | null {
-		return storedKey(this.sql)
+	/** The gateway's question about the generated key and how the pages sign in. Not a command: every key-shaped bearer and every page request asks, and a command writes a log line each time. */
+	async deploymentAuth(): Promise<DeploymentAuth> {
+		return { key: storedKey(this.sql), pages: await pagesGrant(this.sql, secretsOf(this.env).api) }
+	}
+
+	/** The pages' password sign-in once a password is stored. Not a command, for the same reason; its throttle lives here. */
+	signIn(password: unknown): Promise<PasswordCheck> {
+		return checkPassword(this.sql, this.throttle, typeof password === 'string' ? password : '', Date.now(), secretsOf(this.env).api) // RPC checks no type
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {
@@ -100,7 +111,7 @@ export class Account extends DurableObject<Env> {
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
-			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
+			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {

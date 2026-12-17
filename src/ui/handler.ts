@@ -1,10 +1,11 @@
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from '../account-name'
-import { forgetStoredKey, KEY_CACHE_MS } from '../api-key'
+import { AUTH_CACHE_MS, AuthLookupFailed, deploymentAuth, forgetDeploymentAuth } from '../deployment-auth'
+import type { PagesGrant } from '../page-auth'
 import type { CommandFailure } from '../commands/define'
 import type { CommandName, CommandOutput } from '../commands/registry'
 import { runCommand } from '../commands/run'
-import { readAuth, readPages, secretsOf } from '../auth'
-import type { AuthSetting } from '../auth'
+import { choosePages, PAGES_PROBLEM_TEXT, parsePages, readAuth, readPages, secretsOf } from '../auth'
+import type { AuthSetting, PagesChoice } from '../auth'
 import { ALL_SCOPES } from '../scopes'
 import { readServiceMode } from '../service-mode'
 import type { ServiceModeSetting } from '../service-mode'
@@ -12,12 +13,12 @@ import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
 import type { Markup } from './html'
-import { accountPath, keyPath } from './paths'
+import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
 import type { AccountAction } from './paths'
 import { passedAccess } from './access'
 import { clearedSession, hasSession, issueSession } from './session-cookie'
 import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, newKeyPage, noticePage, signInPage } from './views'
-import type { Via } from './views'
+import type { PagesView, Via } from './views'
 
 const SECURITY_HEADERS = {
 	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -31,6 +32,9 @@ interface Context {
 	readonly mode: ServiceModeSetting
 	readonly auth: AuthSetting
 	readonly via: Via // how the pages sign in on this deploy
+	readonly choice: PagesChoice // and who chose it
+	readonly request: Request
+	readonly signInIsStored: boolean // a password the owner stored signs in, not the API token
 	readonly account: string // the validated name from the path, or the default account on routes without one (the key's)
 	readonly origin: string
 	readonly form: URLSearchParams
@@ -75,29 +79,85 @@ function onCommand<N extends CommandName>(
 const cancelFailed = (context: Context, failure: CommandFailure): Response =>
 	failure.code === 'conflict' ? redirect(accountPath(context.account)) : commandFailed(context, failure)
 
+const pagesView = ({ choice, origin }: Context): PagesView => ({ setBy: choice.setBy, host: new URL(origin).host })
+
 const ACCOUNT_PAGE_STATUS = { drawQr: true } // the account draws the QR, so the gateway stays inside its 10 ms of CPU
 
 async function startFailed(context: Context, failure: CommandFailure): Promise<Response> {
 	if (failure.code !== 'params') return commandFailed(context, failure)
 	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS, ALL_SCOPES)
 	if (!status.ok) return commandFailed(context, status)
-	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, { error: failure.error, phone: context.form.get('phone') ?? '' }))
+	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, pagesView(context), { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
 
+const ACCESS_CONFIRM_NEEDED = 'Tick the box to confirm that the pages go back to the password.'
 const CONFIRM_NEEDED = 'Tick the box to confirm that the current key stops working.'
 const KEY_EXISTS = 'A key already exists. Tick the box to replace it.' // a stale Generate tab, or a resubmitted one
 
 const keyFailed = (context: Context, failure: CommandFailure): Response => commandFailed(context, failure.code === 'conflict' ? { ...failure, error: KEY_EXISTS } : failure)
 
 function keyIssued({ origin, auth, via }: Context, { key, send }: CommandOutput<'key.rotate'>): Response {
-	forgetStoredKey() // this isolate refuses the old key at once; others within the cache's 30 seconds
+	forgetDeploymentAuth() // this isolate refuses the old key at once; others within the cache's 30 seconds
 	return reply(200, newKeyPage(key, send, origin, auth, via)) // the key is in this response and nowhere else
 }
 
 const revokeKey = onCommand('key.revoke', () => ({}), ({ via }) => {
-	forgetStoredKey()
-	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${KEY_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
+	forgetDeploymentAuth()
+	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
 })
+
+const back = accountPath(DEFAULT_ACCOUNT)
+
+const waitText = (seconds: number): string => `Too many attempts. Try again in ${seconds} seconds.`
+
+function tooMany(seconds: number, body: Markup): Response {
+	const response = reply(429, body)
+	response.headers.set('Retry-After', String(seconds))
+	return response
+}
+
+const changePassword = onCommand(
+	'pages.password',
+	(form) => ({ current: form.get('current') ?? '', next: form.get('next') ?? '' }),
+	async ({ via, now }, value) => {
+		if (value.outcome === 'wait') return tooMany(value.seconds, noticePage({ title: 'Password not changed', text: waitText(value.seconds), signedIn: via, back }))
+		if (value.outcome === 'wrong') return reply(403, noticePage({ title: 'Password not changed', text: 'The current password is not right.', signedIn: via, back }))
+		forgetDeploymentAuth()
+		const response = reply(200, noticePage({ title: 'Password changed', text: `This browser is signed in again. Every other session ends within ${AUTH_CACHE_MS / 1000} seconds, and a page already open in another tab may ask you to sign in again for that long.`, signedIn: via, back }))
+		response.headers.set('Set-Cookie', await issueSession(value.secret, now))
+		return response
+	},
+)
+
+const accessInput = (form: URLSearchParams) => ({ team: form.get('team') ?? '', audience: form.get('audience') ?? '', emails: form.get('emails') ?? '' })
+
+const NOT_VOUCHED = 'Cloudflare Access did not vouch for this request under these settings, so nothing was saved. Create the application for this address first, open these pages through it, and check the team domain and audience tag.'
+
+const storeAccess = onCommand(
+	'pages.access.enable',
+	(form) => accessInput(form),
+	() => {
+		forgetDeploymentAuth()
+		return redirect(back)
+	},
+)
+
+async function enableAccess(context: Context): Promise<Response> {
+	const { form, request, now, via } = context
+	const setting = parsePages(accessInput(form))
+	if (setting.mode !== 'access') return reply(400, noticePage({ title: 'Not saved', text: PAGES_PROBLEM_TEXT[setting.mode === 'password' ? 'half-set' : setting.problem], signedIn: via, back }))
+	if (!(await passedAccess(request, setting, now))) return reply(403, noticePage({ title: 'Not saved', text: NOT_VOUCHED, signedIn: via, back })) // so the owner cannot lock themselves out
+	return storeAccess(context)
+}
+
+const disableAccess = onCommand(
+	'pages.access.disable',
+	() => ({}),
+	() => {
+		forgetDeploymentAuth()
+		return reply(200, noticePage({ title: 'Cloudflare sign-in is off', text: `The pages sign in with the password again. Other isolates stop asking Access within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: false, back: '/ui' }))
+	},
+)
 
 const accountPattern = (action?: AccountAction): RegExp => new RegExp(`^${accountPath('([^/]+)', action)}$`)
 
@@ -121,10 +181,16 @@ export const UI_ROUTES: readonly Route[] = [
 		pattern: /^\/ui\/login$/,
 		access: 'public',
 		only: 'password',
-		handle: async ({ env, form, now }) =>
-			(await tokenMatches((form.get('token') ?? '').trim(), secretsOf(env).api))
+		handle: async ({ env, form, now, signInIsStored }) => {
+			if (signInIsStored) {
+				const check = await env.ACCOUNT.getByName(DEFAULT_ACCOUNT).signIn(form.get('token') ?? '') // checked in the object, which throttles
+				if (check.outcome === 'ok') return redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(check.secret, now))
+				return check.outcome === 'wait' ? tooMany(check.seconds, signInPage(waitText(check.seconds), true)) : reply(401, signInPage('That password was not accepted.', true))
+			}
+			return (await tokenMatches((form.get('token') ?? '').trim(), secretsOf(env).api))
 				? redirect(accountPath(DEFAULT_ACCOUNT), await issueSession(secretsOf(env).api, now))
-				: reply(401, signInPage('That token was not accepted.')),
+				: reply(401, signInPage('That token was not accepted.'))
+		},
 	},
 	{ method: 'POST', pattern: /^\/ui\/logout-session$/, access: 'public', only: 'password', handle: () => redirect('/ui', clearedSession) },
 	{
@@ -140,7 +206,7 @@ export const UI_ROUTES: readonly Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, ({ account, mode, auth, via }, status) => reply(200, accountPage(account, status, mode, auth, via))),
+		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, (context, status) => reply(200, accountPage(context.account, status, context.mode, context.auth, context.via, pagesView(context)))),
 	},
 	{
 		method: 'POST',
@@ -174,6 +240,26 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
+		pattern: new RegExp(`^${PASSWORD_PATH}$`),
+		access: 'session',
+		only: 'password',
+		handle: (context) => (context.form.get('again') === context.form.get('next') ? changePassword(context) : reply(400, noticePage({ title: 'Password not changed', text: 'The two new passwords differ.', signedIn: context.via, back }))),
+	},
+	{ method: 'POST', pattern: new RegExp(`^${accessPath('enable')}$`), access: 'session', only: 'password', handle: enableAccess },
+	{
+		method: 'POST',
+		pattern: new RegExp(`^${accessPath('disable')}$`),
+		access: 'session',
+		only: 'access',
+		handle: (context) =>
+			context.choice.setBy === 'deploy'
+				? reply(409, noticePage({ title: 'Not changed', text: 'Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.', signedIn: context.via, back }))
+				: context.form.has('confirm')
+					? disableAccess(context)
+					: commandFailed(context, { ok: false, code: 'params', error: ACCESS_CONFIRM_NEEDED }),
+	},
+	{
+		method: 'POST',
 		pattern: accountPattern('connect'),
 		access: 'session',
 		handle: onCommand('auth.status', () => ({ connect: true }), ({ account, via }, status) => reply(200, connectPage(account, status, via))),
@@ -194,10 +280,13 @@ const MISCONFIGURED = 'This deploy is misconfigured, so the pages are closed. It
 async function respond(request: Request, env: Env): Promise<Response> {
 	const { api } = secretsOf(env)
 	if (!api) return closed('The API token is not set on this Worker.')
-	const pages = readPages(env)
-	if (pages.mode === 'misconfigured') return closed(MISCONFIGURED)
+	const deploy = readPages(env)
+	if (deploy.mode === 'misconfigured') return closed(MISCONFIGURED)
 	const auth = readAuth(env)
-	if (pages.mode === 'password' && auth.mode === 'misconfigured' && auth.problem === 'same-as-api-token') return closed(MISCONFIGURED) // the agent would hold the pages' password
+	const grant: PagesGrant | null = deploy.mode === 'password' ? (await deploymentAuth(env)).pages : null // a deploy whose settings choose Access never asks
+	if (deploy.mode === 'password' && auth.mode === 'misconfigured' && auth.problem === 'same-as-api-token' && grant?.secret === null) return closed(MISCONFIGURED) // the agent would hold the pages' password, unless a stored one is in force
+	const choice = choosePages(deploy, grant?.access ?? null)
+	const pages = choice.setting
 	const url = new URL(request.url)
 	const route = UI_ROUTES.find(({ method, pattern, only }) => method === request.method && pattern.test(url.pathname) && (only === undefined || only === pages.mode))
 	if (!route) return reply(404, noticePage({ title: 'Not found', text: 'There is no such page.', signedIn: false }))
@@ -206,13 +295,15 @@ async function respond(request: Request, env: Env): Promise<Response> {
 
 	const now = Date.now()
 	const via = pages.mode
-	const signedIn = pages.mode === 'access' ? await passedAccess(request, pages, now) : await hasSession(request, api, now)
-	if (route.access === 'session' && !signedIn) return pages.mode === 'access' ? accessRefused() : reply(401, signInPage('Sign in to continue.'))
+	const secret = grant?.secret ?? api
+	const signedIn = pages.mode === 'access' ? await passedAccess(request, pages, now) : await hasSession(request, secret, now)
+	const signInIsStored = (grant?.secret ?? null) !== null
+	if (route.access === 'session' && !signedIn) return pages.mode === 'access' ? accessRefused() : reply(401, signInPage('Sign in to continue.', signInIsStored))
 	const named = route.pattern.exec(url.pathname)?.[1]
 	if (named !== undefined && !ACCOUNT_NAME.test(named)) return reply(400, invalidAccountPage(named, via))
 	const account = named ?? DEFAULT_ACCOUNT
 	const form = new URLSearchParams(posting ? await request.text() : '')
-	return route.handle({ env, mode: readServiceMode(env), auth, via, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
+	return route.handle({ env, mode: readServiceMode(env), auth, via, choice, request, signInIsStored, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
 }
 
 /** Every /ui response passes here, so each one carries the security headers and no error escapes as a bare 500. */
@@ -221,7 +312,7 @@ export async function handleUi(request: Request, env: Env): Promise<Response> {
 	try {
 		response = await respond(request, env)
 	} catch (err) {
-		log(unexpectedLine('page', describeError(err)))
+		if (!(err instanceof AuthLookupFailed)) log(unexpectedLine('page', describeError(err))) // the failed lookup was logged once, when it happened
 		response = reply(500, noticePage({ title: 'Something went wrong', text: 'The server could not finish this request. Try again in a minute.', signedIn: false }))
 	}
 	for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value)

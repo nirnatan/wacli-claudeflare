@@ -27,6 +27,9 @@ describe('which scope each command needs', () => {
 		'auth.logout': 'admin',
 		'key.rotate': 'admin',
 		'key.revoke': 'admin',
+		'pages.password': 'admin',
+		'pages.access.enable': 'admin',
+		'pages.access.disable': 'admin',
 		'chats.list': 'read',
 		'chats.get': 'read',
 		'chats.lookup': 'read',
@@ -51,7 +54,7 @@ describe('which scope each command needs', () => {
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.rotate', 'key.revoke'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -311,6 +314,9 @@ describe('the options a command takes, and the scope each needs', () => {
 		'auth.logout': { force: 'admin' },
 		'key.rotate': { send: 'admin', replace: 'admin' },
 		'key.revoke': {},
+		'pages.password': { current: 'admin', next: 'admin' },
+		'pages.access.enable': { team: 'admin', audience: 'admin', emails: 'admin' },
+		'pages.access.disable': {},
 		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
 		'chats.get': { chat: 'read', members: 'read' },
 		'chats.lookup': { phone: 'read' },
@@ -338,7 +344,7 @@ describe('the options a command takes, and the scope each needs', () => {
 describe('who reads the secrets', () => {
 	const sources = import.meta.glob<string>(['../src/**/*.ts', '!../src/gen/**'], { eager: true, query: '?raw', import: 'default' })
 	const SAYS_THE_NAME = [ // user-facing text on the account page and in the public llms.txt, which read nothing
-		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
+		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (at first the secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
 		'../src/llms.ts: - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account\'s page, and save what it shows once to a file only the owner can read (\\`~/wa-agent-token\\`). Or with the Worker secret \\`AGENT_TOKEN\\` (32 characters or more, not the page password), as below.',
 		'../src/llms.ts: - Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \\`AGENT_TOKEN\\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.',
 		'../src/llms.ts: pnpm exec wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
