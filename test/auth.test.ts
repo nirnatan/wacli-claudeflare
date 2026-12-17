@@ -31,6 +31,9 @@ describe('which scope each command needs', () => {
 		'account.status': 'read',
 		'auth.cancel': 'admin',
 		'auth.logout': 'admin',
+		'key.status': 'admin', // a read the pages alone make
+		'key.rotate': 'admin',
+		'key.revoke': 'admin',
 		'chats.list': 'read',
 		'chats.get': 'read',
 		'chats.lookup': 'read',
@@ -49,13 +52,13 @@ describe('which scope each command needs', () => {
 
 	it('gives every effect a scope, and no command a scope other than its effect\'s', () => {
 		expect(SCOPE_OF_EFFECT).toEqual({ read: 'read', fetch: 'sync', outbound: 'send', session: 'admin', local: 'admin' } satisfies Record<CommandEffect, Scope>)
-		const lowered = (Object.keys(NEEDS) as CommandName[]).filter((name) => commandNamed(name).scope !== SCOPE_OF_EFFECT[commandNamed(name).effect])
-		expect(lowered).toEqual([])
+		const own = (Object.keys(NEEDS) as CommandName[]).filter((name) => commandNamed(name).scope !== SCOPE_OF_EFFECT[commandNamed(name).effect])
+		expect(own).toEqual(['key.status']) // a read that names its own scope, so the agent cannot learn whether a key exists
 	})
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.status', 'key.rotate', 'key.revoke'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -313,6 +316,9 @@ describe('the options a command takes, and the scope each needs', () => {
 		'account.status': {},
 		'auth.cancel': {},
 		'auth.logout': { force: 'admin' },
+		'key.status': {},
+		'key.rotate': { send: 'admin' },
+		'key.revoke': {},
 		'chats.list': { kind: 'read', unread: 'read', cursor: 'read', limit: 'read' },
 		'chats.get': { chat: 'read', members: 'read' },
 		'chats.lookup': { phone: 'read' },

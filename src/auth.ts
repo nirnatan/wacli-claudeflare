@@ -1,3 +1,4 @@
+import { generatedKeyScopes } from './api-key'
 import { tokenMatches } from './http'
 import { AGENT_SCOPES } from './scopes'
 import type { Scope } from './scopes'
@@ -35,19 +36,19 @@ export async function bearerScopes(env: Env, presented: string): Promise<readonl
 	const { api, agent } = secretsOf(env)
 	switch (readAuth(env).mode) {
 		case 'shared':
-			return (await tokenMatches(presented, api)) ? AGENT_SCOPES : []
+			return (await tokenMatches(presented, api)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
 		case 'split':
-			return (await tokenMatches(presented, agent)) ? AGENT_SCOPES : []
+			return (await tokenMatches(presented, agent)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
 		case 'misconfigured':
 			return []
 	}
 }
 
-/** Whether the bearer is either configured secret, which is all `GET /v1/version` asks. */
+/** Whether the bearer is either configured secret or the generated key, which is all `GET /v1/version` asks. */
 export async function holdsASecret(env: Env, presented: string): Promise<boolean> {
 	const { api, agent } = secretsOf(env)
 	const [apiMatch, agentMatch] = await Promise.all([tokenMatches(presented, api), agent === '' ? false : tokenMatches(presented, agent)])
-	return apiMatch || agentMatch
+	return apiMatch || agentMatch || (await generatedKeyScopes(env, presented)).length > 0
 }
 
 /** What `GET /v1/version` says about a setting: the mode and, when it is unusable, why. Nothing about a token, a team or an audience. */

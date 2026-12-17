@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
+import { ensureApiKeyTable, storedKey } from './api-key'
+import type { KeyGrant } from './api-key'
 import { Sql } from './db/sql'
 import { ensureStoreSchema } from './store/schema'
 import { CommandError } from './commands/define'
@@ -50,6 +52,7 @@ export class Account extends DurableObject<Env> {
 		const sql = new Sql(ctx.storage)
 		this.sql = sql
 		ensureStoreSchema(sql)
+		ensureApiKeyTable(sql)
 		const write = sessionLog(this.#account)
 		this.session = new Session(
 			new AuthStore(sql),
@@ -84,6 +87,12 @@ export class Account extends DurableObject<Env> {
 		const protobufLongString = checkProtobufLongString()
 		log(protobufLine(this.#account, protobufLongString))
 		return { ...result, pairingKey, protobufLongString }
+	}
+
+	/** The gateway's question about the generated key: its hash and whether it may send, or null. A method, not a command, so it writes no log line for each request. */
+	apiKeyGrant(): KeyGrant | null {
+		const key = storedKey(this.sql)
+		return key === null ? null : { hash: key.hash, send: key.send }
 	}
 
 	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {

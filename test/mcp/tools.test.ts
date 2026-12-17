@@ -36,7 +36,7 @@ describe('which commands are tools', () => {
 
 	it('leave out pairing, cancelling, logging out and the pages\' status, whose scope is admin', () => {
 		const admin = commandEntries.filter(([, command]) => command.scope === 'admin')
-		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.status', 'auth.cancel', 'auth.logout'])
+		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.status', 'auth.cancel', 'auth.logout', 'key.status', 'key.rotate', 'key.revoke'])
 		for (const [, command] of admin) expect(command.tool).toBeUndefined()
 	})
 

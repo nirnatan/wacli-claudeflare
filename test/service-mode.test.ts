@@ -87,6 +87,9 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		'key.status': 'read', // the pages' alone, by scope
+		'key.rotate': 'local', // changes data kept in this service only
+		'key.revoke': 'local',
 		'account.status': 'read',
 		'chats.list': 'read',
 		'chats.get': 'read',
