@@ -50,11 +50,41 @@ export async function holdsASecret(env: Env, presented: string): Promise<boolean
 	return apiMatch || agentMatch
 }
 
-/** What `GET /v1/version` says about the setting: the mode and, when it is unusable, why. Nothing about either token. */
-export const describeAuth = (setting: AuthSetting): { mode: AuthSetting['mode']; problem?: AuthProblem } =>
+/** What `GET /v1/version` says about a setting: the mode and, when it is unusable, why. Nothing about a token, a team or an audience. */
+export const describeSetting = <S extends AuthSetting | PagesSetting>(setting: S): { mode: S['mode']; problem?: Extract<S, { mode: 'misconfigured' }>['problem'] } =>
 	setting.mode === 'misconfigured' ? { mode: setting.mode, problem: setting.problem } : { mode: setting.mode }
 
 export const MISCONFIGURED_TEXT: Record<AuthProblem, string> = {
 	'too-short': `AGENT_TOKEN is shorter than ${MIN_AGENT_TOKEN_LENGTH} characters`,
 	'same-as-api-token': 'AGENT_TOKEN is the same value as API_TOKEN',
+}
+
+export type PagesProblem = 'half-set' | 'bad-team-domain' | 'bad-audience' | 'bad-emails' | 'emails-without-access'
+
+/**
+ * How the pages sign the owner in.
+ * `password`: the shared page password (API_TOKEN) and its cookie. This is every deploy that sets neither Access setting.
+ * `access`: a request is signed in when it carries a valid Cloudflare Access application token (and, when `emails` is not empty, the token's email is listed); the password sign-in is closed.
+ * `misconfigured`: exactly one Access setting is set, ACCESS_EMAILS is set without them, or a setting is malformed. The pages are closed, and never fall back to the password.
+ */
+export type PagesSetting =
+	| { readonly mode: 'password' }
+	| { readonly mode: 'access'; readonly issuer: string; readonly audience: string; readonly emails: readonly string[] } // `emails` is lowercase; empty means every email the Access policy lets through
+	| { readonly mode: 'misconfigured'; readonly problem: PagesProblem }
+
+const TEAM_DOMAIN = /^(?:https:\/\/)?([a-z0-9-]+)(?:\.cloudflareaccess\.com)?\/?$/i
+const AUDIENCE = /^[A-Za-z0-9_-]{16,128}$/ // Cloudflare's AUD tag is a long hex string; its exact length was not confirmed, so the shape is loose
+
+/** The only reader of the Access settings. Neither is in the generated `Env`: they may be vars or secrets. */
+export function readPages(env: Env): PagesSetting {
+	const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: audience, ACCESS_EMAILS: emailList } = env as { ACCESS_TEAM_DOMAIN?: unknown; ACCESS_AUD?: unknown; ACCESS_EMAILS?: unknown }
+	const [teamDomain, aud, listed] = [trimmed(team), trimmed(audience), trimmed(emailList)]
+	if (teamDomain === '' && aud === '') return listed === '' ? { mode: 'password' } : { mode: 'misconfigured', problem: 'emails-without-access' }
+	if (teamDomain === '' || aud === '') return { mode: 'misconfigured', problem: 'half-set' }
+	const label = TEAM_DOMAIN.exec(teamDomain)?.[1]
+	if (label === undefined) return { mode: 'misconfigured', problem: 'bad-team-domain' }
+	if (!AUDIENCE.test(aud)) return { mode: 'misconfigured', problem: 'bad-audience' }
+	const emails = listed.split(',').map((email) => email.trim().toLowerCase()).filter((email) => email !== '')
+	if (listed !== '' && (emails.length === 0 || !emails.every((email) => email.includes('@')))) return { mode: 'misconfigured', problem: 'bad-emails' }
+	return { mode: 'access', issuer: `https://${label.toLowerCase()}.cloudflareaccess.com`, audience: aud, emails }
 }

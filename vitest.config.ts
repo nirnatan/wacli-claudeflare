@@ -50,7 +50,7 @@ export default defineConfig({
 				},
 			},
 			{
-				test: { name: 'unit-cli', include: ['test/cli/**/*.test.ts'], environment: 'node' }, // reads the registry in Node to check the CLI's checked-in spec
+				test: { name: 'unit-cli', include: ['test/cli/**/*.test.ts'], environment: 'node', testTimeout: 30_000 }, // reads the registry in Node to check the CLI's checked-in spec; a route test passed 5 s once on a loaded machine
 			},
 			{
 				plugins: [workers()],
