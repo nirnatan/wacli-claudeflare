@@ -379,7 +379,7 @@ describe('GET /v1/version', () => {
 		const res = await version(token, deploy)
 		expect(res.status).toBe(200)
 		const text = await res.text()
-		expect(JSON.parse(text)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth })
+		expect(JSON.parse(text)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth, pages: { mode: 'password' } })
 		for (const secret of [API, AGENT_TEST_TOKEN, SHORT]) expect(text).not.toContain(secret)
 	})
 

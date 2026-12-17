@@ -58,3 +58,35 @@ export const MISCONFIGURED_TEXT: Record<AuthProblem, string> = {
 	'too-short': `AGENT_TOKEN is shorter than ${MIN_AGENT_TOKEN_LENGTH} characters`,
 	'same-as-api-token': 'AGENT_TOKEN is the same value as API_TOKEN',
 }
+
+export type PagesProblem = 'half-set' | 'bad-team-domain' | 'bad-audience'
+
+/**
+ * How the pages sign the owner in.
+ * `password`: the shared page password (API_TOKEN) and its cookie. This is every deploy that sets neither Access setting.
+ * `access`: a request is signed in when it carries a valid Cloudflare Access application token; the password sign-in is closed.
+ * `misconfigured`: exactly one Access setting is set, or one is malformed. The pages are closed, and never fall back to the password.
+ */
+export type PagesSetting =
+	| { readonly mode: 'password' }
+	| { readonly mode: 'access'; readonly issuer: string; readonly audience: string }
+	| { readonly mode: 'misconfigured'; readonly problem: PagesProblem }
+
+const TEAM_DOMAIN = /^(?:https:\/\/)?([a-z0-9-]+)(?:\.cloudflareaccess\.com)?\/?$/i
+const AUDIENCE = /^[A-Za-z0-9_-]{16,128}$/ // Cloudflare's AUD tag is a long hex string; its exact length was not confirmed, so the shape is loose
+
+/** The only reader of the Access settings. Neither is in the generated `Env`: they may be vars or secrets. */
+export function readPages(env: Env): PagesSetting {
+	const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: audience } = env as { ACCESS_TEAM_DOMAIN?: unknown; ACCESS_AUD?: unknown }
+	const [teamDomain, aud] = [trimmed(team), trimmed(audience)]
+	if (teamDomain === '' && aud === '') return { mode: 'password' }
+	if (teamDomain === '' || aud === '') return { mode: 'misconfigured', problem: 'half-set' }
+	const label = TEAM_DOMAIN.exec(teamDomain)?.[1]
+	if (label === undefined) return { mode: 'misconfigured', problem: 'bad-team-domain' }
+	if (!AUDIENCE.test(aud)) return { mode: 'misconfigured', problem: 'bad-audience' }
+	return { mode: 'access', issuer: `https://${label.toLowerCase()}.cloudflareaccess.com`, audience: aud }
+}
+
+/** What `GET /v1/version` says about the pages: the mode and, when unusable, why. Never the team domain or the AUD tag. */
+export const describePages = (setting: PagesSetting): { mode: PagesSetting['mode']; problem?: PagesProblem } =>
+	setting.mode === 'misconfigured' ? { mode: setting.mode, problem: setting.problem } : { mode: setting.mode }

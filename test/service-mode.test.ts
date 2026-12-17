@@ -142,7 +142,7 @@ describe('GET /v1/version', () => {
 	const version = async (raw?: unknown) => (await api('/v1/version', raw === undefined ? {} : { env: withMode(raw) })).json()
 
 	it('shows the pinned mode', async () => {
-		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' } })
+		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' }, pages: { mode: 'password' } })
 	})
 
 	it.each([
@@ -150,7 +150,7 @@ describe('GET /v1/version', () => {
 		['', { mode: 'read-only', unrecognizedMode: '' }],
 		['Read-Send', { mode: 'read-only', unrecognizedMode: 'Read-Send' }],
 	])('shows the setting %j as %j', async (raw, shown) => {
-		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, ...shown })
+		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, pages: { mode: 'password' }, ...shown })
 	})
 })
 
