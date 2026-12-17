@@ -208,7 +208,7 @@ describe('what answers without a token', () => {
 			'HEAD /wa.mjs 200',
 			'HEAD / 302',
 		].sort())
-	})
+	}, 90_000) // hundreds of requests: it passed 30 s once on a loaded machine
 
 	it('is, for the pages, the routes marked public, which hold nothing of an account', async () => {
 		const publicRoutes = UI_ROUTES.filter((row) => row.access === 'public').map((row) => `${row.method} ${row.pattern.source}`)
