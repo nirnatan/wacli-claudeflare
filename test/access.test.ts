@@ -1,0 +1,173 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { accessIdentity, fetchCerts } from '../src/ui/access'
+import type { FetchKeys } from '../src/ui/access'
+import { b64url, certsUrl, claims, encodeToken, jwks, makeSigner, sign, stubCerts } from './access-helpers'
+import type { Signer } from './access-helpers'
+
+const AUD = 'a'.repeat(64)
+const NOW = Date.UTC(2026, 11, 17, 12)
+const HOUR = 3_600_000
+
+let good: Signer
+let impostor: Signer // the same kid as `good`, another key
+let rotated: Signer
+beforeAll(async () => {
+	;[good, impostor, rotated] = [await makeSigner('k1'), await makeSigner('k1'), await makeSigner('k2')]
+})
+
+afterEach(() => {
+	vi.restoreAllMocks()
+})
+
+// The key cache lives for the isolate and is keyed by issuer, so each test names a team of its own.
+let teams = 0
+const team = () => {
+	const issuer = `https://team${++teams}.cloudflareaccess.com`
+	return { mode: 'access' as const, issuer, audience: AUD }
+}
+const request = (token?: string, extra: Record<string, string> = {}) =>
+	new Request('https://example.test/ui', { headers: { ...(token === undefined ? {} : { 'Cf-Access-Jwt-Assertion': token }), ...extra } })
+const serving = (...signers: Signer[]): FetchKeys => vi.fn(() => Promise.resolve(jwks(...signers)))
+const header = { alg: 'RS256', kid: 'k1', typ: 'JWT' }
+
+describe('accessIdentity', () => {
+	it('accepts a token signed by the team\'s key, for this issuer and audience', async () => {
+		const setting = team()
+		const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+		expect(await accessIdentity(request(token), setting, NOW, serving(good))).toEqual({ email: 'owner@example.test' })
+	})
+
+	it('accepts an audience list that holds the application\'s tag among others', async () => {
+		const setting = team()
+		const token = await sign(header, claims(setting.issuer, AUD, NOW, { aud: ['b'.repeat(64), AUD] }), good.privateKey)
+		expect(await accessIdentity(request(token), setting, NOW, serving(good))).toEqual({ email: 'owner@example.test' })
+	})
+
+	describe('refuses', () => {
+		type Build = (setting: ReturnType<typeof team>) => Promise<string | undefined>
+		const forged = (over: Record<string, unknown>): Build => (setting) => sign(header, claims(setting.issuer, AUD, NOW, over), good.privateKey)
+		const cases: [string, Build][] = [
+			['a signature from another key under the same kid', (setting) => sign(header, claims(setting.issuer, AUD, NOW), impostor.privateKey)],
+			['alg none', async (setting) => encodeToken({ alg: 'none', kid: 'k1' }, claims(setting.issuer, AUD, NOW), '')],
+			[
+				'HS256 signed with the public key as the secret',
+				async (setting) => {
+					const mac = await crypto.subtle.importKey('raw', good.spki, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+					const input = encodeToken({ alg: 'HS256', kid: 'k1' }, claims(setting.issuer, AUD, NOW), '').slice(0, -1)
+					return `${input}.${b64url(await crypto.subtle.sign('HMAC', mac, new TextEncoder().encode(input)))}`
+				},
+			],
+			['another issuer', forged({ iss: 'https://other.cloudflareaccess.com' })],
+			['another audience', forged({ aud: ['c'.repeat(64)] })],
+			['an expired token', forged({ exp: Math.floor(NOW / 1000) - 1 })],
+			['a token with no expiry', forged({ exp: undefined })],
+			['a token not valid yet', forged({ nbf: Math.floor(NOW / 1000) + 60 })],
+			['a token with no email', forged({ email: undefined })],
+			['an empty email', forged({ email: '' })],
+			['an email that is not text', forged({ email: 7 })],
+			['a service token', forged({ email: undefined, common_name: 'abc.access', sub: '', type: 'service' })],
+			['a token of another type, email and all', forged({ type: 'org' })],
+			['a token with no type', forged({ type: undefined })],
+			['a token whose kid no key holds', (setting) => sign({ ...header, kid: 'k9' }, claims(setting.issuer, AUD, NOW), good.privateKey)],
+			['text that is not a token', async () => 'not-a-token'],
+			['three parts of garbage', async () => 'a.b.c'],
+			['an empty header value', async () => ''],
+		]
+		it.each(cases)('%s', async (_name, build) => {
+			const setting = team()
+			expect(await accessIdentity(request(await build(setting)), setting, NOW, serving(good))).toBeNull()
+		})
+
+		it('a request with no header, and a valid token only in the cookie', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			const fetchKeys = serving(good)
+			expect(await accessIdentity(request(undefined), setting, NOW, fetchKeys)).toBeNull()
+			expect(await accessIdentity(request(undefined, { Cookie: `CF_Authorization=${token}` }), setting, NOW, fetchKeys)).toBeNull()
+			expect(fetchKeys).not.toHaveBeenCalled() // nothing to verify, so the keys are not fetched for an anonymous caller
+		})
+	})
+
+	describe('the team\'s keys', () => {
+		it('are fetched once and reused for an hour, then fetched again', async () => {
+			const setting = team()
+			const fetchKeys = serving(good)
+			const token = (at: number) => sign(header, claims(setting.issuer, AUD, at, { exp: Math.floor(at / 1000) + 3 * 3600 }), good.privateKey)
+			await accessIdentity(request(await token(NOW)), setting, NOW, fetchKeys)
+			await accessIdentity(request(await token(NOW)), setting, NOW + HOUR - 1, fetchKeys)
+			expect(fetchKeys).toHaveBeenCalledTimes(1)
+			expect(await accessIdentity(request(await token(NOW)), setting, NOW + HOUR, fetchKeys)).not.toBeNull()
+			expect(fetchKeys).toHaveBeenCalledTimes(2)
+		})
+
+		it('are fetched again for an unknown kid at most once a minute, and a rotated key then works', async () => {
+			const setting = team()
+			let published = jwks(good)
+			const fetchKeys = vi.fn(() => Promise.resolve(published))
+			const fresh = await sign({ ...header, kid: 'k2' }, claims(setting.issuer, AUD, NOW), rotated.privateKey)
+			await accessIdentity(request(await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)), setting, NOW, fetchKeys)
+			expect(await accessIdentity(request(fresh), setting, NOW + 1000, fetchKeys)).toBeNull() // not published yet
+			expect(fetchKeys).toHaveBeenCalledTimes(1) // inside the minute since the first fetch
+			published = jwks(good, rotated)
+			expect(await accessIdentity(request(fresh), setting, NOW + 59_999, fetchKeys)).toBeNull()
+			expect(fetchKeys).toHaveBeenCalledTimes(1)
+			expect(await accessIdentity(request(fresh), setting, NOW + 60_000, fetchKeys)).toEqual({ email: 'owner@example.test' })
+			expect(fetchKeys).toHaveBeenCalledTimes(2)
+		})
+
+		it('are tried again after ten seconds when the first fetch failed, and not before', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(null).mockResolvedValue(jwks(good))
+			expect(await accessIdentity(request(token), setting, NOW, fetchKeys)).toBeNull()
+			expect(await accessIdentity(request(token), setting, NOW + 9999, fetchKeys)).toBeNull()
+			expect(fetchKeys).toHaveBeenCalledTimes(1)
+			expect(await accessIdentity(request(token), setting, NOW + 10_000, fetchKeys)).not.toBeNull()
+			expect(fetchKeys).toHaveBeenCalledTimes(2)
+		})
+
+		it('stay in use when a refresh fails', async () => {
+			const setting = team()
+			const at = NOW + 2 * HOUR
+			const token = await sign(header, claims(setting.issuer, AUD, at, { exp: Math.floor(at / 1000) + 600 }), good.privateKey)
+			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(jwks(good)).mockResolvedValue(null)
+			await accessIdentity(request(token), setting, NOW, fetchKeys)
+			expect(await accessIdentity(request(token), setting, at, fetchKeys)).not.toBeNull()
+			expect(fetchKeys).toHaveBeenCalledTimes(2)
+		})
+
+		it('do not carry over between teams', async () => {
+			const [one, two] = [team(), team()]
+			const token = await sign(header, claims(two.issuer, AUD, NOW), good.privateKey)
+			expect(await accessIdentity(request(token), two, NOW, serving(good))).not.toBeNull()
+			expect(await accessIdentity(request(token), one, NOW, serving(rotated))).toBeNull()
+		})
+
+		it('that are not keys refuse the token and do not throw', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			expect(await accessIdentity(request(token), setting, NOW, () => Promise.resolve({ keys: [{ kty: 'RSA', kid: 'k1' }, 'junk' as never] }))).toBeNull()
+		})
+	})
+})
+
+describe('fetchCerts', () => {
+	const issuer = 'https://fetching.cloudflareaccess.com'
+
+	it('reads the keys of the team\'s certs URL', async () => {
+		const spy = stubCerts(issuer, () => jwks(good))
+		expect(await fetchCerts(issuer)).toEqual(jwks(good))
+		expect(spy.mock.calls.map(([input]) => input)).toEqual([certsUrl(issuer)])
+	})
+
+	it.each([
+		['an error status', () => Promise.resolve(new Response('no', { status: 500 }))],
+		['a body that is not JSON', () => Promise.resolve(new Response('<html>'))],
+		['a null body', () => Promise.resolve(Response.json(null))],
+		['a body with no key list', () => Promise.resolve(Response.json({ keys: 'x' }))],
+		['a network failure', () => Promise.reject(new TypeError('offline'))],
+	])('gives null for %s', async (_name, answer) => {
+		vi.spyOn(globalThis, 'fetch').mockImplementation(answer)
+		expect(await fetchCerts(issuer)).toBeNull()
+	})
+})
