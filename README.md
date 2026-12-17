@@ -57,7 +57,9 @@ Give the agent one address: `https://<name>.<your-subdomain>.workers.dev/llms.tx
 
 The agent needs its key. The key is the one line of `.install/agent-token`. Give it to the agent through its host's secret or environment setting, as `WA_TOKEN`. Never paste it into a chat.
 
-You can also make the key on the pages. Sign in, open the account page and press "Generate a key" under "API key". It is shown once, so copy it then. The same section rotates the key (the old one stops working within 30 seconds) and revokes it. Leave "This key may send messages" unticked: nothing sends yet, and an agent that can send can be told to by a message it reads. `AGENT_TOKEN` still works beside it.
+You can also make the key on the pages. Sign in, open the default account's page and press "Generate a key" under "API key". It is shown once, so copy it then. The same section rotates the key (the old one stops working within 30 seconds) and revokes it. Leave "This key may send messages" unticked: nothing sends yet, and an agent that can send can be told to by a message it reads. `AGENT_TOKEN` still works beside it.
+
+A generated key is kept apart from the Worker's secrets. Rotating them with `npm run setup -- --rotate` does not end it, and unlinking WhatsApp does not delete it. Revoke it on the pages.
 
 For an MCP client, the endpoint is `https://<name>.<your-subdomain>.workers.dev/v1/accounts/default/mcp`, with the header `Authorization: Bearer <the agent key>`, set in the client's settings and not typed on a command line.
 

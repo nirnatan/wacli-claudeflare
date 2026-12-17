@@ -80,8 +80,8 @@ Quoted exactly. Only these are settled.
 
 16. **Cloudflare sign-in for the pages** (2026-12-17). Told that turning on Zero Trust asks for payment details, the owner answered "it ask for payment details but it's free" and asked to replace the admin token with a Cloudflare sign-in ("I want to replace the admin token first with cloudflare OAuth"). This lifts the earlier exclusion of Cloudflare Access ([Free tier budget](#free-tier-budget)). The plan is [PR 8d](#pr-8d-cloudflare-access-for-the-pages), whose first step replaces the pages' password with Cloudflare Access. This number is the owner's list; the table in "Decisions for you" numbers its own.
 
-18. **A key made and replaced on the pages** (2026-12-17). "I want to be able to generate the api key from the main ui and be able to rotate it". The agent's key can be generated, rotated and revoked from the signed-in pages with no command line; see [PR 8e](#pr-8e-an-api-key-from-the-pages). `AGENT_TOKEN` keeps working beside it until a later pull request removes it.
-19. **Whether the key may send** (2026-12-17). "I want to be able to choose if the key can be used to send messages too or not". Each generated key carries `send` only when the owner ticks it when making or rotating it. `AGENT_TOKEN` and `API_TOKEN` never carry it. Nothing sends yet, so this decides who may send once PR 9 builds the command.
+18. **A key made and replaced on the pages** (2026-12-17). "I want to be able to generate the api key from the main ui and be able to rotate it". Built in [PR 8e](#pr-8e-an-api-key-from-the-pages). `AGENT_TOKEN` keeps working beside it until a later pull request removes it.
+19. **Whether the key may send** (2026-12-17). "I want to be able to choose if the key can be used to send messages too or not". Built in PR 8e. PR 9 builds the command it applies to.
 
 This plan reads decision 8 as: no fallback may drop either method.
 
@@ -1079,9 +1079,9 @@ Owner decision 16 (2026-12-17). The first step of replacing the pages' password 
 Owner decisions 18 and 19 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
 
 - [x] One generated key for the deployment (`wa_` and 32 random bytes), stored as a SHA-256 in the default account's `api_key` table, shown once, accepted as a bearer with `read` and `sync` (and `send` when the owner chose it), beside the two secrets.
-- [x] The account page makes, rotates and revokes it, with a confirmation for the last two; works in the password and Access modes.
-- [x] The gateway asks the default account at most once in 30 seconds per isolate; the rotating isolate forgets at once.
-- [x] Tests: generate, rotate, revoke, both pages modes, each auth mode, the cache, the send flag, MCP scopes, no key in any log line.
+- [x] The default account's page makes, rotates and revokes it; a replacement or a revocation needs the ticked box, and `key.rotate` refuses a second key without `replace`. Works in the password and Access modes.
+- [x] The gateway asks the default account at most once in 30 seconds per isolate and remembers a failed lookup for 10; the rotating isolate forgets at once.
+- [x] Tests: generate, rotate, revoke, both pages modes, each auth mode, the cache and the failed lookup, the send flag, MCP scopes, no key in any log line.
 - [ ] Live check on a deploy: generate a key on `/ui`, call `GET /v1/version` and an MCP tool with it, rotate, and see the old key refused within 30 seconds; read `cpuTime` of the first request after an idle period (the check adds one Durable Object call per isolate per 30 seconds, **inferred** to cost no more than the pages' own).
 - [ ] Next pull request: remove `AGENT_TOKEN` and `API_TOKEN` as bearers and setup's handling of them.
 
