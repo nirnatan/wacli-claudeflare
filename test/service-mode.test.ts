@@ -10,6 +10,7 @@ import type { CommandName } from '../src/commands/registry'
 import { readServiceMode, SERVICE_MODES } from '../src/service-mode'
 import type { ServiceMode } from '../src/service-mode'
 import type { Sql } from '../src/db/sql'
+import type { Throttle } from '../src/throttle'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
 import { ALL_SCOPES } from '../src/scopes'
@@ -21,8 +22,9 @@ const withMode = (mode: unknown): Env => ({ ...env, SERVICE_MODE: mode }) as unk
 const noSession = undefined as unknown as Session // the commands these tests define never touch it
 const noSync = undefined as unknown as SyncPort
 const noSql = undefined as unknown as Sql
+const noThrottle = undefined as unknown as Throttle
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -89,6 +91,9 @@ describe('the registry', () => {
 		'auth.logout': 'session',
 		'key.rotate': 'local', // changes data kept in this service only
 		'key.revoke': 'local',
+		'pages.password': 'local',
+		'pages.access.enable': 'local',
+		'pages.access.disable': 'local',
 		'account.status': 'read',
 		'chats.list': 'read',
 		'chats.get': 'read',
@@ -131,7 +136,7 @@ describe('the Account object', () => {
 			const account = new Account(state, withMode('read-send'))
 			return { mode: account.mode, status: await account.execute('auth.status', {}, ALL_SCOPES) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKey: null } } })
+		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKey: null, pageAuth: { password: null, access: null } } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {

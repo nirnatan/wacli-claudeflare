@@ -1,6 +1,7 @@
 import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
-import { KEY_CACHE_MS } from '../api-key'
+import { AUTH_CACHE_MS } from '../deployment-auth'
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../page-auth'
 import type { CommandFailureCode } from '../commands/define'
 import { commandEntries } from '../commands/registry'
 import type { CommandOutput } from '../commands/registry'
@@ -9,17 +10,24 @@ import type { SyncStatus } from '../wa/sync'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
-import type { AuthProblem, AuthSetting, PagesSetting } from '../auth'
+import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../auth'
 import { html, trusted } from './html'
 import type { Markup } from './html'
-import { accountPath, keyPath } from './paths'
+import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
 
 /** How the signed-in owner got in, which decides how signing out is offered. */
 export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
 type ApiKeyStatus = CommandOutput<'auth.status'>['apiKey']
-type PageStatus = AnyStatus & { sync: SyncStatus; apiKey: ApiKeyStatus }
+type PageAuthStatus = CommandOutput<'auth.status'>['pageAuth']
+type PageStatus = AnyStatus & { sync: SyncStatus; apiKey: ApiKeyStatus; pageAuth: PageAuthStatus }
+
+/** What the sign-in section needs beyond the status: who chose Access, and the address the Access application must cover. */
+export interface PagesView {
+	readonly setBy: PagesChoice['setBy']
+	readonly host: string
+}
 
 const REFRESH_SECONDS = 3
 
@@ -64,16 +72,16 @@ ${signedIn === 'access' && html`<p><a href="/cdn-cgi/access/logout">Sign out</a>
 
 const accountLink = (account: string): Markup => html`<p><a href="${accountPath(account)}">Back to ${account}</a></p>`
 
-export const signInPage = (message?: string): Markup =>
+export const signInPage = (message?: string, stored = false): Markup =>
 	page(
 		{
 			title: 'Sign in',
 			body: html`${message && html`<p class="error">${message}</p>`}
 <form method="post" action="/ui/login">
-<label>API token<input type="password" name="token" autocomplete="current-password" required></label>
+<label>${stored ? 'Password' : 'API token'}<input type="password" name="token" autocomplete="current-password" required></label>
 <button>Sign in</button>
 </form>
-<p class="muted">A session lasts an hour. Signing out ends it in this browser only: a copy of the session cookie keeps working until the hour is up. Rotating the API token ends every session at once.</p>`,
+<p class="muted">A session lasts an hour. Signing out ends it in this browser only: a copy of the session cookie keeps working until the hour is up. ${stored ? 'Changing the password' : 'Rotating the API token'} ends every session at once.</p>`,
 		},
 		false,
 	)
@@ -272,7 +280,7 @@ export const sendAvailability = (sendCommandExists: boolean, { mode }: ServiceMo
 
 const confirmBox = (what: string): Markup => html`<label><input type="checkbox" name="confirm" required> ${what}</label>`
 
-const KEY_DELAY = `within ${KEY_CACHE_MS / 1000} seconds`
+const KEY_DELAY = `within ${AUTH_CACHE_MS / 1000} seconds`
 
 const keySection = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup => html`<h2>API key</h2>
 <p class="muted">The key an agent uses for the API, the <code>wa</code> command and MCP. It cannot pair or unlink. It is shown once, when you generate it, and cannot be read back.</p>
@@ -296,9 +304,50 @@ ${confirmBox('I understand the current key stops working for good.')}
 const otherAccountKeyNote = html`<h2>API key</h2>
 <p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
 
-export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, retry?: StartRetry): Markup => {
+const passwordSection = ({ password }: PageAuthStatus): Markup => html`<h2>Page password</h2>
+<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : `You changed the password ${password.changedAt}.`}</p>
+<form method="post" action="${PASSWORD_PATH}">
+<label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
+<label>New password<input type="password" name="next" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
+<label>New password again<input type="password" name="again" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
+<p class="muted">At least ${MIN_PASSWORD_LENGTH} characters. Saving signs this browser in again and ends every other session ${KEY_DELAY}. Write it down: after the first change the API token secret no longer signs in to these pages. It still works for the handshake check, and it is the agent's key while no agent token is set. If you lose the password, replace the API token secret (<code>npm run setup -- --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent's key.</p>
+<button>Change password</button>
+</form>`
+
+const accessForm = ({ host }: PagesView): Markup => html`<h2>Sign in with Cloudflare</h2>
+<p class="muted">Cloudflare Access can sign you in with your own account instead of the password. Set it up in this order:</p>
+<ol>
+<li>In Cloudflare Zero Trust, create a self-hosted application for <code>${host}/ui</code> only. Leave the rest of the host outside it, so the API and the agent's key keep working.</li>
+<li>Add a policy that lists the people who may sign in.</li>
+<li>Open these pages through that application, sign in with the password, and fill in this form with the application's team domain and audience tag.</li>
+</ol>
+<form method="post" action="${accessPath('enable')}">
+<label>Team domain<input type="text" name="team" autocomplete="off" placeholder="your-team.cloudflareaccess.com" required></label>
+<label>Application audience tag<input type="text" name="audience" autocomplete="off" required></label>
+<label>Allowed emails, separated by commas (optional)<input type="text" name="emails" autocomplete="off"></label>
+<p class="muted">This saves only when this request already carries a valid Access token for these settings, so a wrong value is not saved. The password then stops signing in until you turn Cloudflare sign-in off. If the Access application is later deleted or recreated, replace the API token secret (<code>npm run setup -- --rotate</code>) to return the pages to the password.</p>
+<button>Turn on Cloudflare sign-in</button>
+</form>`
+
+const accessOn = ({ access }: PageAuthStatus, { setBy }: PagesView): Markup =>
+	setBy === 'deploy'
+		? html`<h2>Sign in with Cloudflare</h2>
+<p class="muted">Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.</p>`
+		: html`<h2>Sign in with Cloudflare</h2>
+<p>Cloudflare sign-in is on${access === null ? '' : `, set ${access.changedAt}`}. ${access === null || access.emails.length === 0 ? 'Anyone the Access policy lets through can sign in.' : `Only ${access.emails.join(', ')} can sign in.`} The password does not sign in to these pages.</p>
+<form method="post" action="${accessPath('disable')}">
+${confirmBox('I understand the pages go back to the password.')}
+<button>Turn off Cloudflare sign-in</button>
+</form>`
+
+const signInSection = (status: PageAuthStatus, view: PagesView, via: Via): Markup => (via === 'access' ? accessOn(status, view) : html`${passwordSection(status)}${accessForm(view)}`)
+
+const otherAccountSignInNote = html`<h2>Sign-in</h2>
+<p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
+
+export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	const key = account === DEFAULT_ACCOUNT ? keySection(status.apiKey, mode) : otherAccountKeyNote
+	const key = account === DEFAULT_ACCOUNT ? html`${keySection(status.apiKey, mode)}${signInSection(status.pageAuth, view, via)}` : html`${otherAccountKeyNote}${otherAccountSignInNote}`
 	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${key}${switchForm(account)}`, refresh }, via)
 }
 

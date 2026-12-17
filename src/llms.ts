@@ -26,7 +26,7 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 
 ## 1. Connect the WhatsApp account (the owner does this)
 
-- Ask the owner to open ${origin}/ui in a browser, sign in with the page password (the Worker secret \`API_TOKEN\`), and pair by QR code or pairing code.
+- Ask the owner to open ${origin}/ui in a browser, sign in with the page password (at first the secret \`API_TOKEN\`), and pair by QR code or pairing code.
 - Never ask for that password in the chat, and never type it anywhere. If the owner offers it, decline and send them to the page.
 - Pairing, cancelling and unlinking exist only on those pages.
 - The owner can pair while you do steps 2 and 3. Once you hold the key, run \`node wa.mjs account status\`. \`whatsapp\` reads \`linked\` when it worked. If it does not, \`ownerAction\` says what to tell the owner.

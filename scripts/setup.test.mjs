@@ -381,6 +381,7 @@ test('a free name: installs with a new pair, verifies with the keys at the print
 	assert.match(r.text, /Your service is at https:\/\/wacli-claudeflare\.acme\.workers\.dev/)
 	assert.match(r.text, /\/v1\/version with each key/)
 	assert.match(r.text, /Its key is the one line of \.install\/agent-token/)
+	assert.match(r.text, /Sign in with the page password, then on the account page change it, turn on Cloudflare sign-in, and generate the agent's key\./)
 	assert.deepEqual(h.record(), { name: NAME, account: A, vars: VARS, holdsKeys: true, done: true, known: true, id: h.record().id, label: 'acme', url: ADDRESS })
 	assert.match(h.record().id, /^[0-9a-f]{16}$/)
 	assert.equal(flagOf(r.calls.find(isDeploy).args, '--tag'), `setup-${h.record().id}`)

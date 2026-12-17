@@ -5,6 +5,7 @@ import type { SessionErrorCode } from '../wa/errors'
 import type { Sql } from '../db/sql'
 import type { Scope } from '../scopes'
 import type { SyncPort } from '../wa/sync'
+import type { Throttle } from '../throttle'
 
 export class CommandError extends Error {
 	readonly code: 'params' | 'forbidden' | 'budget' | 'not_found'
@@ -74,6 +75,8 @@ export interface CommandContext {
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
+	readonly apiToken: string // the page password until the owner stores one, and what a stored password or Access setting is bound to
+	readonly throttle: Throttle // the object's password attempts, shared by the page sign-in and the password change
 	readonly scopes: ReadonlySet<Scope> // what the caller's credential carries; the account builds one for each call
 }
 
