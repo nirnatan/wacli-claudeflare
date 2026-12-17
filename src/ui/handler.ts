@@ -13,7 +13,7 @@ import { describeError } from '../wa/errors'
 import type { Markup } from './html'
 import { accountPath } from './paths'
 import type { AccountAction } from './paths'
-import { accessIdentity } from './access'
+import { passedAccess } from './access'
 import { clearedSession, hasSession, issueSession } from './session-cookie'
 import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, noticePage, signInPage } from './views'
 import type { Via } from './views'
@@ -53,6 +53,8 @@ function redirect(location: string, cookie?: string): Response {
 	return new Response(null, { status: 303, headers })
 }
 
+const accessRefused = (): Response => reply(403, accessRequiredPage())
+
 const commandFailed = ({ account, via }: Context, { code, error }: CommandFailure): Response => reply(HTTP_STATUS[code], failurePage(account, code, error, via))
 
 function onCommand<N extends CommandName>(
@@ -87,7 +89,15 @@ export const UI_ROUTES: readonly Route[] = [
 		method: 'GET',
 		pattern: /^\/ui$/,
 		access: 'public',
-		handle: ({ signedIn, via }) => (signedIn ? redirect(accountPath(DEFAULT_ACCOUNT)) : via === 'access' ? reply(403, accessRequiredPage()) : reply(200, signInPage())),
+		only: 'password',
+		handle: ({ signedIn }) => (signedIn ? redirect(accountPath(DEFAULT_ACCOUNT)) : reply(200, signInPage())),
+	},
+	{
+		method: 'GET',
+		pattern: /^\/ui$/,
+		access: 'public',
+		only: 'access',
+		handle: ({ signedIn }) => (signedIn ? redirect(accountPath(DEFAULT_ACCOUNT)) : accessRefused()),
 	},
 	{
 		method: 'POST',
@@ -167,8 +177,8 @@ async function respond(request: Request, env: Env): Promise<Response> {
 
 	const now = Date.now()
 	const via = pages.mode
-	const signedIn = pages.mode === 'access' ? (await accessIdentity(request, pages, now)) !== null : await hasSession(request, api, now)
-	if (route.access === 'session' && !signedIn) return pages.mode === 'access' ? reply(403, accessRequiredPage()) : reply(401, signInPage('Sign in to continue.'))
+	const signedIn = pages.mode === 'access' ? await passedAccess(request, pages, now) : await hasSession(request, api, now)
+	if (route.access === 'session' && !signedIn) return pages.mode === 'access' ? accessRefused() : reply(401, signInPage('Sign in to continue.'))
 	const account = route.pattern.exec(url.pathname)?.[1] ?? ''
 	if (account !== '' && !ACCOUNT_NAME.test(account)) return reply(400, invalidAccountPage(account, via))
 	const form = new URLSearchParams(posting ? await request.text() : '')

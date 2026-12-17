@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '../src/gateway'
-import { bearerScopes, describeAuth, holdsASecret, MIN_AGENT_TOKEN_LENGTH, readAuth } from '../src/auth'
+import { bearerScopes, describeSetting, holdsASecret, MIN_AGENT_TOKEN_LENGTH, readAuth } from '../src/auth'
 import { ROUTES } from '../src/api/routes'
 import { CommandError, defineCommand, SCOPE_OF_EFFECT } from '../src/commands/define'
 import type { CommandContext, CommandEffect } from '../src/commands/define'
@@ -170,9 +170,9 @@ describe('readAuth', () => {
 	})
 
 	it('describes each setting without a token', () => {
-		expect(describeAuth({ mode: 'shared' })).toEqual({ mode: 'shared' })
-		expect(describeAuth({ mode: 'split' })).toEqual({ mode: 'split' })
-		expect(describeAuth({ mode: 'misconfigured', problem: 'too-short' })).toEqual({ mode: 'misconfigured', problem: 'too-short' })
+		expect(describeSetting({ mode: 'shared' })).toEqual({ mode: 'shared' })
+		expect(describeSetting({ mode: 'split' })).toEqual({ mode: 'split' })
+		expect(describeSetting({ mode: 'misconfigured', problem: 'too-short' })).toEqual({ mode: 'misconfigured', problem: 'too-short' })
 	})
 })
 

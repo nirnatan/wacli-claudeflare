@@ -7,7 +7,7 @@ type AccessSetting = Extract<PagesSetting, { mode: 'access' }>
 
 export type FetchKeys = (issuer: string) => Promise<JSONWebKeySet | null>
 
-const KEYS_TTL_MS = 3_600_000 // Cloudflare rotates every 6 weeks and keeps the previous key valid for 7 days
+const KEYS_TTL_MS = 3_600_000 // rotation is rare, so an hour keeps the certs endpoint off most requests
 const MAX_KEYS_AGE_MS = 7 * 86_400_000 // Cloudflare keeps a rotated-out key valid for 7 days, so older held keys are not trusted
 const RETRY_MS = 10_000 // between attempts while no key is held or the held ones are old
 const REFETCH_FOR_UNKNOWN_KEY_MS = 60_000 // a token naming an unknown key is the only input an anonymous caller controls, so it buys one fetch a minute
@@ -43,6 +43,7 @@ export async function fetchCerts(issuer: string): Promise<JSONWebKeySet | null> 
 }
 
 function keySetOf(keys: JSONWebKeySet['keys']): KeySet | null {
+	if (keys.length === 0) return null
 	try {
 		return createLocalJWKSet({ keys })
 	} catch {
@@ -50,27 +51,41 @@ function keySetOf(keys: JSONWebKeySet['keys']): KeySet | null {
 	}
 }
 
+const heldFor = (issuer: string): Held => held.get(issuer) ?? NOTHING
+
+const fetching = new Map<string, Promise<void>>() // per issuer: callers that arrive during a fetch share it
+
+async function refresh(issuer: string, now: number, fetchKeys: FetchKeys): Promise<void> {
+	const fetched = await fetchKeys(issuer) // null: fetchCerts already wrote the line
+	if (fetched === null) return
+	const set = keySetOf(fetched.keys)
+	if (set === null) fetchFailed('no usable keys in the answer')
+	else held.set(issuer, { keys: fetched.keys, set, fetchedAt: now, attemptedAt: now })
+}
+
 async function keysFor(issuer: string, kid: string | undefined, now: number, fetchKeys: FetchKeys): Promise<KeySet> {
-	let current = held.get(issuer) ?? NOTHING
-	const stale = now - current.fetchedAt >= KEYS_TTL_MS
-	const unknownKey = !stale && !current.keys.some((key) => key.kid === kid)
-	if ((stale || unknownKey) && now - current.attemptedAt >= (unknownKey ? REFETCH_FOR_UNKNOWN_KEY_MS : RETRY_MS)) {
-		const fetched = await fetchKeys(issuer)
-		const set = fetched === null ? null : keySetOf(fetched.keys)
-		current = fetched === null || set === null ? { ...current, attemptedAt: now } : { keys: fetched.keys, set, fetchedAt: now, attemptedAt: now }
-		held.set(issuer, current)
+	const before = heldFor(issuer)
+	const stale = now - before.fetchedAt >= KEYS_TTL_MS
+	const unknownKey = !stale && !before.keys.some((key) => key.kid === kid)
+	let pending = fetching.get(issuer)
+	if (pending === undefined && (stale || unknownKey) && now - before.attemptedAt >= (unknownKey ? REFETCH_FOR_UNKNOWN_KEY_MS : RETRY_MS)) {
+		held.set(issuer, { ...before, attemptedAt: now }) // before the await, so the throttle holds while the fetch is in flight
+		pending = refresh(issuer, now, fetchKeys).finally(() => fetching.delete(issuer))
+		fetching.set(issuer, pending)
 	}
+	if (pending !== undefined) await pending
+	const current = heldFor(issuer)
 	return now - current.fetchedAt >= MAX_KEYS_AGE_MS ? NO_KEYS : current.set
 }
 
 /**
- * The signed-in person when the request carries a valid Cloudflare Access application token, else null. It never throws.
+ * Whether the request carries a valid Cloudflare Access application token. It never throws.
  * When the setting lists emails, only a listed one is a person here. Only the header counts: a cookie alone is not read. A service token has no email, and is not a person.
  * It checks the signature against the team's keys, `iss`, `aud` and the times, because the header's presence proves nothing.
  */
-export async function accessIdentity(request: Request, setting: AccessSetting, now: number, fetchKeys: FetchKeys = fetchCerts): Promise<{ readonly email: string } | null> {
+export async function passedAccess(request: Request, setting: AccessSetting, now: number, fetchKeys: FetchKeys = fetchCerts): Promise<boolean> {
 	const token = request.headers.get('Cf-Access-Jwt-Assertion')
-	if (token === null || token === '') return null
+	if (token === null || token === '') return false
 	try {
 		const keys = await keysFor(setting.issuer, decodeProtectedHeader(token).kid, now, fetchKeys)
 		const { payload } = await jwtVerify(token, keys, {
@@ -81,9 +96,9 @@ export async function accessIdentity(request: Request, setting: AccessSetting, n
 			requiredClaims: ['exp'],
 		})
 		const { type, email } = payload
-		if (type !== 'app' || typeof email !== 'string' || email === '') return null
-		return setting.emails.length === 0 || setting.emails.includes(email.toLowerCase()) ? { email } : null
+		if (type !== 'app' || typeof email !== 'string' || email === '') return false
+		return setting.emails.length === 0 || setting.emails.includes(email.toLowerCase())
 	} catch {
-		return null
+		return false
 	}
 }

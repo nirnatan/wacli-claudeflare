@@ -50,8 +50,8 @@ export async function holdsASecret(env: Env, presented: string): Promise<boolean
 	return apiMatch || agentMatch
 }
 
-/** What `GET /v1/version` says about the setting: the mode and, when it is unusable, why. Nothing about either token. */
-export const describeAuth = (setting: AuthSetting): { mode: AuthSetting['mode']; problem?: AuthProblem } =>
+/** What `GET /v1/version` says about a setting: the mode and, when it is unusable, why. Nothing about a token, a team or an audience. */
+export const describeSetting = <S extends AuthSetting | PagesSetting>(setting: S): { mode: S['mode']; problem?: Extract<S, { mode: 'misconfigured' }>['problem'] } =>
 	setting.mode === 'misconfigured' ? { mode: setting.mode, problem: setting.problem } : { mode: setting.mode }
 
 export const MISCONFIGURED_TEXT: Record<AuthProblem, string> = {
@@ -88,7 +88,3 @@ export function readPages(env: Env): PagesSetting {
 	if (listed !== '' && (emails.length === 0 || !emails.every((email) => email.includes('@')))) return { mode: 'misconfigured', problem: 'bad-emails' }
 	return { mode: 'access', issuer: `https://${label.toLowerCase()}.cloudflareaccess.com`, audience: aud, emails }
 }
-
-/** What `GET /v1/version` says about the pages: the mode and, when unusable, why. Never the team domain or the AUD tag. */
-export const describePages = (setting: PagesSetting): { mode: PagesSetting['mode']; problem?: PagesProblem } =>
-	setting.mode === 'misconfigured' ? { mode: setting.mode, problem: setting.problem } : { mode: setting.mode }

@@ -213,7 +213,7 @@ describe('what answers without a token', () => {
 
 	it('is, for the pages, the routes marked public, which hold nothing of an account', async () => {
 		const publicRoutes = UI_ROUTES.filter((row) => row.access === 'public').map((row) => `${row.method} ${row.pattern.source}`)
-		expect(publicRoutes.sort()).toEqual(['GET ^\\/ui$', 'POST ^\\/ui\\/login$', 'POST ^\\/ui\\/logout-session$'].sort())
+		expect(publicRoutes.sort()).toEqual(['GET ^\\/ui$', 'GET ^\\/ui$', 'POST ^\\/ui\\/login$', 'POST ^\\/ui\\/logout-session$'].sort())
 		for (const row of UI_ROUTES.filter((each) => each.access === 'session')) {
 			const path = concrete(row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default'))
 			const response = await call(path, { method: row.method })
@@ -228,9 +228,10 @@ describe('what the pages answer without a token when Cloudflare Access is on', (
 	it('is a 403 for every route that is not the password\'s, and a 404 for the password\'s own: nothing opens, and no form is served', async () => {
 		for (const row of UI_ROUTES) {
 			const path = concrete(row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default'))
+			const served = UI_ROUTES.some((other) => other.method === row.method && other.pattern.test(path) && other.only !== 'password') // a path the password's rows alone answer is 404 here
 			for (const credentials of [{}, { cookie: 'wacli_session=1.abc' }]) {
 				const response = await ui(path, { method: row.method, form: row.method === 'POST' ? { token: 'test-token' } : undefined, ...credentials }, ACCESS)
-				expect([row.method, path, response.status]).toEqual([row.method, path, row.only === 'password' ? 404 : 403])
+				expect([row.method, path, response.status]).toEqual([row.method, path, served ? 403 : 404])
 				expect(await response.text()).not.toContain('type="password"')
 			}
 		}
@@ -268,7 +269,7 @@ describe('what can answer before the bearer check, by construction', () => {
 		expect(returnsIn('async function serveApi(', 'const scopes = await bearerScopes(')).toEqual([
 			"if (!api) return errorResponse('internal', 'server misconfigured')",
 			"if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED)",
-			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth), pages: describePages(readPages(env)) })",
+			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })",
 			"if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED)",
 			'return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })',
 			"if (!(await holdsASecret(env, bearer))) return unauthorized(pathname)",

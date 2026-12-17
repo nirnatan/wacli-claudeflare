@@ -1,6 +1,6 @@
 import { createLocalJWKSet } from 'jose'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { accessIdentity, fetchCerts } from '../src/ui/access'
+import { passedAccess, fetchCerts } from '../src/ui/access'
 import type { FetchKeys } from '../src/ui/access'
 import { b64url, certsUrl, claims, encodeToken, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
@@ -38,17 +38,17 @@ const request = (token?: string, extra: Record<string, string> = {}) =>
 const serving = (...signers: Signer[]): FetchKeys => vi.fn(() => Promise.resolve(jwks(...signers)))
 const header = { alg: 'RS256', kid: 'k1', typ: 'JWT' }
 
-describe('accessIdentity', () => {
+describe('passedAccess', () => {
 	it('accepts a token signed by the team\'s key, for this issuer and audience', async () => {
 		const setting = team()
 		const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
-		expect(await accessIdentity(request(token), setting, NOW, serving(good))).toEqual({ email: 'owner@example.test' })
+		expect(await passedAccess(request(token), setting, NOW, serving(good))).toBe(true)
 	})
 
 	it('accepts an audience list that holds the application\'s tag among others', async () => {
 		const setting = team()
 		const token = await sign(header, claims(setting.issuer, AUD, NOW, { aud: ['b'.repeat(64), AUD] }), good.privateKey)
-		expect(await accessIdentity(request(token), setting, NOW, serving(good))).toEqual({ email: 'owner@example.test' })
+		expect(await passedAccess(request(token), setting, NOW, serving(good))).toBe(true)
 	})
 
 	describe('refuses', () => {
@@ -83,15 +83,15 @@ describe('accessIdentity', () => {
 		]
 		it.each(cases)('%s', async (_name, build) => {
 			const setting = team()
-			expect(await accessIdentity(request(await build(setting)), setting, NOW, serving(good))).toBeNull()
+			expect(await passedAccess(request(await build(setting)), setting, NOW, serving(good))).toBe(false)
 		})
 
 		it('a request with no header, and a valid token only in the cookie', async () => {
 			const setting = team()
 			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
 			const fetchKeys = serving(good)
-			expect(await accessIdentity(request(undefined), setting, NOW, fetchKeys)).toBeNull()
-			expect(await accessIdentity(request(undefined, { Cookie: `CF_Authorization=${token}` }), setting, NOW, fetchKeys)).toBeNull()
+			expect(await passedAccess(request(undefined), setting, NOW, fetchKeys)).toBe(false)
+			expect(await passedAccess(request(undefined, { Cookie: `CF_Authorization=${token}` }), setting, NOW, fetchKeys)).toBe(false)
 			expect(fetchKeys).not.toHaveBeenCalled() // nothing to verify, so the keys are not fetched for an anonymous caller
 		})
 	})
@@ -101,10 +101,10 @@ describe('accessIdentity', () => {
 			const setting = team()
 			const fetchKeys = serving(good)
 			const token = (at: number) => sign(header, claims(setting.issuer, AUD, at, { exp: Math.floor(at / 1000) + 3 * 3600 }), good.privateKey)
-			await accessIdentity(request(await token(NOW)), setting, NOW, fetchKeys)
-			await accessIdentity(request(await token(NOW)), setting, NOW + HOUR - 1, fetchKeys)
+			await passedAccess(request(await token(NOW)), setting, NOW, fetchKeys)
+			await passedAccess(request(await token(NOW)), setting, NOW + HOUR - 1, fetchKeys)
 			expect(fetchKeys).toHaveBeenCalledTimes(1)
-			expect(await accessIdentity(request(await token(NOW)), setting, NOW + HOUR, fetchKeys)).not.toBeNull()
+			expect(await passedAccess(request(await token(NOW)), setting, NOW + HOUR, fetchKeys)).toBe(true)
 			expect(fetchKeys).toHaveBeenCalledTimes(2)
 		})
 
@@ -113,13 +113,13 @@ describe('accessIdentity', () => {
 			let published = jwks(good)
 			const fetchKeys = vi.fn(() => Promise.resolve(published))
 			const fresh = await sign({ ...header, kid: 'k2' }, claims(setting.issuer, AUD, NOW), rotated.privateKey)
-			await accessIdentity(request(await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)), setting, NOW, fetchKeys)
-			expect(await accessIdentity(request(fresh), setting, NOW + 1000, fetchKeys)).toBeNull() // not published yet
+			await passedAccess(request(await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)), setting, NOW, fetchKeys)
+			expect(await passedAccess(request(fresh), setting, NOW + 1000, fetchKeys)).toBe(false) // not published yet
 			expect(fetchKeys).toHaveBeenCalledTimes(1) // inside the minute since the first fetch
 			published = jwks(good, rotated)
-			expect(await accessIdentity(request(fresh), setting, NOW + 59_999, fetchKeys)).toBeNull()
+			expect(await passedAccess(request(fresh), setting, NOW + 59_999, fetchKeys)).toBe(false)
 			expect(fetchKeys).toHaveBeenCalledTimes(1)
-			expect(await accessIdentity(request(fresh), setting, NOW + 60_000, fetchKeys)).toEqual({ email: 'owner@example.test' })
+			expect(await passedAccess(request(fresh), setting, NOW + 60_000, fetchKeys)).toBe(true)
 			expect(fetchKeys).toHaveBeenCalledTimes(2)
 		})
 
@@ -127,10 +127,10 @@ describe('accessIdentity', () => {
 			const setting = team()
 			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
 			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(null).mockResolvedValue(jwks(good))
-			expect(await accessIdentity(request(token), setting, NOW, fetchKeys)).toBeNull()
-			expect(await accessIdentity(request(token), setting, NOW + 9999, fetchKeys)).toBeNull()
+			expect(await passedAccess(request(token), setting, NOW, fetchKeys)).toBe(false)
+			expect(await passedAccess(request(token), setting, NOW + 9999, fetchKeys)).toBe(false)
 			expect(fetchKeys).toHaveBeenCalledTimes(1)
-			expect(await accessIdentity(request(token), setting, NOW + 10_000, fetchKeys)).not.toBeNull()
+			expect(await passedAccess(request(token), setting, NOW + 10_000, fetchKeys)).toBe(true)
 			expect(fetchKeys).toHaveBeenCalledTimes(2)
 		})
 
@@ -139,8 +139,8 @@ describe('accessIdentity', () => {
 			const at = NOW + 2 * HOUR
 			const token = await sign(header, claims(setting.issuer, AUD, at, { exp: Math.floor(at / 1000) + 600 }), good.privateKey)
 			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(jwks(good)).mockResolvedValue(null)
-			await accessIdentity(request(token), setting, NOW, fetchKeys)
-			expect(await accessIdentity(request(token), setting, at, fetchKeys)).not.toBeNull()
+			await passedAccess(request(token), setting, NOW, fetchKeys)
+			expect(await passedAccess(request(token), setting, at, fetchKeys)).toBe(true)
 			expect(fetchKeys).toHaveBeenCalledTimes(2)
 		})
 
@@ -148,31 +148,64 @@ describe('accessIdentity', () => {
 			const setting = team()
 			const at = (ms: number) => sign(header, claims(setting.issuer, AUD, NOW + ms, { exp: Math.floor((NOW + ms) / 1000) + 600 }), good.privateKey)
 			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(jwks(good)).mockResolvedValueOnce(null).mockResolvedValue(jwks(good))
-			await accessIdentity(request(await at(0)), setting, NOW, fetchKeys)
-			expect(await accessIdentity(request(await at(7 * DAY - 1)), setting, NOW + 7 * DAY - 1, fetchKeys)).not.toBeNull() // a refresh failed, the held keys still work
-			expect(await accessIdentity(request(await at(7 * DAY)), setting, NOW + 7 * DAY, fetchKeys)).toBeNull()
-			expect(await accessIdentity(request(await at(7 * DAY + 10_000)), setting, NOW + 7 * DAY + 10_000, fetchKeys)).not.toBeNull()
+			await passedAccess(request(await at(0)), setting, NOW, fetchKeys)
+			expect(await passedAccess(request(await at(7 * DAY - 1)), setting, NOW + 7 * DAY - 1, fetchKeys)).toBe(true) // a refresh failed, the held keys still work
+			expect(await passedAccess(request(await at(7 * DAY)), setting, NOW + 7 * DAY, fetchKeys)).toBe(false)
+			expect(await passedAccess(request(await at(7 * DAY + 10_000)), setting, NOW + 7 * DAY + 10_000, fetchKeys)).toBe(true)
 		})
 
 		it('are compiled once per fetch, not once per request', async () => {
 			const setting = team()
 			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
 			vi.mocked(createLocalJWKSet).mockClear()
-			for (let i = 0; i < 3; i++) await accessIdentity(request(token), setting, NOW + i, serving(good))
+			for (let i = 0; i < 3; i++) await passedAccess(request(token), setting, NOW + i, serving(good))
 			expect(createLocalJWKSet).toHaveBeenCalledTimes(1)
 		})
 
 		it('do not carry over between teams', async () => {
 			const [one, two] = [team(), team()]
 			const token = await sign(header, claims(two.issuer, AUD, NOW), good.privateKey)
-			expect(await accessIdentity(request(token), two, NOW, serving(good))).not.toBeNull()
-			expect(await accessIdentity(request(token), one, NOW, serving(rotated))).toBeNull()
+			expect(await passedAccess(request(token), two, NOW, serving(good))).toBe(true)
+			expect(await passedAccess(request(token), one, NOW, serving(rotated))).toBe(false)
 		})
 
-		it('that are not keys refuse the token and do not throw', async () => {
+		it.each([
+			['entries that are not keys', { keys: [{ kty: 'RSA', kid: 'k1' }, 'junk' as never] }],
+			['an empty list', { keys: [] }],
+		])('that are %s refuse the token, write one error line and do not throw', async (_name, answer) => {
 			const setting = team()
 			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
-			expect(await accessIdentity(request(token), setting, NOW, () => Promise.resolve({ keys: [{ kty: 'RSA', kid: 'k1' }, 'junk' as never] }))).toBeNull()
+			const lines = captureLogs()
+			expect(await passedAccess(request(token), setting, NOW, () => Promise.resolve(answer))).toBe(false)
+			expect(lines).toEqual([{ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: 'the Cloudflare Access signing keys could not be fetched (no usable keys in the answer)' } }])
+			expect(await passedAccess(request(token), setting, NOW + 1, () => Promise.resolve(answer))).toBe(false)
+			expect(lines).toHaveLength(1) // the throttle holds
+		})
+
+		it('are fetched once for requests that arrive during a fetch, and a failure writes one line', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			let fail: (reason: Error) => void = () => undefined
+			const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+			const lines = captureLogs()
+			const burst = Promise.all(Array.from({ length: 5 }, (_, i) => passedAccess(request(token), setting, NOW + i, fetchCerts)))
+			await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+			fail(new TypeError('offline'))
+			expect(await burst).toEqual([false, false, false, false, false])
+			expect(spy).toHaveBeenCalledTimes(1)
+			expect(lines).toHaveLength(1)
+		})
+
+		it('are shared with a request that arrives while the first fetch is in flight', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			let publish: (keys: ReturnType<typeof jwks>) => void = () => undefined
+			const fetchKeys = vi.fn<FetchKeys>(() => new Promise((resolve) => { publish = resolve }))
+			const burst = Promise.all([passedAccess(request(token), setting, NOW, fetchKeys), passedAccess(request(token), setting, NOW + 1, fetchKeys)])
+			await vi.waitFor(() => expect(fetchKeys).toHaveBeenCalledTimes(1))
+			publish(jwks(good))
+			expect(await burst).toEqual([true, true])
+			expect(fetchKeys).toHaveBeenCalledTimes(1)
 		})
 	})
 })
@@ -183,13 +216,13 @@ describe('the email allowlist', () => {
 
 	it('accepts only a listed email, whatever its case', async () => {
 		const setting = listing('owner@example.test', 'second@example.test')
-		expect(await accessIdentity(request(await signFor(setting, 'Owner@Example.TEST')), setting, NOW, serving(good))).toEqual({ email: 'Owner@Example.TEST' })
-		expect(await accessIdentity(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).toBeNull()
+		expect(await passedAccess(request(await signFor(setting, 'Owner@Example.TEST')), setting, NOW, serving(good))).toBe(true)
+		expect(await passedAccess(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).toBe(false)
 	})
 
 	it('accepts every email when the list is empty', async () => {
 		const setting = listing()
-		expect(await accessIdentity(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).not.toBeNull()
+		expect(await passedAccess(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).toBe(true)
 	})
 })
 

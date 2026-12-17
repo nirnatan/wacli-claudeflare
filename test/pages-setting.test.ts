@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describePages, readPages } from '../src/auth'
+import { describeSetting, readPages } from '../src/auth'
 import { withEnv } from './helpers'
 
 const AUD = 'a1b2c3d4'.repeat(8)
@@ -86,16 +86,16 @@ describe('ACCESS_EMAILS', () => {
 		expect(withList('owner@example.test', 'team', '')).toEqual({ mode: 'misconfigured', problem: 'half-set' })
 	})
 
-	it('is not reported by describePages beyond the mode and the problem', () => {
-		expect(describePages(withList('owner@example.test'))).toEqual({ mode: 'access' })
-		expect(describePages(withList('nobody'))).toEqual({ mode: 'misconfigured', problem: 'bad-emails' })
+	it('is not reported by describeSetting beyond the mode and the problem', () => {
+		expect(describeSetting(withList('owner@example.test'))).toEqual({ mode: 'access' })
+		expect(describeSetting(withList('nobody'))).toEqual({ mode: 'misconfigured', problem: 'bad-emails' })
 	})
 })
 
-describe('describePages', () => {
+describe('describeSetting', () => {
 	it('says the mode, and for a misconfiguration why, and never the team or the audience', () => {
-		expect(describePages(read('team', AUD))).toEqual({ mode: 'access' })
-		expect(describePages(readPages(withEnv({})))).toEqual({ mode: 'password' })
-		expect(describePages(read('team', ''))).toEqual({ mode: 'misconfigured', problem: 'half-set' })
+		expect(describeSetting(read('team', AUD))).toEqual({ mode: 'access' })
+		expect(describeSetting(readPages(withEnv({})))).toEqual({ mode: 'password' })
+		expect(describeSetting(read('team', ''))).toEqual({ mode: 'misconfigured', problem: 'half-set' })
 	})
 })
