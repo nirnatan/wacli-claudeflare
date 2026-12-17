@@ -6,10 +6,13 @@ import type { SyncStatus } from '../wa/sync'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
-import type { AuthSetting } from '../auth'
+import type { AuthSetting, PagesSetting } from '../auth'
 import { html, trusted } from './html'
 import type { Markup } from './html'
 import { accountPath } from './paths'
+
+/** How the signed-in owner got in, which decides how signing out is offered. */
+export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
 type PageStatus = AnyStatus & { sync: SyncStatus }
@@ -36,7 +39,7 @@ interface Layout {
 	refresh?: boolean
 }
 
-const page = ({ title, body, refresh = false }: Layout, signedIn: boolean): Markup => html`<!doctype html>
+const page = ({ title, body, refresh = false }: Layout, signedIn: Via | false): Markup => html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -48,7 +51,8 @@ ${refresh && html`<meta http-equiv="refresh" content="${REFRESH_SECONDS}">`}
 <body>
 <h1>${title}</h1>
 ${body}
-${signedIn && html`<form method="post" action="/ui/logout-session"><button>Sign out</button></form>`}
+${signedIn === 'password' && html`<form method="post" action="/ui/logout-session"><button>Sign out</button></form>`}
+${signedIn === 'access' && html`<p><a href="/cdn-cgi/access/logout">Sign out</a></p>`}
 </body>
 </html>
 `
@@ -69,7 +73,7 @@ export const signInPage = (message?: string): Markup =>
 		false,
 	)
 
-export const noticePage = ({ title, text, signedIn, back }: { title: string; text: string; signedIn: boolean; back?: string }): Markup =>
+export const noticePage = ({ title, text, signedIn, back }: { title: string; text: string; signedIn: Via | false; back?: string }): Markup =>
 	page({ title, body: html`<p>${text}</p>${back !== undefined && html`<p><a href="${back}">Back</a></p>`}` }, signedIn)
 
 const FAILURE_HINT: Record<CommandFailureCode, string> = {
@@ -83,8 +87,8 @@ const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	internal: 'Something broke on the server. The Worker logs have the details.',
 }
 
-export const failurePage = (account: string, code: CommandFailureCode, message: string): Markup =>
-	page({ title: 'That did not work', body: html`<p class="error">${message}</p><p>${FAILURE_HINT[code]}</p>${accountLink(account)}` }, true)
+export const failurePage = (account: string, code: CommandFailureCode, message: string, via: Via): Markup =>
+	page({ title: 'That did not work', body: html`<p class="error">${message}</p><p>${FAILURE_HINT[code]}</p>${accountLink(account)}` }, via)
 
 const switchForm = (account: string): Markup => html`<h2>Another account</h2>
 <form method="get" action="/ui/accounts">
@@ -247,9 +251,9 @@ const authNote = (auth: AuthSetting): Markup =>
 			? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent's key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`
 			: html`<p class="muted">An agent's key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`
 
-export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, retry?: StartRetry): Markup => {
+export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, true)
+	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, via)
 }
 
 const UNLINK_TEXT: Record<Unlink, string> = {
@@ -259,8 +263,8 @@ const UNLINK_TEXT: Record<Unlink, string> = {
 	forced: 'Deleted locally only. WhatsApp could not be reached, so the device may still show in Linked devices on the phone. Remove it there.',
 }
 
-export const logoutPage = (account: string, unlink: Unlink): Markup =>
-	page({ title: 'Logged out', body: html`<p>${UNLINK_TEXT[unlink]}</p>${accountLink(account)}` }, true)
+export const logoutPage = (account: string, unlink: Unlink, via: Via): Markup =>
+	page({ title: 'Logged out', body: html`<p>${UNLINK_TEXT[unlink]}</p>${accountLink(account)}` }, via)
 
 const CONNECT_TEXT = {
 	accepted: 'WhatsApp accepted the stored session.',
@@ -268,11 +272,18 @@ const CONNECT_TEXT = {
 	unpaired: 'This account is not paired, so there is nothing to check.',
 }
 
-export const connectPage = (account: string, status: AnyStatus): Markup => {
+export const connectPage = (account: string, status: AnyStatus, via: Via): Markup => {
 	const connected = 'connected' in status ? status.connected : undefined
 	const text = connected === undefined ? CONNECT_TEXT.unpaired : connected ? CONNECT_TEXT.accepted : CONNECT_TEXT.refused
-	return page({ title: 'Connection check', body: html`<p>${text}</p>${accountLink(account)}` }, true)
+	return page({ title: 'Connection check', body: html`<p>${text}</p>${accountLink(account)}` }, via)
 }
 
-export const invalidAccountPage = (name: string): Markup =>
-	noticePage({ title: 'Invalid account name', text: `"${name}" is not allowed. ${ACCOUNT_NAME_HELP}`, signedIn: true, back: accountPath(DEFAULT_ACCOUNT) })
+export const invalidAccountPage = (name: string, via: Via): Markup =>
+	noticePage({ title: 'Invalid account name', text: `"${name}" is not allowed. ${ACCOUNT_NAME_HELP}`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) })
+
+export const accessRequiredPage = (): Markup =>
+	noticePage({
+		title: 'Sign in through Cloudflare Access',
+		text: 'These pages are behind Cloudflare Access, and this request did not carry a valid Access token. Open this address in a browser and sign in through Cloudflare.',
+		signedIn: false,
+	})

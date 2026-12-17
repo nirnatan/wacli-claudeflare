@@ -7,6 +7,7 @@ import { PUBLIC_PATHS } from '../src/public'
 import { UI_ROUTES } from '../src/ui/handler'
 import spec from '../cli/spec.json'
 import { AGENT_TEST_TOKEN, asAgent, captureLogs, SPLIT_ENV, withEnv } from './helpers'
+import { ui } from './ui-helpers'
 
 const call = (path: string, { host = 'wa.example.test', scheme = 'https', method = 'GET', headers = {} }: { host?: string; scheme?: string; method?: string; headers?: Record<string, string> } = {}) =>
 	exports.default.fetch(new Request(`${scheme}://${host}${path}`, { method, headers, redirect: 'manual', ...(method === 'POST' || method === 'PUT' ? { body: '' } : {}) }))
@@ -221,6 +222,21 @@ describe('what answers without a token', () => {
 	})
 })
 
+describe('what the pages answer without a token when Cloudflare Access is on', () => {
+	const ACCESS = withEnv({ ACCESS_TEAM_DOMAIN: 'public-check', ACCESS_AUD: 'f'.repeat(64) })
+
+	it('is a 403 for every route that is not the password\'s, and a 404 for the password\'s own: nothing opens, and no form is served', async () => {
+		for (const row of UI_ROUTES) {
+			const path = concrete(row.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, 'default'))
+			for (const credentials of [{}, { cookie: 'wacli_session=1.abc' }]) {
+				const response = await ui(path, { method: row.method, form: row.method === 'POST' ? { token: 'test-token' } : undefined, ...credentials }, ACCESS)
+				expect([row.method, path, response.status]).toEqual([row.method, path, row.only === 'password' ? 404 : 403])
+				expect(await response.text()).not.toContain('type="password"')
+			}
+		}
+	})
+})
+
 describe('the build id on authenticated answers', () => {
 	it('is on an answer after the bearer check, a refusal of the router included, and never before it', async () => {
 		expect((await asAgent('/v1/accounts/default/chats')).headers.get('Wa-Cli-Build')).toBe(CLI_BUILD)
@@ -252,7 +268,7 @@ describe('what can answer before the bearer check, by construction', () => {
 		expect(returnsIn('async function serveApi(', 'const scopes = await bearerScopes(')).toEqual([
 			"if (!api) return errorResponse('internal', 'server misconfigured')",
 			"if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED)",
-			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth) })",
+			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth), pages: describePages(readPages(env)) })",
 			"if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED)",
 			'return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })',
 			"if (!(await holdsASecret(env, bearer))) return unauthorized(pathname)",
