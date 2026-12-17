@@ -49,7 +49,7 @@ Your choices are saved in `.install/` (ignored by git). `.install/install.json` 
 
 ## Pair your phone
 
-Open `https://<name>.<your-subdomain>.workers.dev/ui`. The setup printed it. Sign in with the page password, which is `API_TOKEN` in `.install/secrets.env`. Choose a QR code or a pairing code, and in WhatsApp on your phone open Settings, Linked devices, Link a device. The first sync starts within one sync interval (15 minutes by default), or sooner if an agent asks for one.
+Open `https://<name>.<your-subdomain>.workers.dev/ui`. The setup printed it. Sign in with the page password, which is `API_TOKEN` in `.install/secrets.env`, or through Cloudflare Access if you turned it on ([below](#sign-in-with-cloudflare-access-instead-of-the-password)). Choose a QR code or a pairing code, and in WhatsApp on your phone open Settings, Linked devices, Link a device. The first sync starts within one sync interval (15 minutes by default), or sooner if an agent asks for one.
 
 ## Connect an agent
 
@@ -58,6 +58,19 @@ Give the agent one address: `https://<name>.<your-subdomain>.workers.dev/llms.tx
 The agent needs its key. The key is the one line of `.install/agent-token`. Give it to the agent through its host's secret or environment setting, as `WA_TOKEN`. Never paste it into a chat.
 
 For an MCP client, the endpoint is `https://<name>.<your-subdomain>.workers.dev/v1/accounts/default/mcp`, with the header `Authorization: Bearer <the agent key>`, set in the client's settings and not typed on a command line.
+
+## Sign in with Cloudflare Access instead of the password
+
+By default the pages take the shared page password. You can have Cloudflare sign you in instead. When you turn this on, the password sign-in closes and a request is signed in only if it carries a valid Cloudflare Access token. Nothing changes until you set both settings below.
+
+Cloudflare Zero Trust has a free plan, and it asks for payment details when you sign up. The owner of this repository was told this and chose to use it, because the plan is free. If you do not want to give payment details, keep the password.
+
+1. In the Cloudflare dashboard, open Zero Trust and create a self-hosted Access application. Give it the one path `<name>.<your-subdomain>.workers.dev/ui`, and a policy that allows only you. Leave every other path outside it: `/v1/...` (the API and MCP), `/wa.mjs` and `/llms.txt` take the agent's key, not an Access login.
+2. Copy two values: your team domain (`<team>.cloudflareaccess.com`) and the application's AUD tag (on the application's overview page).
+3. Set them as secrets, one at a time, so neither is typed on a command line: `npx wrangler secret put ACCESS_TEAM_DOMAIN`, then `npx wrangler secret put ACCESS_AUD`. If wrangler refuses because the newest version is not the deployed one, read "Auth" in `AGENTS.md` first.
+4. Check: `GET /v1/version` with a bearer reads `pages: { mode: "access" }`. A value that is malformed, or only one of the two set, reads `misconfigured` and the pages stay closed.
+
+Not verified against a live Access application: that an application on one path of a `workers.dev` host delivers its token to the Worker, what a client that is not a browser gets, and the sign-out link (`/cdn-cgi/access/logout`). Check them on your first sign-in. If sign-in fails, remove both settings to return to the password.
 
 ## What the Free plan limits
 
@@ -116,7 +129,7 @@ What remains: if a Worker this checkout installed is deleted and someone on your
 - The setup never prints a secret and never passes one on a command line.
 - To replace both: `npm run setup -- --rotate`. It signs you out of `/ui` and the old agent key stops working. Give the agent the new one.
 - Give an agent only `.install/agent-token`, or its content through the agent's secret setting. `.install/secrets.env` holds the page password and is yours alone.
-- Anyone who holds `API_TOKEN` can pair and unlink the account. Anyone who holds `AGENT_TOKEN` can read every stored message.
+- Anyone who holds `API_TOKEN` can pair and unlink the account (until you turn on Cloudflare Access, which closes the password sign-in; the secret still guards the handshake diagnostic and the pre-split agent key). Anyone who holds `AGENT_TOKEN` can read every stored message.
 
 ## Privacy
 
