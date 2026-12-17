@@ -11,6 +11,7 @@ import type { ServiceCreds } from '../src/wa/app-state'
 import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
+import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import { ALL_SCOPES } from '../src/scopes'
 import { ANN, archive, BOB, chat, GROUP, markedRead, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, unarchive, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
@@ -321,10 +322,11 @@ describe('the first sync after pairing', () => {
 			noGroupQuery,
 		))
 
-	it('stops history at half the day\'s budget, so live messages keep the other half', () =>
+	it('stops a first sync\'s history at the pairing\'s limit less the reserve, whatever the configured budget', () =>
 		inAccount(
 			'hist-budget',
 			async (h) => {
+				const lines = captureLogs()
 				await pair(h)
 				const socket = h.wa.last
 				const joined = h.account.sync.run('command')
@@ -337,9 +339,36 @@ describe('the first sync after pairing', () => {
 				expect(counters.historyStored).toBeGreaterThan(0)
 				expect(counters.historyStored).toBeLessThan(400)
 				expect(counters.historyStored + counters.historySkipped).toBe(400)
+				expect(h.state().budgetRows).toBeLessThan(88_050) // 90,000 less the reserve, and the one write that passes the stop
+				expect(lines.find((line) => line.kind === 'sync')).toMatchObject({ trigger: 'pairing', budgetLimit: 90_000 })
+			},
+			{ paired: false, vars: { ROWS_BUDGET: '2500' }, seed: (sql) => {
+				noGroupQuery.seed(sql)
+				new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, budgetDay: new Date().toISOString().slice(0, 10), budgetRows: 87_000 }) // the day's rows so far: the 2,500 configured would refuse the run, and half of it would store nothing
+			} },
+		))
+
+	it('stops an ordinary run\'s history at half the day\'s budget, so live messages keep the other half', () =>
+		inAccount(
+			'hist-budget-ordinary',
+			async (h) => {
+				const run = h.account.sync.run('alarm')
+				await flush()
+				const socket = h.wa.last
+				socket.open()
+				socket.startQueue()
+				socket.queueSent()
+				await settle(100)
+				void socket.history(RECENT, { messages: olderThanLive(400) })
+				await settle(SYNC_TIMING.quietMs + 500)
+				const { counters } = ran(await run)
+				expect(counters.historyStopped).toBe('budget')
+				expect(counters.historyStored).toBeGreaterThan(0)
+				expect(counters.historyStored).toBeLessThan(400)
+				expect(counters.historyStored + counters.historySkipped).toBe(400)
 				expect(h.state().budgetRows).toBeLessThan(1_300) // half of 2,500, and the one write that passes the stop
 			},
-			{ ...noGroupQuery, vars: { ROWS_BUDGET: '2500' } },
+			{ vars: { ROWS_BUDGET: '2500' } },
 		))
 })
 

@@ -3,7 +3,7 @@ import { isoTime } from '../read/time'
 import type { IsoTime } from '../read/types'
 import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
-import { BudgetMeter, RESERVE_ROWS, secondsToReset } from './budget'
+import { BudgetMeter, limitOf, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
 import { APP_STATE } from './app-state'
 import type { AppStateReport } from './app-state'
@@ -193,10 +193,15 @@ export class SyncRunner implements SyncPort {
 	/** Passed to the `Connection`, which owns what it returns: the tap and the ingest handler, on each socket before anything else can happen to it. */
 	attach = (socket: WaSocket, context: SocketContext): Intake => new Intake(socket, context, this.#deps.sql, () => this.#evaluate(), (stored) => this.#historyAllowance(stored))
 
-	/** What a history set may still write: the cap less what this socket stored, and rows up to half the day's budget, so live messages keep the other half. */
+	/**
+	 * What a history set may still write: the cap less what this socket stored, and rows up to half the day's budget, so live messages keep the
+	 * other half. On a pairing's first sync, rows up to its limit less the reserve: app state's contacts, which Baileys syncs beside the history,
+	 * would otherwise take the half, and WhatsApp sends that history once.
+	 */
 	#historyAllowance(stored: number): { messages: number; rows: number } {
 		const { rows } = this.#meter.charge(Date.now())
-		return { messages: Math.max(0, this.historyMessageLimit - stored), rows: Math.max(0, Math.floor(this.#deps.budget.limit / 2) - rows) }
+		const bound = this.#active?.trigger === 'pairing' ? limitOf(this.#deps.budget, 'pairing') - RESERVE_ROWS : Math.floor(this.#deps.budget.limit / 2)
+		return { messages: Math.max(0, this.historyMessageLimit - stored), rows: Math.max(0, bound - rows) }
 	}
 
 	/** The timing of one run: the first sync has the longer deadline. */
@@ -333,7 +338,7 @@ export class SyncRunner implements SyncPort {
 			...(appState ? { appState } : {}),
 			consecutiveFailures: state.consecutiveFailures,
 			budgetRows: state.budgetRows,
-			budgetLimit: budget.limit,
+			budgetLimit: limitOf(budget, trigger),
 			...(budget.fallback ? { budgetFallback: true as const } : {}),
 			...(interval.fallback ? { intervalFallback: true as const } : {}),
 		}
@@ -347,9 +352,10 @@ export class SyncRunner implements SyncPort {
 
 	async #start(run: Active): Promise<void> {
 		try {
-			const left = this.#deps.budget.limit - this.#meter.charge(run.startedAt).rows
+			const limit = limitOf(this.#deps.budget, run.trigger)
+			const left = limit - this.#meter.charge(run.startedAt).rows
 			if (left < RESERVE_ROWS) {
-				await this.#done(run, { kind: 'skipped', message: `${Math.max(0, left)} of today's ${this.#deps.budget.limit} budget rows are left, under the reserve of ${RESERVE_ROWS}` })
+				await this.#done(run, { kind: 'skipped', message: `${Math.max(0, left)} of today's ${limit} budget rows are left, under the reserve of ${RESERVE_ROWS}` })
 				return
 			}
 			this.#write(startRun(this.#state, run.trigger, run.startedAt))
@@ -396,7 +402,7 @@ export class SyncRunner implements SyncPort {
 		const timing = this.#timingOf(run)
 		const chunk = intake.historyPendingAt
 		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit, readsSpent: this.#deps.sql.counts.read - run.readsAtStart >= this.readsLimit }, timing) // read at each look: one map's reads can pass the bound before the next
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= limitOf(this.#deps.budget, run.trigger), readsSpent: this.#deps.sql.counts.read - run.readsAtStart >= this.readsLimit }, timing) // read at each look: one map's reads can pass the bound before the next
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
