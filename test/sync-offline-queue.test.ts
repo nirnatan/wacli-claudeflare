@@ -30,8 +30,7 @@ describe('an offline queue longer than one batch (production, 2026-12-17: previe
 			expect(socket.queueLeft).toBe(0)
 			for (const id of ['OQ0', 'OQ150', 'OQ249']) expect(stored(h.sql, id)).not.toBeNull()
 			const sync = lines.find((l) => l.kind === 'sync')
-			expect(sync).toMatchObject({ ended: 'drained', drain: { offline: { stanzas: 250, requests: 2 }, ib: { offline_preview: { attrs: { count: 250 } }, offline: { count: 1 } } } })
-			expect(sync?.drain?.flagMs).not.toBeNull()
+			expect(sync).toMatchObject({ ended: 'drained', drain: { flagMs: expect.any(Number), offline: { stanzas: 250, requests: 2 }, ib: { offline_preview: { attrs: { count: 250 } }, offline: { count: 1 } } } })
 			expect(vi.getTimerCount()).toBe(0)
 		}))
 
@@ -122,25 +121,4 @@ describe('OfflineCatchUp', () => {
 		expect(sent).toHaveLength(0)
 		expect(catchUp.report()).toEqual({ stanzas: 0, requests: 0 })
 	})
-})
-
-describe('a status update sent as a `<status>` stanza', () => {
-	it('goes the way of a message, which Baileys acknowledges, and a throw on that way stays out of the frame decoder', () =>
-		inAccount('status-stanza', async (h) => {
-			const { run } = await startRun(h)
-			await openQueue(h)
-			const socket = h.wa.last
-			const node = { tag: 'status', attrs: { id: 'S1', from: 'status@broadcast', offline: '1' } }
-			const routed: unknown[] = []
-			socket.ws.on('CB:message', (n: unknown) => routed.push(n))
-			socket.ws.emit('CB:status', node)
-			expect(routed).toEqual([node])
-			socket.ws.on('CB:message', () => {
-				throw new Error('handler failed')
-			})
-			expect(() => socket.ws.emit('CB:status', node)).not.toThrow()
-			socket.queueSent()
-			await settle(SYNC_TIMING.quietMs + SYNC_TIMING.pollMs * 2)
-			expect(ran(await run)).toMatchObject({ ended: 'drained' })
-		}))
 })

@@ -214,11 +214,6 @@ export class Intake implements SocketHooks {
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
 		this.#offline = new OfflineCatchUp((node) => socket.sendNode(node))
 		socket.ws.on('frame', (frame) => this.#offline.see(frame))
-		socket.ws.on('CB:status', (node) => { // rc14 registers no `CB:status`, so a status update WhatsApp sends as a `<status>` stanza is never acknowledged; upstream (WhiskeySockets/Baileys#2958) routes it as a message
-			try {
-				socket.ws.emit('CB:message', node)
-			} catch {} // runs inside Baileys' frame decoder
-		})
 		socket.ev.process((map) => {
 			write(map, countUndecrypted(map))
 			this.#chatState?.settle() // a held update whose chat this map stored is written now, before anything later for that chat, so a cut after this map loses none of it
