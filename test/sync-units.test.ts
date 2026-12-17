@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
-import { BudgetMeter, DEFAULT_ROWS_BUDGET, nextAttemptAfterBudget, rowsBudget, secondsToReset, utcDay } from '../src/wa/budget'
+import { BudgetMeter, DEFAULT_ROWS_BUDGET, limitOf, nextAttemptAfterBudget, rowsBudget, secondsToReset, utcDay } from '../src/wa/budget'
 import { DEFAULT_INTERVAL_MINUTES, syncInterval } from '../src/wa/sync-interval'
 import { judge, SYNC_TIMING } from '../src/wa/sync-run'
 import type { OpenPhase, Signals } from '../src/wa/sync-run'
@@ -43,6 +43,20 @@ describe('the settings', () => {
 		[undefined, DEFAULT_ROWS_BUDGET, false],
 	])('reads the budget %j as %i (fallback %j)', (raw, limit, fallback) => {
 		expect(rowsBudget(withVars({ ROWS_BUDGET: raw }))).toEqual({ limit, fallback })
+	})
+
+	it.each([
+		['100000', 100_000, 100_000],
+		['85000', 85_000, 85_000],
+		['80000', 80_000, 80_000],
+		['75000', 80_000, 75_000],
+		['17500', 27_500, 17_500], // 70,000 shared by four accounts
+		['2500', 12_500, 2_500],
+		['lots', 80_000, DEFAULT_ROWS_BUDGET],
+		[undefined, 80_000, DEFAULT_ROWS_BUDGET],
+	])('gives a first sync with the budget %j a limit of %i, and every other run %i', (raw, pairing, other) => {
+		const budget = rowsBudget(withVars({ ROWS_BUDGET: raw }))
+		expect([limitOf(budget, 'pairing'), limitOf(budget, 'alarm'), limitOf(budget, 'command')]).toEqual([pairing, other, other])
 	})
 })
 
