@@ -1,17 +1,12 @@
-import { DEFAULT_ACCOUNT } from './account-name'
 import type { Sql } from './db/sql'
+import { deploymentAuth } from './deployment-auth'
 import { digest, tokenMatches } from './http'
-import { log, unexpectedLine } from './log'
 import { isoTime } from './read/time'
 import { AGENT_SCOPES, SEND_KEY_SCOPES } from './scopes'
 import type { Scope } from './scopes'
-import { describeError } from './wa/errors'
 
 /** `wa_` and 32 random bytes in base64url without padding. The shape alone decides whether a bearer is worth an object call. */
 export const API_KEY_SHAPE = /^wa_[A-Za-z0-9_-]{43}$/
-
-export const KEY_CACHE_MS = 30_000
-export const FAILED_LOOKUP_MS = 10_000
 
 export const sha256Hex = async (value: string): Promise<string> => Buffer.from(await digest(value)).toString('hex')
 
@@ -47,40 +42,10 @@ export const deleteKey = (sql: Sql): void => {
 	sql.run('DELETE FROM api_key')
 }
 
-/** Thrown for every request that finds the lookup failed. The failure was logged once, when it happened, so the gateway answers without a line of its own. */
-export class KeyLookupFailed extends Error {
-	constructor() {
-		super('the key could not be checked; try again shortly')
-	}
-}
-
-// The gateway asks the default account which key is stored, at most once in KEY_CACHE_MS per isolate, absence included. A failed lookup is kept for FAILED_LOOKUP_MS.
-let entry: { readonly grant: Promise<StoredKey | null>; until: number } | undefined
-
-/** Drops what this isolate knows, so the isolate that rotated or revoked the key refuses the old one at once. Other isolates learn within KEY_CACHE_MS. */
-export function forgetStoredKey(): void {
-	entry = undefined
-}
-
-function storedGrant(env: Env): Promise<StoredKey | null> {
-	const now = Date.now()
-	if (entry !== undefined && now < entry.until) return entry.grant // a burst shares one call
-	const mine: { grant: Promise<StoredKey | null>; until: number } = {
-		grant: env.ACCOUNT.getByName(DEFAULT_ACCOUNT).apiKeyGrant().catch((err: unknown) => {
-			mine.until = Date.now() + FAILED_LOOKUP_MS
-			log(unexpectedLine('api', describeError(err)))
-			throw new KeyLookupFailed()
-		}),
-		until: now + KEY_CACHE_MS,
-	}
-	entry = mine
-	return mine.grant
-}
-
 /** The scopes the bearer carries as the generated key, none when it is not that key. A bearer without the key's shape costs no object call. */
 export async function generatedKeyScopes(env: Env, presented: string): Promise<readonly Scope[]> {
 	if (!API_KEY_SHAPE.test(presented)) return []
-	const grant = await storedGrant(env)
+	const { key: grant } = await deploymentAuth(env)
 	if (grant === null || !(await tokenMatches(await sha256Hex(presented), grant.hash))) return []
 	return grant.send ? SEND_KEY_SCOPES : AGENT_SCOPES
 }

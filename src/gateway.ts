@@ -1,6 +1,6 @@
 import { log, unexpectedLine } from './log' // first, so its console guard is in place before any dependency loads
 import { Account } from './account'
-import { KeyLookupFailed } from './api-key'
+import { AuthLookupFailed } from './deployment-auth'
 import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
@@ -75,7 +75,7 @@ export default {
 		try {
 			return await serveApi(request, env, pathname)
 		} catch (err) {
-			if (err instanceof KeyLookupFailed) return errorResponse('internal', err.message) // logged once when the lookup failed
+			if (err instanceof AuthLookupFailed) return errorResponse('internal', err.message) // logged once when the lookup failed
 			log(unexpectedLine('api', describeError(err))) // every other path is the API, so no error escapes as a bare 500 outside the one error shape
 			return errorResponse('internal', 'internal error')
 		}

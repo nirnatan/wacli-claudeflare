@@ -527,6 +527,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	step(6, 'Done')
 	say(`\nYour service is at ${origin}\n`)
 	say(`  Pair your phone:  ${origin}/ui`)
+	say('  Sign in with the page password, then on the account page change it, turn on Cloudflare sign-in, and generate the agent\'s key.')
 	say(pair ? '  The page password is API_TOKEN in .install/secrets.env. Never paste it into a chat.' : `  This checkout does not hold the page password: it is the API_TOKEN the Worker had before. Run \`npm run setup -- --rotate\`${holdsKeys ? '' : ' in your own terminal'} to set a pair this checkout holds.`)
 	say(`  Give an agent:    ${origin}/llms.txt`)
 	if (pair) say('  Its key is the one line of .install/agent-token: give the agent that file, or its content through the agent\'s secret setting. Never paste it into a chat.')

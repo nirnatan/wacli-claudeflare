@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { serveMcp } from '../../src/mcp/serve'
 import { allTools } from '../../src/mcp/tools'
-import { forgetStoredKey, newApiKey, sha256Hex } from '../../src/api-key'
+import { newApiKey, sha256Hex } from '../../src/api-key'
+import { forgetDeploymentAuth } from '../../src/deployment-auth'
 import { captureLogs, withEnv } from '../helpers'
 import { META } from './corpus'
 import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
@@ -15,7 +16,7 @@ const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value
 		handed.push({ name, scopes })
 		return answer()
 	}
-	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, apiKeyGrant: async () => grant }) } as unknown as Env['ACCOUNT'] } }
+	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, deploymentAuth: async () => ({ key: grant, pages: { secret: null, access: null } }) }) } as unknown as Env['ACCOUNT'] } }
 }
 
 describe('the scopes the MCP endpoint hands the account', () => {
@@ -39,7 +40,7 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		['split', false, ['read', 'sync']],
 		['split', true, ['read', 'sync', 'send']],
 	] as const)('in a %s deploy, a generated key with send %s hands the account exactly %j, and the same tools', async (mode, maySend, scopes) => {
-		forgetStoredKey()
+		forgetDeploymentAuth()
 		const key = newApiKey()
 		const { handed, deploy } = recording(DEPLOYS[mode], undefined, { hash: await sha256Hex(key), send: maySend })
 		for (const tool of allTools()) expect((await callTool(tool.definition.name, {}, { token: key, env: deploy })).isError, tool.definition.name).toBe(false)

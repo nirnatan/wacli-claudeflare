@@ -82,6 +82,7 @@ Quoted exactly. Only these are settled.
 
 18. **A key made and replaced on the pages** (2026-12-17). "I want to be able to generate the api key from the main ui and be able to rotate it". Built in [PR 8e](#pr-8e-an-api-key-from-the-pages). `AGENT_TOKEN` keeps working beside it until a later pull request removes it.
 19. **Whether the key may send** (2026-12-17). "I want to be able to choose if the key can be used to send messages too or not". Built in PR 8e. PR 9 builds the command it applies to.
+20. **The pages' sign-in set from the pages** (2026-12-17). "Just start with a default password and let me change it on the ui or set the oauth". Read as: the installer's generated password is the starting one (a fixed default on a public address would let the first visitor pair or unlink the account), and the account page changes it or turns Cloudflare sign-in on and off, with no command line. Built in [PR 8f](#pr-8f-the-pages-sign-in-from-the-pages).
 
 This plan reads decision 8 as: no fallback may drop either method.
 
@@ -1084,6 +1085,19 @@ Owner decisions 18 and 19 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
 - [x] Tests: generate, rotate, revoke, both pages modes, each auth mode, the cache and the failed lookup, the send flag, MCP scopes, no key in any log line.
 - [ ] Live check on a deploy: generate a key on `/ui`, call `GET /v1/version` and an MCP tool with it, rotate, and see the old key refused within 30 seconds; read `cpuTime` of the first request after an idle period (the check adds one Durable Object call per isolate per 30 seconds, **inferred** to cost no more than the pages' own).
 - [ ] Next pull request: remove `AGENT_TOKEN` and `API_TOKEN` as bearers and setup's handling of them.
+
+### PR 8f: the pages' sign-in from the pages
+
+Owner decision 20 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
+
+- [x] The default account's page changes the page password (current, new twice, at least 12 characters). It is stored as PBKDF2-SHA256 at 100,000 iterations in a one-row `page_auth` table, checked in the object, and a change signs every other session out.
+- [x] A throttle in the object's memory, shared by sign-in and the change of password: five free attempts, then waits doubling to 30 seconds; refused attempts are not counted and cost no derivation.
+- [x] The same page turns Cloudflare sign-in on, only when the submitting request already carries a valid Access token under the submitted settings, and off, with a ticked box. The Worker's `ACCESS_*` settings win.
+- [x] The key lookup became one `deploymentAuth` question (the key and how the pages sign in), cached 30 seconds per isolate.
+- [x] `npm run setup` changes only its closing summary.
+- [x] Tests: change (wrong current, short, mismatch, success, other sessions end, `API_TOKEN` refused on the pages and still a handshake bearer), the throttle bound with fake time, cookie keyed by the new secret, Access on with no token, a token for another audience or team and an unlisted email, Access off, the deploy's settings winning, both pages modes, same-origin and session refusals, no secret in any log line or body, rows per change, and every existing deploy unchanged.
+- [ ] Live check on production: change the password and sign in with it (the old one 401), see an old session end within 30 seconds, create an Access application for `/ui` and turn Cloudflare sign-in on from the page, turn it off, and read the object's `cpuTime` for one password check (about 100 ms in local workerd, **inferred** to be several hundred on the edge).
+- [ ] Open: a way back in from an Access session when the stored password is lost, and whether a per-address throttle is worth trusting a header for.
 
 ### PR 8b: MCP endpoint
 

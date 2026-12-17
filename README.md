@@ -63,9 +63,27 @@ A generated key is kept apart from the Worker's secrets. Rotating them with `npm
 
 For an MCP client, the endpoint is `https://<name>.<your-subdomain>.workers.dev/v1/accounts/default/mcp`, with the header `Authorization: Bearer <the agent key>`, set in the client's settings and not typed on a command line.
 
-## Sign in with Cloudflare Access instead of the password
+## Change the page password
 
-By default the pages take the shared page password. You can have Cloudflare sign you in instead. When you turn this on, the password sign-in closes and a request is signed in only if it carries a valid Cloudflare Access token. Nothing changes until you set both settings below.
+The setup makes a random page password, `API_TOKEN` in `.install/secrets.env`, and that is how you first sign in. Sign in, open the default account's page and use "Page password": give the current password and a new one of at least 12 characters, twice. Saving signs this browser in again and ends every other session within 30 seconds.
+
+After the first change, `API_TOKEN` no longer signs in to the pages. It still guards the handshake diagnostic, and it is the agent's key while `AGENT_TOKEN` is unset. Write the new password down. If you lose it, set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` on the Worker (below) and sign in through Cloudflare.
+
+Wrong guesses are slowed: five attempts are free, then each waits twice as long as the last, up to 30 seconds. A stranger who keeps guessing can therefore keep you waiting up to 30 seconds, and no more.
+
+## Turn on Cloudflare sign-in from the pages
+
+Instead of editing the Worker's settings, you can turn Cloudflare Access on from the same page, under "Sign in with Cloudflare":
+
+1. Create the Access application first, as in steps 1 and 2 below: one path, `<name>.<your-subdomain>.workers.dev/ui`, and a policy that allows only you.
+2. Open the pages through that application and sign in with the password.
+3. Fill in the team domain and the application's audience tag, and the emails that may sign in if you want a list. Press "Turn on Cloudflare sign-in".
+
+It saves only if this request already carries a valid Access token for those settings, so a wrong value cannot lock you out. Once it is on, the password no longer signs in. "Turn off Cloudflare sign-in" (with its box ticked) returns the pages to the password. Settings in the Worker (below) win over these and cannot be turned off from the page.
+
+## Sign in with Cloudflare Access from the Worker's settings
+
+By default the pages take the page password. You can have Cloudflare sign you in instead. When you turn this on, the password sign-in closes and a request is signed in only if it carries a valid Cloudflare Access token. Nothing changes until you set both settings below.
 
 Cloudflare Zero Trust has a free plan, and it asks for payment details when you sign up. The owner of this repository was told this and chose to use it, because the plan is free. If you do not want to give payment details, keep the password.
 
@@ -77,7 +95,7 @@ Cloudflare Zero Trust has a free plan, and it asks for payment details when you 
 
 Things to know:
 
-- `npm run setup` does not know about Access yet. After you turn it on, `--update` and `--rotate` still deploy, then report that `/ui` did not answer 200 (it now answers 403 without a token). The next pull request teaches the installer.
+- `npm run setup` does not set Access. After you turn it on, `--update` and `--rotate` still deploy, then report that `/ui` did not answer 200 (it now answers 403 without a token).
 - The settings belong to the deploy that holds them. A Preview deployment keeps the password sign-in unless you set the same settings for it too.
 - If sign-in fails, remove the settings to return to the password.
 

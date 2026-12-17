@@ -5,3 +5,7 @@ export const accountPath = (account: string, action?: AccountAction): string => 
 
 /** The API key's pages. The key belongs to the deployment, so no account is in the path. */
 export const keyPath = (action: 'rotate' | 'revoke'): string => `/ui/key/${action}`
+
+/** The page password's form, and the Access sign-in's two. All belong to the deployment, like the key. */
+export const PASSWORD_PATH = '/ui/password'
+export const accessPath = (action: 'enable' | 'disable'): string => `/ui/access/${action}`
