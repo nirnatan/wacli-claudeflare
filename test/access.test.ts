@@ -1,12 +1,20 @@
+import { createLocalJWKSet } from 'jose'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { accessIdentity, fetchCerts } from '../src/ui/access'
 import type { FetchKeys } from '../src/ui/access'
 import { b64url, certsUrl, claims, encodeToken, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
+import { captureLogs } from './helpers'
+
+vi.mock('jose', async (original) => {
+	const jose = await original<typeof import('jose')>()
+	return { ...jose, createLocalJWKSet: vi.fn(jose.createLocalJWKSet) }
+})
 
 const AUD = 'a'.repeat(64)
 const NOW = Date.UTC(2026, 11, 17, 12)
 const HOUR = 3_600_000
+const DAY = 24 * HOUR
 
 let good: Signer
 let impostor: Signer // the same kid as `good`, another key
@@ -23,7 +31,7 @@ afterEach(() => {
 let teams = 0
 const team = () => {
 	const issuer = `https://team${++teams}.cloudflareaccess.com`
-	return { mode: 'access' as const, issuer, audience: AUD }
+	return { mode: 'access' as const, issuer, audience: AUD, emails: [] as string[] }
 }
 const request = (token?: string, extra: Record<string, string> = {}) =>
 	new Request('https://example.test/ui', { headers: { ...(token === undefined ? {} : { 'Cf-Access-Jwt-Assertion': token }), ...extra } })
@@ -136,6 +144,24 @@ describe('accessIdentity', () => {
 			expect(fetchKeys).toHaveBeenCalledTimes(2)
 		})
 
+		it('are not trusted past seven days without a successful fetch, and are again once one lands', async () => {
+			const setting = team()
+			const at = (ms: number) => sign(header, claims(setting.issuer, AUD, NOW + ms, { exp: Math.floor((NOW + ms) / 1000) + 600 }), good.privateKey)
+			const fetchKeys = vi.fn<FetchKeys>().mockResolvedValueOnce(jwks(good)).mockResolvedValueOnce(null).mockResolvedValue(jwks(good))
+			await accessIdentity(request(await at(0)), setting, NOW, fetchKeys)
+			expect(await accessIdentity(request(await at(7 * DAY - 1)), setting, NOW + 7 * DAY - 1, fetchKeys)).not.toBeNull() // a refresh failed, the held keys still work
+			expect(await accessIdentity(request(await at(7 * DAY)), setting, NOW + 7 * DAY, fetchKeys)).toBeNull()
+			expect(await accessIdentity(request(await at(7 * DAY + 10_000)), setting, NOW + 7 * DAY + 10_000, fetchKeys)).not.toBeNull()
+		})
+
+		it('are compiled once per fetch, not once per request', async () => {
+			const setting = team()
+			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
+			vi.mocked(createLocalJWKSet).mockClear()
+			for (let i = 0; i < 3; i++) await accessIdentity(request(token), setting, NOW + i, serving(good))
+			expect(createLocalJWKSet).toHaveBeenCalledTimes(1)
+		})
+
 		it('do not carry over between teams', async () => {
 			const [one, two] = [team(), team()]
 			const token = await sign(header, claims(two.issuer, AUD, NOW), good.privateKey)
@@ -148,6 +174,49 @@ describe('accessIdentity', () => {
 			const token = await sign(header, claims(setting.issuer, AUD, NOW), good.privateKey)
 			expect(await accessIdentity(request(token), setting, NOW, () => Promise.resolve({ keys: [{ kty: 'RSA', kid: 'k1' }, 'junk' as never] }))).toBeNull()
 		})
+	})
+})
+
+describe('the email allowlist', () => {
+	const signFor = async (setting: ReturnType<typeof team>, email: string) => sign(header, claims(setting.issuer, AUD, NOW, { email }), good.privateKey)
+	const listing = (...emails: string[]) => ({ ...team(), emails })
+
+	it('accepts only a listed email, whatever its case', async () => {
+		const setting = listing('owner@example.test', 'second@example.test')
+		expect(await accessIdentity(request(await signFor(setting, 'Owner@Example.TEST')), setting, NOW, serving(good))).toEqual({ email: 'Owner@Example.TEST' })
+		expect(await accessIdentity(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).toBeNull()
+	})
+
+	it('accepts every email when the list is empty', async () => {
+		const setting = listing()
+		expect(await accessIdentity(request(await signFor(setting, 'stranger@example.test')), setting, NOW, serving(good))).not.toBeNull()
+	})
+})
+
+describe('a failed keys fetch', () => {
+	const issuer = 'https://logging.cloudflareaccess.com'
+	const line = (why: string) => ({ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: `the Cloudflare Access signing keys could not be fetched (${why})` } })
+
+	it.each([
+		['an error status', () => Promise.resolve(new Response('secret body', { status: 503 })), 'status 503'],
+		['a body that is not JSON', () => Promise.resolve(new Response('<html>')), 'SyntaxError'],
+		['a body with no key list', () => Promise.resolve(Response.json({ keys: 'x' })), 'no key list in the answer'],
+		['a network failure', () => Promise.reject(new TypeError('offline')), 'TypeError'],
+		['a body stream that fails with text, not an error', () => Promise.resolve(new Response(new ReadableStream({ start: (stream) => stream.error('offline') }))), 'unknown error'],
+	])('writes one error line for %s, with no URL, team or answer text', async (_name, answer, why) => {
+		vi.spyOn(globalThis, 'fetch').mockImplementation(answer)
+		const lines = captureLogs()
+		expect(await fetchCerts(issuer)).toBeNull()
+		expect(lines).toEqual([line(why)])
+		expect(lines.methods).toEqual(['error'])
+		expect(JSON.stringify(lines)).not.toMatch(/logging|cloudflareaccess|secret body/)
+	})
+
+	it('writes nothing for a good fetch', async () => {
+		stubCerts(issuer, () => jwks(good))
+		const lines = captureLogs()
+		await fetchCerts(issuer)
+		expect(lines).toEqual([])
 	})
 })
 

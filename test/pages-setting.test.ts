@@ -4,7 +4,7 @@ import { withEnv } from './helpers'
 
 const AUD = 'a1b2c3d4'.repeat(8)
 const read = (team: unknown, aud: unknown) => readPages(withEnv({ ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud }))
-const ACCESS = { mode: 'access', issuer: 'https://team.cloudflareaccess.com', audience: AUD }
+const ACCESS = { mode: 'access', issuer: 'https://team.cloudflareaccess.com', audience: AUD, emails: [] }
 
 describe('readPages', () => {
 	it('is the password for a deploy with neither setting, however it is empty', () => {
@@ -55,6 +55,40 @@ describe('readPages', () => {
 		['spaces inside', `${'a'.repeat(20)} ${'a'.repeat(20)}`],
 	])('is misconfigured for an audience that is %s', (_what, aud) => {
 		expect(read('team', aud)).toEqual({ mode: 'misconfigured', problem: 'bad-audience' })
+	})
+})
+
+describe('ACCESS_EMAILS', () => {
+	const withList = (list: unknown, team: unknown = 'team', aud: unknown = AUD) => readPages(withEnv({ ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ACCESS_EMAILS: list }))
+
+	it('is every email the policy allows when unset, empty or blank', () => {
+		for (const list of [undefined, '', ' \n', 7]) expect(withList(list)).toEqual(ACCESS)
+	})
+
+	it('is a trimmed, lowercase list, with empty entries dropped', () => {
+		expect(withList(' Owner@Example.test, ,second@example.test,')).toEqual({ ...ACCESS, emails: ['owner@example.test', 'second@example.test'] })
+	})
+
+	it.each([
+		['an entry with no @', 'owner@example.test, nobody'],
+		['only commas', ' , ,'],
+		['text with no address', 'nobody'],
+	])('is misconfigured for %s', (_what, list) => {
+		expect(withList(list)).toEqual({ mode: 'misconfigured', problem: 'bad-emails' })
+	})
+
+	it('is misconfigured when set without the two Access settings', () => {
+		expect(readPages(withEnv({ ACCESS_EMAILS: 'owner@example.test' }))).toEqual({ mode: 'misconfigured', problem: 'emails-without-access' })
+		expect(withList('nobody', '', '')).toEqual({ mode: 'misconfigured', problem: 'emails-without-access' })
+	})
+
+	it('leaves a half-set Access setting as half-set', () => {
+		expect(withList('owner@example.test', 'team', '')).toEqual({ mode: 'misconfigured', problem: 'half-set' })
+	})
+
+	it('is not reported by describePages beyond the mode and the problem', () => {
+		expect(describePages(withList('owner@example.test'))).toEqual({ mode: 'access' })
+		expect(describePages(withList('nobody'))).toEqual({ mode: 'misconfigured', problem: 'bad-emails' })
 	})
 })
 

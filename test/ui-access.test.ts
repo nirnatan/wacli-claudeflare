@@ -107,13 +107,13 @@ describe('pages in access mode', () => {
 		expect(await res.text()).not.toContain('audience')
 	})
 
-	it('refuses everyone, with no log line, when the certs cannot be fetched and no key is held', async () => {
+	it('refuses everyone, with one error line, when the certs cannot be fetched and no key is held', async () => {
 		const other = withEnv({ ACCESS_TEAM_DOMAIN: 'unreachable', ACCESS_AUD: AUD })
 		vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'))
 		const lines = captureLogs()
 		const res = await ui('/ui/accounts/default', { headers: await asOwner() }, other)
 		expect(res.status).toBe(403)
-		expect(lines).toEqual([])
+		expect(lines).toEqual([{ kind: 'unexpected', surface: 'page', outcome: 'error', error: { code: 'internal', message: 'the Cloudflare Access signing keys could not be fetched (TypeError)' } }])
 	})
 
 	it('keeps the same-origin check on a POST', async () => {
@@ -132,12 +132,27 @@ describe('pages in access mode', () => {
 	})
 })
 
+describe('pages with an email allowlist', () => {
+	const env = (list: string) => withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD, ACCESS_EMAILS: list })
+
+	it('sign in a listed email and give anyone else the same 403 page as no token', async () => {
+		certs()
+		const listed = await ui('/ui/accounts/default', { headers: await asOwner() }, env('Owner@example.test'))
+		expect(listed.status).toBe(200)
+		const stranger = await ui('/ui/accounts/default', { headers: await asOwner() }, env('someone@example.test'))
+		const anonymous = await ui('/ui/accounts/default', {}, env('someone@example.test'))
+		expect([stranger.status, await stranger.text()]).toEqual([403, await anonymous.text()])
+	})
+})
+
 describe('pages with a half-set or malformed Access setting', () => {
 	const BROKEN: [string, Record<string, string>][] = [
 		['only the team domain', { ACCESS_TEAM_DOMAIN: 'pages' }],
 		['only the audience', { ACCESS_AUD: AUD }],
 		['a team domain that is not one', { ACCESS_TEAM_DOMAIN: 'pages.example.com', ACCESS_AUD: AUD }],
 		['an audience that is not a tag', { ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: 'short' }],
+		['an email list with no address', { ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD, ACCESS_EMAILS: 'nobody' }],
+		['an email list and no Access setting', { ACCESS_EMAILS: 'owner@example.test' }],
 	]
 
 	it.each(BROKEN)('closes every page, token and password included, with %s', async (_what, extra) => {
