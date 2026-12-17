@@ -151,6 +151,20 @@ describe('app state\'s chat updates on an initial sync', () => {
 			expect(s.totals.unknownChats).toBe(0)
 		}))
 
+	it.each([
+		['with the map that stores the chat', (s: ReturnType<typeof socket>) => s.history(chat({ id: ANN }))],
+		['at the socket\'s end', (s: ReturnType<typeof socket>, sql: Sql) => { run(sql, { 'chats.upsert': [chat({ id: ANN })] }); s.release() }],
+	])('keep the order they arrived in when one chat\'s updates come under both forms of its JID, written %s', (_name, bring) =>
+		withStore(async (sql) => {
+			await storeMappings(sql, { lid: ANN_LID, pn: ANN })
+			const s = socket(sql)
+			s.initialSync(archive(ANN_LID))
+			s.live(unarchive(ANN)) // held behind the archive, under the phone number
+			s.live(archive(ANN_LID)) // held under the LID, after the unarchive
+			bring(s, sql)
+			expect(stored(sql, ANN)?.archived).toBe(true)
+		}))
+
 	it('are written with the map that stores their chat under the other form, when the mapping is known', () =>
 		withStore(async (sql) => {
 			await storeMappings(sql, { lid: ANN_LID, pn: ANN })

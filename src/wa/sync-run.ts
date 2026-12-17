@@ -21,7 +21,7 @@ export type OpenPhase = 'draining' | 'settling'
  * What stops a run from the inside: `drained` is quiet after the flag, `quiet` a longer quiet with no flag. The ways it fails from the outside (a close,
  * a revoke, a logout) are not decisions of the run.
  */
-export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget'
+export type RunStop = 'drained' | 'quiet' | 'deadline' | 'budget' | 'reads'
 
 /**
  * Bounded work an open run waits for, whose end is neither a map nor buffering: the group query, the app-state sync a cut first sync still owes, or a
@@ -41,17 +41,19 @@ export interface Signals {
 	holds: readonly Hold[]
 	awaitingHistory: boolean // the first sync has not yet seen RECENT's end and the account-sync counter: until then, silence is not the end
 	budgetSpent: boolean
+	readsSpent: boolean // the run read past `RUN_READS_LIMIT`
 }
 
 export type Verdict = { done: false; recheckAt: number } | { done: true; stop: RunStop }
 
 /**
- * The done rule. A run is done when the budget is spent; or when Baileys is not buffering, no hold is inside its bound, and nothing has happened for
+ * The done rule. A run is done when the budget is spent or it read past its bound; or when Baileys is not buffering, no hold is inside its bound, and nothing has happened for
  * `quietMs` after the flag, or for `quietWithoutFlagMs` without it, and a first sync has seen its history end; or when `deadlineMs` have passed since it started, holds or not. Otherwise it says
  * when to look again, one poll later. It needs no timer of its own: the caller sets one for `recheckAt`.
  */
-export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, holds, awaitingHistory, budgetSpent }: Signals, timing: SyncTiming): Verdict {
+export function judge(phase: OpenPhase, { now, startedAt, activityAt, buffering, holds, awaitingHistory, budgetSpent, readsSpent }: Signals, timing: SyncTiming): Verdict {
 	if (budgetSpent) return { done: true, stop: 'budget' }
+	if (readsSpent) return { done: true, stop: 'reads' }
 	const deadline = startedAt + timing.deadlineMs
 	const flagged = phase === 'settling'
 	const held = holds.some((hold) => now < hold.startedAt + hold.boundMs)

@@ -122,8 +122,15 @@ const NOT_PAIRED = {
 
 export const HISTORY_MESSAGE_LIMIT = 2_500 // history messages stored per connection (about 17,500 budget rows at 7 a message): a guess, PLAN.md "History on first pairing"
 
-/** Rows a run may read before it stops itself: a tenth of the 5,000,000 a day the Free plan gives every account together, which a first sync once spent alone and closed the service until 00:00 UTC. A first sync reads about 50,000 (`test/sync-reads.test.ts`). */
-export const RUN_READS_LIMIT = 500_000
+/**
+ * Rows a run may read before it stops itself: a quarter of the 5,000,000 a day the Free plan gives every account together, which a first sync once
+ * spent alone and closed the service until 00:00 UTC. A legitimate first sync must stay far below it, because a stop loses the history chunks already
+ * acknowledged: it read 48,768 on the `test/sync-reads.test.ts` fixture and 154,750 at five times its size, without Baileys' own key-store reads, which
+ * the fake does not make, so the bound is eight times the larger figure. The other three quarters are the day's: 96 ordinary runs, which read little,
+ * and an agent's reads. It counts every read of the object while the run is open, a command's included: exact per run would need every read tagged,
+ * and a run's seconds of commands read a few thousand rows at most.
+ */
+export const RUN_READS_LIMIT = 1_250_000
 
 const SAVE_EVERY_ROWS = 1_000 // a run cut by a deploy loses at most this many rows from the day's count
 
@@ -385,15 +392,10 @@ export class SyncRunner implements SyncPort {
 		const buffering = intake.writeHeld()
 		const { day, rows } = this.#meter.charge(now)
 		if (this.#meter.unsaved() >= SAVE_EVERY_ROWS) this.#write({ ...this.#state, budgetDay: day, budgetRows: rows })
-		const reads = this.#deps.sql.counts.read - run.readsAtStart
-		if (reads >= this.readsLimit) {
-			void this.#done(run, { kind: 'failed', code: 'internal', message: 'the run read more rows than a run may, and stopped to keep the day\'s read allowance' }) // a failure, so the next runs back off
-			return
-		}
 		const timing = this.#timingOf(run)
 		const chunk = intake.historyPendingAt
 		const holds: Hold[] = chunk === null ? run.holds : [...run.holds, { name: 'history', startedAt: chunk, boundMs: timing.historyHoldMs }] // on every run: a chunk acknowledged and not yet stored is work no map or buffer shows
-		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit }, timing)
+		const verdict = judge(stage.phase, { now, startedAt: run.startedAt, activityAt: intake.activityAt, buffering, holds, awaitingHistory: run.trigger === 'pairing' && !intake.historyComplete, budgetSpent: rows >= this.#deps.budget.limit, readsSpent: this.#deps.sql.counts.read - run.readsAtStart >= this.readsLimit }, timing) // read at each look: one map's reads can pass the bound before the next
 		if (verdict.done) void this.#done(run, { kind: 'stopped', stop: verdict.stop })
 		else stage.timer = setTimeout(() => this.#evaluate(), verdict.recheckAt - now)
 	}
@@ -498,7 +500,7 @@ export class SyncRunner implements SyncPort {
 		const now = Date.now()
 		const groupFetch = this.#settleGroups(run, now)
 		const appState = this.#settleAppState(run, intake, now)
-		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart }
+		const counters = { ...(intake?.totals ?? EMPTY_COUNTERS), rowsWritten: this.#meter.written - run.rowsAtStart, rowsRead: this.#deps.sql.counts.read - run.readsAtStart }
 		const historyLost = drain ? drain.history.chunks - drain.history.sets : 0 // each notification Baileys processes emits at most one set, after its download
 		let recorded: RunEnd = end.kind === 'stopped' && historyLost > 0 ? { ...end, historyLost } : end
 		let next = this.#next(redacted(recorded), now, counters.newestMessageAt)

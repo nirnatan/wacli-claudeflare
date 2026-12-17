@@ -8,6 +8,7 @@ import { storedOtherForm } from './auth-store'
 type Conditional = NonNullable<ChatUpdate['conditional']>
 
 interface Held {
+	seq: number // arrival order across every chat and JID form: one chat's updates can be held under both forms
 	update: ChatUpdate // the update without its conditional
 	holds: Conditional // Baileys' own test, which reads the chat's last message time against the mutation's message range
 }
@@ -63,11 +64,12 @@ const chatsAfter = (sql: Sql, after: number): Set<string> =>
  * for a chat with updates held, plain or not, is held behind them, so a live change is never overwritten by an older one. `settle`, after every map
  * ingest wrote, looks only at the chats created since its last look and judges the held updates whose chat is among them, handing what passes to
  * `write`, which writes it at once; `release`, at the socket's end, judges every update still held and writes the rest too, for ingest to count in
- * `unknownChats`. A held update found only through a mapping or an `alt_jid` learned after it was held waits for `release`. With nothing held, neither
- * reads anything. Judging every held update after every map read 4 rows each a map: 17.9 million rows for one first sync (`test/sync-reads.test.ts`).
+ * `unknownChats`. Both let go in arrival order. A held update found only through a mapping or an `alt_jid` learned after its chat was stored, or
+ * whose chat reused the id of the newest chat, deleted in the same map, waits for `release`. With nothing held, neither reads anything. Judging every held update after every map read 4 rows each a map: 17.9 million rows for one first sync (`test/sync-reads.test.ts`).
  */
 export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql, write: (updates: ChatUpdate[]) => void): ChatState => {
-	const held = new Map<string, Held[]>() // by the JID each came under, in arrival order within it: only the order within a chat matters
+	const held = new Map<string, Held[]>() // by the JID each came under
+	let arrived = 0
 	let looked = 0 // the newest chat when the first update was held: only a chat created after it can bring a held update's chat
 	const emit = ev.emit.bind(ev)
 	const passes = ({ update, holds }: Pick<Held, 'update' | 'holds'>, row: ChatRow): ChatUpdate[] => (holds(holding(update.id, row)) ? [update] : [])
@@ -75,7 +77,7 @@ export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql, 
 	const hold = (update: ChatUpdate, holds: Conditional): ChatUpdate[] => {
 		const jid = jidNormalizedUser(update.id ?? undefined)
 		if (held.size === 0) looked = newestChat(sql)
-		held.set(jid, [...(held.get(jid) ?? []), { update, holds }])
+		held.set(jid, [...(held.get(jid) ?? []), { seq: arrived++, update, holds }])
 		return []
 	}
 	const take = (updates: ChatUpdate[]): ChatUpdate[] =>
@@ -90,18 +92,19 @@ export const judgeChatState = (ev: Pick<BaileysEventEmitter, 'emit'>, sql: Sql, 
 				return [each] // what cannot be judged goes on as Baileys hands it when nothing buffers
 			}
 		})
-	/** Judges and lets go the held updates of these chats, in order: those of a chat still not stored go on as they are, for ingest to count. */
+	/** Judges and lets go the held updates of these chats, in the order they arrived: those of a chat still not stored go on as they are, for ingest to count. */
 	const judge = (chats: [string, Held[]][]): void => {
 		const ready = chats.flatMap(([jid, each]) => {
 			held.delete(jid)
 			try {
 				const row = storedChat(sql, jid)
-				return each.flatMap((one) => (row === null ? [one.update] : passes(one, row)))
+				return each.map((one) => ({ seq: one.seq, out: row === null ? [one.update] : passes(one, row) }))
 			} catch {
-				return each.map((one) => one.update)
+				return each.map((one) => ({ seq: one.seq, out: [one.update] }))
 			}
 		})
-		if (ready.length > 0) write(ready)
+		const updates = ready.sort((a, b) => a.seq - b.seq).flatMap(({ out }) => out) // one chat under both forms is two keys: a later update under the first form must not pass one under the second
+		if (updates.length > 0) write(updates)
 	}
 	ev.emit = <T extends keyof BaileysEventMap>(event: T, data: BaileysEventMap[T]): boolean => {
 		if (event !== 'chats.update' || (held.size === 0 && !(data as ChatUpdate[]).some((each) => each.conditional))) return emit(event, data)

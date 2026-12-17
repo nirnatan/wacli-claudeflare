@@ -1,6 +1,7 @@
 import { DisconnectReason, proto } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sql } from '../src/db/sql'
+import { nextAttemptAfterBudget } from '../src/wa/budget'
 import { GroupFetchStore } from '../src/wa/group-fetch'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { archive, chat, markedUnread, message, mute } from './fixtures/events'
@@ -68,24 +69,27 @@ describe('what a first sync reads', () => {
 			async (h) => {
 				const { report, reads } = await firstSync(h)
 				expect(ran(report)).toMatchObject({ outcome: 'ok', counters: { historyStored: 2_400, unknownChats: 1_800, failures: 0 } })
+				expect(ran(report).counters.rowsRead).toBeGreaterThan(reads()) // the run's own count, from its start, which the line carries
 				expect(reads()).toBe(48_768) // about 9 a message, update and chat; judging every held update after every map read 17,911,808
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,
 		))
 
-	it('stops a run whose reads pass its bound, after writing what it holds, and backs the next run off', () =>
+	it('stops a run whose reads pass its bound at the next look, after writing what it holds, and waits for the reset', () =>
 		inAccount(
 			'reads-bound',
 			async (h) => {
 				const logs = captureLogs()
 				h.account.sync.readsLimit = 10_000
 				const { report, reads, socket } = await firstSync(h)
-				expect(report).toMatchObject({ ok: false, failure: { code: 'internal', message: 'the run read more rows than a run may, and stopped to keep the day\'s read allowance' } })
-				expect(reads()).toBeLessThan(30_000) // stopped at the look after it passed the bound, well before the 48,768 of the whole sync
+				const { counters } = ran(report)
+				expect(report).toMatchObject({ ok: true, result: { outcome: 'partial', ended: 'reads' } })
+				expect(logs.find((line) => line.kind === 'sync')).toMatchObject({ run: 'partial', ended: 'reads', outcome: 'error', counters: { rowsRead: counters.rowsRead }, error: { code: 'budget', message: 'the run read more rows than a run may and stopped itself, to keep the day\'s read allowance' }, drain: { history: { chunks: 4, sets: 4 } } })
+				expect(counters.rowsRead).toBe(25_945) // the first look at or past 10,000: what is read between two looks, a map and its settle, can carry a run well past its bound
+				expect(reads()).toBeLessThan(counters.rowsRead) // the run counts from its start, before the pairing's reads this test leaves out
 				expect(socket.closed).toBe(true)
-				expect(h.state()).toMatchObject({ lastOutcome: 'failed', consecutiveFailures: 1, lastError: { code: 'internal' } })
-				expect(logs.find((line) => line.kind === 'sync')).toMatchObject({ run: 'failed', error: { code: 'internal' } })
+				expect(h.state()).toMatchObject({ lastOutcome: 'partial', consecutiveFailures: 0, lastError: { code: 'budget' }, nextSyncAt: nextAttemptAfterBudget(Date.now()) })
 				expect(vi.getTimerCount()).toBe(0)
 			},
 			noGroupQuery,
