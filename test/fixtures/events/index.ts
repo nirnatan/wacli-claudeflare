@@ -125,4 +125,5 @@ export const markedRead = (jid: string) => mutation(['markChatAsRead', jid], { m
 export const pin = (jid: string) => mutation(['pin_v1', jid], { timestamp: PIN_AT, pinAction: { pinned: true } })
 export const mute = (jid: string) => mutation(['mute', jid], { muteAction: { muted: true, muteEndTimestamp: MUTE_UNTIL } })
 export const markedUnread = (jid: string, lastMessageAt = T0 + 10) => mutation(['markChatAsRead', jid], { markChatAsReadAction: { read: false, messageRange: { lastMessageTimestamp: lastMessageAt } } })
+export const savedContact = (pn: string, lid: string, fullName: string) => mutation(['contact', pn], { contactAction: { fullName, lidJid: lid } }) // `processContactAction` emits `contacts.upsert`, then `lid-mapping.update`
 export const deleted = (jid: string) => mutation(['deleteChat', jid, '1'], { deleteChatAction: {} })

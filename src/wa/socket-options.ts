@@ -1,5 +1,6 @@
 import { fetchLatestWaWebVersion, makeWASocket, proto } from 'baileys'
 import type { AuthenticationState, BaileysEventMap, BinaryNode, makeEventBuffer, WAPatchName, WAVersion } from 'baileys'
+import { makeLibSignalRepository } from 'baileys/lib/Signal/libsignal.js' // not re-exported at the top level
 import { log, loggerLine } from '../log'
 import { describeError } from './errors'
 import { installPbkdf2Shim } from './pbkdf2-shim'
@@ -41,6 +42,18 @@ const WANTED_HISTORY = new Set([INITIAL_BOOTSTRAP, INITIAL_STATUS_V3, RECENT, PU
 
 /** Which history notifications Baileys processes. What WhatsApp sends is decided at pairing by the registration node (PLAN.md, "History on first pairing"); this only filters it. */
 export const shouldSyncHistory = ({ syncType }: proto.Message.IHistorySyncNotification): boolean => syncType !== undefined && syncType !== null && WANTED_HISTORY.has(syncType)
+
+/**
+ * Baileys' signal repository with its LID mapping cache made a plain `Map`. Baileys' cache is an `LRUCache` with a 3-day `ttl` and `ttlAutopurge`,
+ * and no `max`: every entry sets its own `setTimeout`, two per mapping, and workerd allows 10,000 active timeouts. An app-state contact sync of
+ * about 7,900 mappings passed it: from then every `setTimeout` in the object threw `QuotaExceededError`, Baileys' "Failed to store LID-PN mapping"
+ * among them (`test/lid-mapping-cache.test.ts`). The socket's `end()` clears the cache, so a socket's life, minutes, is its TTL.
+ */
+export const makeSignalRepository: typeof makeLibSignalRepository = (...args) => {
+	const repository = makeLibSignalRepository(...args)
+	Object.assign(repository.lidMapping, { mappingCache: new Map<string, string>() }) // the field is private; `get`, `set` and `clear` are all Baileys calls on it
+	return repository
+}
 
 type SocketEvent = 'connection.update' | 'creds.update'
 
@@ -100,6 +113,7 @@ export const createWaSocket: CreateSocket = async (auth, signal) => {
 			syncFullHistory: false,
 			markOnlineOnConnect: false,
 			shouldSyncHistoryMessage: shouldSyncHistory,
+			makeSignalRepository,
 		})
 		return { ok: true, socket, version, logged }
 	} catch (err) {

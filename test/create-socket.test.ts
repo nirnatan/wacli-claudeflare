@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import { derivePairingCodeKey, initAuthCreds, makeEventBuffer, proto } from 'baileys'
 import type { AuthenticationState } from 'baileys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWaSocket, forgetWaVersion, LOGGER_LINES_PER_SOCKET, shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
+import { createWaSocket, forgetWaVersion, LOGGER_LINES_PER_SOCKET, makeSignalRepository, shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import { captureLogs } from './helpers'
 
 
@@ -46,6 +46,7 @@ describe('createWaSocket', () => {
 		const [options] = makeWASocket.mock.calls[0] ?? []
 		expect(options).toMatchObject({ version: [2, 3000, 1012345678], auth: given, syncFullHistory: false, markOnlineOnConnect: false })
 		expect(options.shouldSyncHistoryMessage).toBe(shouldSyncHistory)
+		expect(options.makeSignalRepository).toBe(makeSignalRepository) // a LID mapping cache that sets no timer per entry
 	})
 
 	const { HistorySyncType } = proto.Message
