@@ -1,10 +1,11 @@
 import { log, unexpectedLine } from './log' // first, so its console guard is in place before any dependency loads
 import { Account } from './account'
+import { KeyLookupFailed } from './api-key'
 import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
-import { bearerScopes, describeAuth, holdsASecret, readAuth, secretsOf } from './auth'
+import { bearerScopes, describeSetting, holdsASecret, readAuth, readPages, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
 import { serveMcp } from './mcp/serve'
 import { BUILD_HEADER, servePublic } from './public'
@@ -40,7 +41,7 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 	if (request.method === 'GET' && pathname === '/v1/version') {
 		if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED) // either secret, so the owner can read what a misconfiguration is
 		const { mode, unrecognized } = readServiceMode(env)
-		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeAuth(auth) })
+		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })
 	}
 	if (request.method === 'GET' && pathname === '/internal/handshake') {
 		if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED) // the owner's secret only: the agent's token has no use for a diagnostic that opens a connection
@@ -74,6 +75,7 @@ export default {
 		try {
 			return await serveApi(request, env, pathname)
 		} catch (err) {
+			if (err instanceof KeyLookupFailed) return errorResponse('internal', err.message) // logged once when the lookup failed
 			log(unexpectedLine('api', describeError(err))) // every other path is the API, so no error escapes as a bare 500 outside the one error shape
 			return errorResponse('internal', 'internal error')
 		}

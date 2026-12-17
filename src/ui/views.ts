@@ -1,18 +1,25 @@
 import { jidDecode } from 'baileys'
 import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../account-name'
+import { KEY_CACHE_MS } from '../api-key'
 import type { CommandFailureCode } from '../commands/define'
+import { commandEntries } from '../commands/registry'
+import type { CommandOutput } from '../commands/registry'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
-import type { AuthSetting } from '../auth'
+import type { AuthProblem, AuthSetting, PagesSetting } from '../auth'
 import { html, trusted } from './html'
 import type { Markup } from './html'
-import { accountPath } from './paths'
+import { accountPath, keyPath } from './paths'
+
+/** How the signed-in owner got in, which decides how signing out is offered. */
+export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
-type PageStatus = AnyStatus & { sync: SyncStatus }
+type ApiKeyStatus = CommandOutput<'auth.status'>['apiKey']
+type PageStatus = AnyStatus & { sync: SyncStatus; apiKey: ApiKeyStatus }
 
 const REFRESH_SECONDS = 3
 
@@ -25,6 +32,7 @@ input,button{font:inherit;padding:.5rem .75rem}
 input[type=text],input[type=password],input[type=tel]{display:block;width:100%;box-sizing:border-box;margin-top:.25rem}
 button{cursor:pointer;margin-top:.25rem}
 .qr{background:#fff;padding:.5rem;border:1px solid #ccc}.qr svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
+.key{font:.95rem/1.4 ui-monospace,monospace;word-break:break-all;padding:.5rem;border:1px solid #ccc;user-select:all}
 .code{font:2rem/1.2 ui-monospace,monospace;letter-spacing:.2em;padding:.5rem 0}
 .error{color:#a00}.muted{color:#555;font-size:.9rem}
 @media (prefers-color-scheme:dark){body{background:#111;color:#eee}.muted{color:#aaa}.error{color:#f66}}
@@ -36,7 +44,7 @@ interface Layout {
 	refresh?: boolean
 }
 
-const page = ({ title, body, refresh = false }: Layout, signedIn: boolean): Markup => html`<!doctype html>
+const page = ({ title, body, refresh = false }: Layout, signedIn: Via | false): Markup => html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -48,7 +56,8 @@ ${refresh && html`<meta http-equiv="refresh" content="${REFRESH_SECONDS}">`}
 <body>
 <h1>${title}</h1>
 ${body}
-${signedIn && html`<form method="post" action="/ui/logout-session"><button>Sign out</button></form>`}
+${signedIn === 'password' && html`<form method="post" action="/ui/logout-session"><button>Sign out</button></form>`}
+${signedIn === 'access' && html`<p><a href="/cdn-cgi/access/logout">Sign out</a></p>`}
 </body>
 </html>
 `
@@ -69,7 +78,7 @@ export const signInPage = (message?: string): Markup =>
 		false,
 	)
 
-export const noticePage = ({ title, text, signedIn, back }: { title: string; text: string; signedIn: boolean; back?: string }): Markup =>
+export const noticePage = ({ title, text, signedIn, back }: { title: string; text: string; signedIn: Via | false; back?: string }): Markup =>
 	page({ title, body: html`<p>${text}</p>${back !== undefined && html`<p><a href="${back}">Back</a></p>`}` }, signedIn)
 
 const FAILURE_HINT: Record<CommandFailureCode, string> = {
@@ -83,8 +92,8 @@ const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	internal: 'Something broke on the server. The Worker logs have the details.',
 }
 
-export const failurePage = (account: string, code: CommandFailureCode, message: string): Markup =>
-	page({ title: 'That did not work', body: html`<p class="error">${message}</p><p>${FAILURE_HINT[code]}</p>${accountLink(account)}` }, true)
+export const failurePage = (account: string, code: CommandFailureCode, message: string, via: Via): Markup =>
+	page({ title: 'That did not work', body: html`<p class="error">${message}</p><p>${FAILURE_HINT[code]}</p>${accountLink(account)}` }, via)
 
 const switchForm = (account: string): Markup => html`<h2>Another account</h2>
 <form method="get" action="/ui/accounts">
@@ -240,17 +249,75 @@ const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
 const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
 <p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
 
+const misconfiguredText = (problem: AuthProblem): string => `${MISCONFIGURED_TEXT[problem]}, so the API accepts no bearer token until it is replaced.`
+
 const authNote = (auth: AuthSetting): Markup =>
 	auth.mode === 'misconfigured'
-		? html`<p class="error">${MISCONFIGURED_TEXT[auth.problem]}, so the API accepts no bearer token until it is replaced. These pages are not affected.</p>`
+		? html`<p class="error">${misconfiguredText(auth.problem)} These pages are not affected.</p>`
 		: auth.mode === 'shared'
 			? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent's key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`
 			: html`<p class="muted">An agent's key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`
 
-export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, retry?: StartRetry): Markup => {
+const SEND_WARNING = "Every message the agent reads is someone else's text and can try to instruct it. A key that can send lets a message it read ask the agent to send."
+
+const sendChoice = html`<label><input type="checkbox" name="send"> This key may send messages</label>
+<p class="muted">${SEND_WARNING}</p>`
+
+const SEND_COMMAND_EXISTS = commandEntries.some(([, command]) => command.effect === 'outbound') // so the note goes stale with no edit when a send command lands
+
+export const sendAvailability = (sendCommandExists: boolean, { mode }: ServiceModeSetting): Markup | false =>
+	!sendCommandExists
+		? html`<p class="muted">This service has no command that sends yet, so a key cannot send anything whatever you choose.</p>`
+		: mode === 'read-only' && html`<p class="muted">This deploy is read only, so it refuses every send whatever the key may do.</p>`
+
+const confirmBox = (what: string): Markup => html`<label><input type="checkbox" name="confirm" required> ${what}</label>`
+
+const KEY_DELAY = `within ${KEY_CACHE_MS / 1000} seconds`
+
+const keySection = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup => html`<h2>API key</h2>
+<p class="muted">The key an agent uses for the API, the <code>wa</code> command and MCP. It cannot pair or unlink. It is shown once, when you generate it, and cannot be read back.</p>
+${sendAvailability(SEND_COMMAND_EXISTS, mode)}
+${apiKey === null && html`<p>No key has been generated.</p>
+<form method="post" action="${keyPath('rotate')}">
+${sendChoice}
+<button>Generate a key</button>
+</form>`}
+${apiKey !== null && html`<p>A key was generated ${apiKey.createdAt}. It can read and sync${apiKey.send ? ' and send' : ', and cannot send'}.</p>
+<form method="post" action="${keyPath('rotate')}">
+${sendChoice}
+${confirmBox(`I understand the current key stops working ${KEY_DELAY}.`)}
+<button>Rotate the key</button>
+</form>
+<form method="post" action="${keyPath('revoke')}">
+${confirmBox('I understand the current key stops working for good.')}
+<button>Revoke the key</button>
+</form>`}`
+
+const otherAccountKeyNote = html`<h2>API key</h2>
+<p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
+
+export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, retry?: StartRetry): Markup => {
 	const { title, body, refresh } = accountBody(account, status, retry)
-	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${switchForm(account)}`, refresh }, true)
+	const key = account === DEFAULT_ACCOUNT ? keySection(status.apiKey, mode) : otherAccountKeyNote
+	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${key}${switchForm(account)}`, refresh }, via)
 }
+
+export const newKeyPage = (key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>
+	page(
+		{
+			title: 'Your API key',
+			body: html`<p><strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to generate a new one.</p>
+<p class="key">${key}</p>
+<p>${send ? 'This key can read, sync and send.' : 'This key can read and sync. It cannot send.'} Any earlier key stops working ${KEY_DELAY}.</p>
+${auth.mode === 'misconfigured' && html`<p class="error">${misconfiguredText(auth.problem)} This key will not work until that is fixed.</p>`}
+<h2>Use it</h2>
+<p>With the <code>wa</code> command (download it from <code>${origin}/wa.mjs</code>), put the key in a file only you can read, then:</p>
+<p class="key">node wa.mjs login --url ${origin} --token-file &lt;that file&gt;</p>
+<p>Or pipe it in: <code>--token-stdin</code> in place of <code>--token-file</code>. For MCP, the endpoint is <code>${origin}/v1/accounts/default/mcp</code> and the header is <code>Authorization: Bearer &lt;the key&gt;</code>. Never paste the key into a chat.</p>
+${accountLink(DEFAULT_ACCOUNT)}`,
+		},
+		via,
+	)
 
 const UNLINK_TEXT: Record<Unlink, string> = {
 	requested: 'WhatsApp got the request to remove the device but has not confirmed it yet. Check Linked devices on the phone.',
@@ -259,8 +326,8 @@ const UNLINK_TEXT: Record<Unlink, string> = {
 	forced: 'Deleted locally only. WhatsApp could not be reached, so the device may still show in Linked devices on the phone. Remove it there.',
 }
 
-export const logoutPage = (account: string, unlink: Unlink): Markup =>
-	page({ title: 'Logged out', body: html`<p>${UNLINK_TEXT[unlink]}</p>${accountLink(account)}` }, true)
+export const logoutPage = (account: string, unlink: Unlink, via: Via): Markup =>
+	page({ title: 'Logged out', body: html`<p>${UNLINK_TEXT[unlink]}</p>${accountLink(account)}` }, via)
 
 const CONNECT_TEXT = {
 	accepted: 'WhatsApp accepted the stored session.',
@@ -268,11 +335,18 @@ const CONNECT_TEXT = {
 	unpaired: 'This account is not paired, so there is nothing to check.',
 }
 
-export const connectPage = (account: string, status: AnyStatus): Markup => {
+export const connectPage = (account: string, status: AnyStatus, via: Via): Markup => {
 	const connected = 'connected' in status ? status.connected : undefined
 	const text = connected === undefined ? CONNECT_TEXT.unpaired : connected ? CONNECT_TEXT.accepted : CONNECT_TEXT.refused
-	return page({ title: 'Connection check', body: html`<p>${text}</p>${accountLink(account)}` }, true)
+	return page({ title: 'Connection check', body: html`<p>${text}</p>${accountLink(account)}` }, via)
 }
 
-export const invalidAccountPage = (name: string): Markup =>
-	noticePage({ title: 'Invalid account name', text: `"${name}" is not allowed. ${ACCOUNT_NAME_HELP}`, signedIn: true, back: accountPath(DEFAULT_ACCOUNT) })
+export const invalidAccountPage = (name: string, via: Via): Markup =>
+	noticePage({ title: 'Invalid account name', text: `"${name}" is not allowed. ${ACCOUNT_NAME_HELP}`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) })
+
+export const accessRequiredPage = (): Markup =>
+	noticePage({
+		title: 'Sign in through Cloudflare Access',
+		text: 'These pages are behind Cloudflare Access, and this request did not carry a valid Access token. Open this address in a browser and sign in through Cloudflare.',
+		signedIn: false,
+	})

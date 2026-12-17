@@ -12,6 +12,7 @@ interface UiInit {
 	cookie?: string
 	origin?: string | null // null sends no Origin header
 	site?: string | null // the browser's Sec-Fetch-Site; null sends none
+	headers?: Record<string, string> // extra request headers, as Cloudflare Access adds its token
 }
 
 const HARDENING = {
@@ -26,8 +27,8 @@ export function expectHardened(res: Response): void {
 }
 
 /** Sends a request the way a browser on the page would, to this Worker or to the gateway with another env, and checks the security headers every response must carry. */
-export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN, site = 'same-origin' }: UiInit = {}, uiEnv?: Env): Promise<Response> {
-	const headers: Record<string, string> = {}
+export async function ui(path: string, { method = 'GET', form, cookie, origin = ORIGIN, site = 'same-origin', headers: extra }: UiInit = {}, uiEnv?: Env): Promise<Response> {
+	const headers: Record<string, string> = { ...extra }
 	if (site !== null) headers['Sec-Fetch-Site'] = site
 	if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded'
 	if (cookie) headers.Cookie = cookie

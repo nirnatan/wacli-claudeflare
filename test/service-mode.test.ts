@@ -87,6 +87,8 @@ describe('the registry', () => {
 		'auth.status': 'session',
 		'auth.cancel': 'session',
 		'auth.logout': 'session',
+		'key.rotate': 'local', // changes data kept in this service only
+		'key.revoke': 'local',
 		'account.status': 'read',
 		'chats.list': 'read',
 		'chats.get': 'read',
@@ -129,7 +131,7 @@ describe('the Account object', () => {
 			const account = new Account(state, withMode('read-send'))
 			return { mode: account.mode, status: await account.execute('auth.status', {}, ALL_SCOPES) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object) } } })
+		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKey: null } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {
@@ -142,7 +144,7 @@ describe('GET /v1/version', () => {
 	const version = async (raw?: unknown) => (await api('/v1/version', raw === undefined ? {} : { env: withMode(raw) })).json()
 
 	it('shows the pinned mode', async () => {
-		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' } })
+		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' }, pages: { mode: 'password' } })
 	})
 
 	it.each([
@@ -150,7 +152,7 @@ describe('GET /v1/version', () => {
 		['', { mode: 'read-only', unrecognizedMode: '' }],
 		['Read-Send', { mode: 'read-only', unrecognizedMode: 'Read-Send' }],
 	])('shows the setting %j as %j', async (raw, shown) => {
-		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, ...shown })
+		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, pages: { mode: 'password' }, ...shown })
 	})
 })
 

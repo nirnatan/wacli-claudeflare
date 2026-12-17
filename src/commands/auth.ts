@@ -1,4 +1,5 @@
 import * as v from 'valibot'
+import { apiKeyStatus } from '../api-key'
 import { withQrSvg } from '../ui/qr'
 import type { DrawnStatus } from '../ui/qr'
 import type { StatusResult } from '../wa/session'
@@ -26,14 +27,14 @@ export const authCommands = {
 		run: ({ session }, input) => session.start(input),
 	}),
 	'auth.status': defineCommand({
-		effect: 'session', // the pages' view: the pairing QR or code, the budget and the database size; an agent reads `account.status`
+		effect: 'session', // the pages' view: the pairing QR or code, the budget, the database size and the API key; an agent reads `account.status`
 		params: paramsOf({
 			connect: v.optional(v.boolean('connect must be a boolean'), false),
 			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false),
 		}),
-		run: async ({ session, sync }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus }> => {
+		run: async ({ session, sync, sql }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus; apiKey: ReturnType<typeof apiKeyStatus> }> => {
 			const status = await session.status({ connect })
-			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status() } // the schedule, the last run and the day's budget, beside the session
+			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status(), apiKey: apiKeyStatus(sql) } // the schedule, the last run and the day's budget, and this object's key (only the default account's is the deployment's), beside the session
 		},
 	}),
 	'auth.cancel': defineCommand({

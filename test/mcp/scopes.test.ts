@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { serveMcp } from '../../src/mcp/serve'
 import { allTools } from '../../src/mcp/tools'
+import { forgetStoredKey, newApiKey, sha256Hex } from '../../src/api-key'
 import { captureLogs, withEnv } from '../helpers'
 import { META } from './corpus'
 import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
@@ -8,13 +9,13 @@ import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
 const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
 
 /** A deploy whose account only records what it is asked and with which scopes. */
-const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value: {} })) => {
+const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value: {} }), grant: unknown = null) => {
 	const handed: { name: string; scopes: unknown }[] = []
 	const execute = async (name: string, _params: unknown, scopes: unknown) => {
 		handed.push({ name, scopes })
 		return answer()
 	}
-	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute }) } as unknown as Env['ACCOUNT'] } }
+	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, apiKeyGrant: async () => grant }) } as unknown as Env['ACCOUNT'] } }
 }
 
 describe('the scopes the MCP endpoint hands the account', () => {
@@ -30,6 +31,22 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		expect(handed).toHaveLength(allTools().length)
 		for (const { scopes } of handed) expect(scopes).toEqual(['read', 'sync']) // literal, so widening AGENT_SCOPES fails here too
 		expect(handed.map(({ name }) => name)).toEqual(allTools().map((tool) => tool.command)) // and each tool is its own command
+	})
+
+	it.each([
+		['shared', false, ['read', 'sync']],
+		['shared', true, ['read', 'sync', 'send']],
+		['split', false, ['read', 'sync']],
+		['split', true, ['read', 'sync', 'send']],
+	] as const)('in a %s deploy, a generated key with send %s hands the account exactly %j, and the same tools', async (mode, maySend, scopes) => {
+		forgetStoredKey()
+		const key = newApiKey()
+		const { handed, deploy } = recording(DEPLOYS[mode], undefined, { hash: await sha256Hex(key), send: maySend })
+		for (const tool of allTools()) expect((await callTool(tool.definition.name, {}, { token: key, env: deploy })).isError, tool.definition.name).toBe(false)
+		expect(handed).toHaveLength(allTools().length)
+		for (const { scopes: given } of handed) expect(given).toEqual(scopes) // literal lists
+		const listed = await send('tools/list', {}, { token: key, env: deploy })
+		expect(listed.json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(allTools().map((tool) => tool.definition.name)) // no send tool exists, so the list is the same
 	})
 
 	it('hands the account nothing for a call that carries no valid bearer, and for a call that is not a tool call', async () => {
