@@ -11,6 +11,8 @@ import { judgeChatState } from './app-state-chats'
 import type { ChatState } from './app-state-chats'
 import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
+import { OfflineCatchUp } from './offline-queue'
+import type { OfflineReport } from './offline-queue'
 import type { SocketContext, SocketHooks } from './connection'
 import { shouldSyncHistory } from './socket-options'
 import type { LoggerTally, WaSocket } from './socket-options'
@@ -102,6 +104,7 @@ export interface DrainReport {
 	mapEvents: Partial<Record<MapEventName, number>> // how many maps carried each event
 	upserts: Partial<Record<MessageUpsertType | 'other', number>> // `messages.upsert` maps by type: `append` for a stanza WhatsApp marked offline, `notify` for a live one
 	ib: Partial<Record<IbTag, IbSeen>> // the `ib` stanzas WhatsApp sent, by child tag; the flag comes only from an `offline` child that leads its stanza
+	offline: OfflineReport // the offline stanzas received against `ib.offline_preview.attrs.count`, and the batches the service asked for
 	logger: LoggerTally // `dependency` lines Baileys' logger wrote for this socket, and how many the cap held back
 	history: HistoryReport
 }
@@ -177,6 +180,7 @@ export class Intake implements SocketHooks {
 	readonly #mapEvents: Partial<Record<MapEventName, number>> = {}
 	readonly #upserts: Partial<Record<MessageUpsertType | 'other', number>> = {}
 	readonly #ib: Partial<Record<IbTag, IbRecord>> = {}
+	readonly #offline: OfflineCatchUp
 	#chunks = 0
 	#sets = 0
 	readonly appStateDebt: AppStateDebt | null // what the creds owed of the initial app-state sync when this socket was built
@@ -208,6 +212,8 @@ export class Intake implements SocketHooks {
 		this.#onChange = onChange
 		this.#logged = logged
 		socket.ws.on('CB:ib', (node) => this.#seeIb(node))
+		this.#offline = new OfflineCatchUp((node) => socket.sendNode(node))
+		socket.ws.on('frame', (frame) => this.#offline.see(frame))
 		socket.ev.process((map) => {
 			write(map, countUndecrypted(map))
 			this.#chatState?.settle() // a held update whose chat this map stored is written now, before anything later for that chat, so a cut after this map loses none of it
@@ -225,9 +231,14 @@ export class Intake implements SocketHooks {
 		}
 	}
 
-	/** The open, the last map, the last tick that saw Baileys buffering, or the flag: whichever is latest. */
+	/** The open, the last map, the last tick that saw Baileys buffering, the last offline stanza or batch request, or the flag: whichever is latest. */
 	get activityAt(): number {
-		return Math.max(this.#createdAt, ...[this.openAt, this.mapAt, this.bufferingAt, this.flagAt].filter((at) => at !== null))
+		return Math.max(this.#createdAt, ...[this.openAt, this.mapAt, this.bufferingAt, this.#offline.lastAt, this.flagAt].filter((at) => at !== null))
+	}
+
+	/** Asks WhatsApp for the next batch of the offline queue once the last one has arrived, until the queue ends: Baileys asks for the first only. */
+	continueQueue(now: number): void {
+		this.#offline.continue(now)
 	}
 
 	/**
@@ -320,6 +331,7 @@ export class Intake implements SocketHooks {
 			mapEvents: { ...this.#mapEvents },
 			upserts: { ...this.#upserts },
 			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),
+			offline: this.#offline.report(),
 			logger: { ...this.#logged },
 			history: { recentMs: this.#fromOpen(this.recentEndAt), counterMs: this.#fromOpen(this.counterAt), chunks: this.#chunks, sets: this.#sets, pendingMs: this.#fromOpen(this.historyPendingAt) },
 		}
