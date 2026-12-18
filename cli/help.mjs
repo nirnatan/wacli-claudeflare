@@ -66,6 +66,7 @@ export function commandHelp(command) {
     command.description,
     '',
     `Calls: ${command.method} /v1/accounts/<account>${command.path}`,
+    ...(command.answer === 'bytes' ? ['Answer: a file. It is written to --out, whole or not at all, and stdout is one JSON line: {"saved":true,"file":...,"bytes":...,"mime":...}.'] : []),
     '',
     ...(command.params.length === 0 ? ['Flags: none besides --timeout and --help.'] : ['Flags:', ...command.params.map(flagLine)]),
     '',

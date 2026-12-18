@@ -5,6 +5,7 @@ import type { SessionErrorCode } from '../wa/errors'
 import type { Sql } from '../db/sql'
 import type { Scope } from '../scopes'
 import type { SyncPort } from '../wa/sync'
+import type { Downloads } from '../media/downloads'
 import type { Throttle } from '../throttle'
 
 export class CommandError extends Error {
@@ -75,6 +76,9 @@ export interface CommandContext {
 	readonly mode: ServiceMode
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
+	readonly account: string // the object's name, which a command that writes its own log line names
+	readonly downloads: Downloads // the object's open downloads
+	readonly viaMcp: boolean // the MCP gateway made the call, so a command may answer in the form a tool result carries; no parameter of a caller sets it
 	readonly apiToken: string // the page password until the owner stores one, and what a stored password or Access setting is bound to
 	readonly throttle: Throttle // the object's password attempts, shared by the page sign-in and the password change
 	readonly scopes: ReadonlySet<Scope> // what the caller's credential carries; the account builds one for each call
@@ -93,6 +97,7 @@ export interface Command<Schema extends v.GenericSchema = v.GenericSchema, Resul
 	readonly params: Schema
 	readonly effect: CommandEffect
 	readonly scope: Scope // what a caller must carry to run it
+	readonly answer?: 'bytes' // the result is a file: REST answers its bytes, the CLI writes it to `--out`, MCP returns an image
 	readonly tool?: string // the name an agent calls it by over MCP; a command is a tool only when it names one, and only for a caller whose scopes allow it
 	readonly description?: string // what an agent reads to choose the tool; every tool has one
 	execute(context: CommandContext, rawParams: unknown): Promise<Result>
@@ -103,6 +108,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 	readonly scope?: Scope // only when the effect's scope is wrong for this command, such as a store-only `local` command an agent should call
 	readonly tool?: string
 	readonly description?: string
+	readonly answer?: 'bytes'
 	readonly params: Schema
 	run(context: CommandContext, params: v.InferOutput<Schema>): Result | Promise<Result> // a read answers from SQLite synchronously
 }): Command<Schema, Result> {
@@ -111,6 +117,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 		params: spec.params,
 		effect: spec.effect,
 		scope,
+		answer: spec.answer,
 		tool: spec.tool,
 		description: spec.description,
 		execute: async (context, rawParams) => {

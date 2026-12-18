@@ -742,7 +742,7 @@ A hit in `messages.search` for `needle`, in a long message:
 2. Stream the decrypted bytes to the client with `Content-Type` and `Content-Length`.
 3. Check the HMAC as the bytes pass, with the MAC key from Baileys' `getMediaKeys`. This is the one custom piece: Baileys' download path does not check it (`createHmac` appears only in the upload path of `Utils/messages-media.js`, about 324). On a bad MAC the stream is aborted and the log line says `media_mac`. A file of 1 MiB or less (**guessed**) is buffered and checked first, so it fails cleanly with 502.
 
-There is no archive. Once WhatsApp's CDN has dropped a file, the endpoint returns `not_found`; getting it back needs the socket method `updateMediaMessage` through the phone (later, if asked). How long the CDN keeps media is **unverified**. `MEDIA_MAX_BYTES` caps downloads, set from PR 10's CPU measured on the edge: 100 MiB took 85 ms locally, and local CPU understated the edge 6 to 9 times for PBKDF2.
+There is no archive. Once WhatsApp's CDN has dropped a file, the endpoint returns `not_found`; getting it back needs the socket method `updateMediaMessage` through the phone (later, if asked). How long the CDN keeps media is **unverified**. `MEDIA_MAX_BYTES` caps downloads, set from PR 10's CPU measured on the edge: 100 MiB took 85 ms locally, and local CPU understated the edge 6 to 9 times for PBKDF2. Built as [Built in PR 10](#built-in-pr-10) says; the 25 MiB cap is a guess until that measurement.
 
 ## Logging
 
@@ -1205,13 +1205,24 @@ Asked for by the owner in a side conversation (2026-12-15: "add the cli too"), b
 
 ### PR 10: media download on demand
 
-- [ ] Depends on: PR 8 for the code; PR 7a for the live check.
-- [ ] Files: `src/media/*.ts`, `src/commands/media.ts`, `src/api/routes.ts`, `src/log.ts`, `test/media*.test.ts`.
-- [ ] Change: [Media on demand](#media-on-demand).
-- [ ] Result: `GET /messages/:message/media` returns the bytes the phone shows.
-- [ ] Unit: Baileys' download decrypts a recorded encrypted blob in the Workers test pool; the decrypted bytes match `fileSha256`; a bad MAC aborts the stream and logs `media_mac`; a small file with a bad MAC gets 502 before any byte; a message with no media gets `not_found`; a CDN 404 or 410 gives `not_found`.
+- [x] Depends on: PR 8 for the code; PR 7a for the live check.
+- [x] Files: `src/media/*.ts`, `src/commands/media.ts`, `src/mcp/media.ts`, `src/api/routes.ts` and `router.ts`, `src/log.ts`, `cli/request.mjs`, `test/media/*.test.ts`, `scripts/cli-media.test.mjs`.
+- [x] Change: [Media on demand](#media-on-demand), as built in [Built in PR 10](#built-in-pr-10).
+- [x] Result: `GET /messages/:message/media` returns the bytes the phone shows (in the test pool; the edge is the Live check).
+- [x] Unit: a file made by Baileys' own upload helper (`encryptedStream`) is decrypted in the Workers test pool, and the bytes match `fileSha256` in the test, and Baileys' own download of the same blob; a bad MAC on a small file gets 502 before any byte; a bad MAC on a streamed file aborts the stream and logs `media_mac`; a message with no media gets `not_found`; a CDN 404 or 410 gives `not_found`; an MCP call for a file it cannot show is refused before a byte is fetched; a fifth download at once is refused with `budget`; the CLI refuses a file whose bytes are not the stated SHA-256; a file over the cap is refused before a byte is fetched, and one that lies about its size is cut as it arrives.
 - [ ] Live: download a 10 MB video and a photo. Pass: the SHA-256 matches `fileSha256`.
-- [ ] Perf: peak memory and `cpuTimeMs` of the `Account` during the 10 MB download. Pass: memory under 64 MB. Set `MEDIA_MAX_BYTES` from the CPU figure.
+- [ ] Perf: peak memory and `cpuTimeMs` of the `Account` during the 10 MB download. Pass: memory under 64 MB. Set `MEDIA_MAX_BYTES` from the CPU figure (25 MiB until then, a **guess**).
+
+#### Built in PR 10
+
+- **`media.get { message }`** (effect `fetch`, scope `sync`, tool `media_get`, route `GET /messages/:message/media`, and `answer: 'bytes'` on the command, which the router, the MCP endpoint and the CLI spec all read). It reads the message and its stored `raw` (2 rows), takes the media block with Baileys' `extractMessageContent` and `getContentType`, and makes one request to WhatsApp's CDN. It opens no socket and writes no row.
+- **Two answers from one command.** REST and the CLI get a `MediaAnswer`: a `Uint8Array` for a file checked whole and a `ReadableStream` otherwise, both carried by workerd RPC. The MCP gateway passes `viaMcp`, and the object then answers a `MediaInline`: it decides first, from the type and the stated size, and refuses a video, a voice note, a document, a type a model cannot be shown, an image over `MEDIA_INLINE_BYTES` (512 KiB, a guess) or one with no stated size, all before anything is fetched. Otherwise it decrypts, checks the MAC and writes the base64 itself, so the gateway (10 ms of CPU) only places the string into the result. A separate command behind the tool was rejected: the CLI's subcommands come from each tool's own route, and a second command would need a second route or a special case in the spec.
+- **Decryption is custom, and the reason is Baileys'**: its download (`downloadEncryptedContent`) never checks the MAC and keeps the last 10 bytes, the MAC, in a buffer nothing can read, so the MAC check needs the ciphertext as it passes. `src/media/stream.ts` uses Baileys' `getMediaKeys` and `node:crypto`, and checks the MAC at the end. A file of `MEDIA_BUFFER_BYTES` (1 MiB) or less, by the size the sender stated, is read whole and checked before a byte goes out (502 `upstream`); a larger one, or one with no stated size, streams, and a bad MAC aborts the stream. `MEDIA_MAX_BYTES` (25 MiB, a **guess**): refused before the fetch by the stated size, by Content-Length, and as the bytes arrive.
+- **One failure type.** Every way a download stops short is a `MediaError` with a code from the `media` line's list, and one table gives the refusal a caller reads and the line's words (`src/media/failure.ts`). The time limit (60 s) is a timer in `openMedia` that ends the stream even when nobody reads it.
+- **At most 4 downloads at once in an object** (`MEDIA_CONCURRENT`); a fifth is `budget` with `retryAfterSeconds` 5. A file counts from the command until its stream ends, is cancelled or fails. It is a memory bound, not a rate limit, and it is a guess until the Perf check reads the object's memory during a sync.
+- **The address is the sender's to write**, so only `https` on a `whatsapp.net` host with no port or credentials is fetched (`locationOf`, `src/media/part.ts`, through Baileys' `getUrlFromDirectPath`), and no redirect is followed.
+- **CLI**: `wa media get --message <id> --out <file> [--overwrite]` writes through a private temporary file and moves it into place when the stream ended whole and, when the service sent the sender's SHA-256 (`Wa-Sha256`), the bytes hash to it (`cli_integrity`, exit 7).
+- **Log**: one `media` line per download that reached the decision to fetch (`mediaKind`, `bytes`, `durationMs`, and `media_mac`, `not_found`, `upstream`, `timeout`, `too_large` or `aborted` on failure), written when the stream ends.
 
 ## Later, if asked
 

@@ -88,7 +88,7 @@ describe('the scopes the MCP endpoint hands the account', () => {
 
 	it.each(['legacy', 'modern'] as const)('lists the tools the bearer\'s scopes allow, and only those, in the %s era', async (era) => {
 		const { json } = await send('tools/list', {}, { era })
-		expect(json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']) // literal: the parity oracle shares the tool list with the endpoint
+		expect(json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list', 'media_get']) // literal: the parity oracle shares the tool list with the endpoint
 	})
 })
 

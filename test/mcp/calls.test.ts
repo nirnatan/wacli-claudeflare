@@ -80,6 +80,7 @@ describe('every time a tool returns', () => {
 			messages_since: { since: '2025-01-01T00:00:00Z', limit: 1 },
 			messages_get: { message: k.m.hello },
 			contacts_list: {},
+			media_get: { message: k.m.hello }, // a message with no file: the walk covers what a refusal returns
 		}
 		expect(Object.keys(calls).sort(), 'a tool needs a call here').toEqual(tools.sort())
 		for (const tool of tools) results.push(await mcp(tool, calls[tool]))
@@ -101,6 +102,7 @@ describe('the result names a description may give in backticks', () => {
 			['chats_get', { chat: k.group, members: true }],
 			['chats_find', { name: 'annie' }], // a push name the owner saved over
 			['messages_list', { chat: k.group }],
+			['messages_get', { message: k.m.photo }], // names its `media`
 			['messages_since', { since: '2025-01-01T00:00:00Z', limit: 1 }],
 			['contacts_list', {}],
 		] as const)

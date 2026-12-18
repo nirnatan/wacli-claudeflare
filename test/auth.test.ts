@@ -39,6 +39,7 @@ describe('which scope each command needs', () => {
 		'messages.search': 'read',
 		'messages.since': 'read',
 		'messages.get': 'read',
+		'media.get': 'sync', // asks WhatsApp's CDN for a file; the stored messages are readable without it
 		'contacts.list': 'read',
 		sync: 'sync',
 	}
@@ -327,6 +328,7 @@ describe('the options a command takes, and the scope each needs', () => {
 		'messages.search': { query: 'read', chat: 'read', cursor: 'read', limit: 'read' },
 		'messages.since': { since: 'read', after: 'read', incoming: 'read', cursor: 'read', limit: 'read' },
 		'messages.get': { message: 'read' },
+		'media.get': { message: 'sync' },
 		'contacts.list': { cursor: 'read', limit: 'read' },
 		sync: {},
 	}

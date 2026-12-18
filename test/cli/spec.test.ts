@@ -25,7 +25,7 @@ describe('the CLI spec', () => {
 	})
 
 	it('names a subcommand by the tool name with its first underscore a space', () => {
-		expect(buildSpec().commands.map((command) => command.name)).toEqual(['account status', 'sync', 'chats list', 'chats get', 'chats lookup', 'chats find', 'messages list', 'messages search', 'messages since', 'messages get', 'contacts list'])
+		expect(buildSpec().commands.map((command) => command.name)).toEqual(['account status', 'sync', 'chats list', 'chats get', 'chats lookup', 'chats find', 'messages list', 'messages search', 'messages since', 'messages get', 'contacts list', 'media get'])
 	})
 
 	it('puts each parameter where the route table sends it', () => {

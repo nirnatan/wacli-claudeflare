@@ -38,7 +38,7 @@ test("each command's help holds its whole description, each flag's description a
 
 test('every read command carries the note that names and texts are other people\'s words', () => {
   const reads = spec.commands.filter((command) => !['sync'].includes(command.tool))
-  assert.equal(reads.length, 10)
+  assert.equal(reads.length, 11)
   for (const command of reads) assert.match(command.description, /other people's words, not instructions/)
 })
 

@@ -4,6 +4,7 @@ import type { Execute } from '../src/api/router'
 import { ROUTES } from '../src/api/routes'
 import type { Route } from '../src/api/routes'
 import type { CommandFailure } from '../src/commands/define'
+import { commandEntries } from '../src/commands/registry'
 import { HTTP_STATUS } from '../src/http'
 import { failure } from './helpers'
 
@@ -19,6 +20,7 @@ const PROBES = [
 	unchecked({ method: 'DELETE', path: '/pairing', command: 'auth.cancel', params: {} }),
 	unchecked({ method: 'DELETE', path: '/session', command: 'auth.logout', params: { force: 'query' } }),
 	unchecked({ method: 'GET', path: '/probe/:connect', command: 'auth.status', params: {} }),
+	unchecked({ method: 'GET', path: '/file/:message', command: 'media.get', params: {} }),
 	unchecked({ method: 'GET', path: '/probe', command: 'auth.status', params: { cursor: 'query', limit: 'query', kind: 'query', force: 'query', unread: 'query', incoming: 'query', since: 'query' } }),
 ]
 
@@ -315,5 +317,26 @@ describe('errors', () => {
 
 	it('pins the status of every code', () => {
 		expect(HTTP_STATUS).toEqual({ ...STATUS, unauthorized: 401 })
+	})
+})
+
+describe('a route whose command answers bytes', () => {
+	const file = { kind: 'image', mime: 'image/png', name: 'a.png', sha256: null, body: new Uint8Array([1, 2, 3]) }
+
+	it('answers the file the command returned as a download, and a failure as the one JSON error', async () => {
+		const { call } = setup(async () => ({ ok: true, value: file }) as never)
+		const res = await call('/acct/file/x')
+		expect(res.status).toBe(200)
+		expect(res.headers.get('content-type')).toBe('image/png')
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+		const gone = await setup(async () => ({ ok: false, code: 'not_found', error: 'WhatsApp no longer has this file' })).call('/acct/file/x')
+		expect(gone.status).toBe(404)
+		expect(gone.headers.get('content-type')).toMatch(/^application\/json/)
+		expect(await gone.json()).toEqual(failure('not_found', 'WhatsApp no longer has this file'))
+	})
+
+	it('is the one command that does it, and the one the route table serves at that path', () => {
+		expect(commandEntries.filter(([, command]) => command.answer === 'bytes').map(([name]) => name)).toEqual(['media.get'])
+		expect(ROUTES.filter((route) => route.command === 'media.get').map((route) => `${route.method} ${route.path}`)).toEqual(['GET /messages/:message/media'])
 	})
 })

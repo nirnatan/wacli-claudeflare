@@ -31,6 +31,7 @@ const EVERY: Record<CommandName, true> = {
 	'messages.since': true,
 	'messages.get': true,
 	'contacts.list': true,
+	'media.get': true,
 }
 
 /** Made-up: a 555 number and a phrase, each in a shape no parameter takes. */

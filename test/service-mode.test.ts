@@ -10,6 +10,7 @@ import type { CommandName } from '../src/commands/registry'
 import { readServiceMode, SERVICE_MODES } from '../src/service-mode'
 import type { ServiceMode } from '../src/service-mode'
 import type { Sql } from '../src/db/sql'
+import type { Downloads } from '../src/media/downloads'
 import type { Throttle } from '../src/throttle'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
@@ -23,8 +24,9 @@ const noSession = undefined as unknown as Session // the commands these tests de
 const noSync = undefined as unknown as SyncPort
 const noSql = undefined as unknown as Sql
 const noThrottle = undefined as unknown as Throttle
+const noDownloads = undefined as unknown as Downloads
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -104,6 +106,7 @@ describe('the registry', () => {
 		'messages.search': 'read',
 		'messages.since': 'read',
 		'messages.get': 'read',
+		'media.get': 'fetch', // asks WhatsApp's CDN for a file; no person or device sees it, and it opens no socket
 		'contacts.list': 'read',
 		sync: 'fetch', // every run tells WhatsApp the messages were delivered, and read-only mode still syncs: a service that never syncs has nothing to read
 	}

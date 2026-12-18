@@ -7,7 +7,7 @@ import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
 import { RESULT_NAMES } from './helpers'
 
-const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
+const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list', 'media_get']
 const byName = (name: string) => allTools().find((tool) => tool.definition.name === name)?.definition
 
 describe('which commands are tools', () => {
@@ -43,8 +43,8 @@ describe('which commands are tools', () => {
 	it('are listed for the scopes a caller carries, and for no more', () => {
 		expect(toolsFor(AGENT_SCOPES)).toHaveLength(NAMES.length)
 		expect(toolsFor(ALL_SCOPES)).toHaveLength(NAMES.length)
-		expect(toolsFor(['read']).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'sync'))
-		expect(toolsFor(['sync']).map((tool) => tool.definition.name)).toEqual(['sync'])
+		expect(toolsFor(['read']).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'sync' && name !== 'media_get'))
+		expect(toolsFor(['sync']).map((tool) => tool.definition.name)).toEqual(['sync', 'media_get'])
 		expect(toolsFor(['send', 'admin'])).toEqual([])
 		expect(toolsFor([])).toEqual([])
 	})

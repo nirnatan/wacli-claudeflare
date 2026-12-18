@@ -4,13 +4,14 @@ import { authCommands } from './auth'
 import { chatCommands } from './chats'
 import { contactCommands } from './contacts'
 import { keyCommands } from './key'
+import { mediaCommands } from './media'
 import { messageCommands } from './messages'
 import { pagesCommands } from './pages'
 import { syncCommands } from './sync'
 import { CommandError } from './define'
 import type { Command, CommandFailure } from './define'
 
-const defined = { ...authCommands, ...keyCommands, ...pagesCommands, ...accountCommands, ...syncCommands, ...chatCommands, ...messageCommands, ...contactCommands } satisfies Record<string, Command>
+const defined = { ...authCommands, ...keyCommands, ...pagesCommands, ...accountCommands, ...syncCommands, ...chatCommands, ...messageCommands, ...contactCommands, ...mediaCommands } satisfies Record<string, Command>
 
 type Defined = typeof defined
 export type CommandName = keyof Defined

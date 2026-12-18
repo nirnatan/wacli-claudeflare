@@ -1,8 +1,12 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage } from 'node:http'
-import { resolve } from 'node:path'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ROUTES } from '../../src/api/routes'
+import { commandNamed } from '../../src/commands/registry'
+import type { CommandName } from '../../src/commands/registry'
 import { allTools } from '../../src/mcp/tools'
 
 const MAIN = resolve(import.meta.dirname, '../../cli/main.mjs')
@@ -25,8 +29,9 @@ beforeAll(async () => {
 	server = createServer((req, res) => {
 		void textOf(req).then((body) => {
 			seen.push({ method: req.method ?? '', url: req.url ?? '', authorization: req.headers.authorization, body })
-			res.writeHead(200, { 'Content-Type': 'application/json' })
-			res.end('{"ok":true}')
+			const file = (req.url ?? '').endsWith('/media') // a route that answers bytes
+			res.writeHead(200, { 'Content-Type': file ? 'application/octet-stream' : 'application/json' })
+			res.end(file ? 'bytes' : '{"ok":true}')
 		})
 	})
 	await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -44,6 +49,11 @@ function sampleOf(name: string, prop: Prop): { flag: string[]; wire: string | nu
 	const value = prop.enum?.[0] ?? `sample ${name}/&?`
 	return { flag: [`--${name}`, value], wire: value }
 }
+
+const downloads = mkdtempSync(join(tmpdir(), 'wa-cli-routes-'))
+let downloaded = 0
+/** A route that answers a file needs `--out`, which the CLI keeps to itself; each call gets a file of its own. */
+const outFor = (command: CommandName): string[] => (commandNamed(command).answer === 'bytes' ? ['--out', join(downloads, `file-${downloaded++}`)] : [])
 
 const run = async (argv: string[], env: Record<string, string> = {}): Promise<number> => {
 	const { run: main } = (await import(MAIN)) as { run: (argv: string[], ctx: unknown) => Promise<number> }
@@ -72,7 +82,7 @@ describe('every command sends the request its route says', () => {
 			for (const names of [Object.keys(properties), Object.keys(properties).filter((name) => required.has(name))]) {
 				seen = []
 				const { samples, expected } = expectation(names)
-				expect(await run([...words, ...names.flatMap((name) => samples[name]!.flag)])).toBe(0)
+				expect(await run([...words, ...names.flatMap((name) => samples[name]!.flag), ...outFor(route.command)])).toBe(0)
 				expect(seen).toEqual([expected])
 			}
 		})
@@ -86,7 +96,7 @@ describe('every command sends the request its route says', () => {
 			const words = tool.definition.name.replace('_', ' ').split(' ')
 			const segments = route.path.split('/').length + 3 // '', v1, accounts, the account
 			const pathKeys = [...route.path.matchAll(/:([a-z]+)/g)].map((match) => match[1]!)
-			const cases = [...pathKeys.flatMap((key) => HOSTILE.map((value) => ({ argv: [...words, `--${key}`, value], account: 'default' }))), ...HOSTILE.map((account) => ({ argv: [...words, ...pathKeys.flatMap((key) => [`--${key}`, 'chat_1'])], account }))]
+			const cases = [...pathKeys.flatMap((key) => HOSTILE.map((value) => ({ argv: [...words, `--${key}`, value, ...outFor(route.command)], account: 'default' }))), ...HOSTILE.map((account) => ({ argv: [...words, ...pathKeys.flatMap((key) => [`--${key}`, 'chat_1']), ...outFor(route.command)], account }))]
 			for (const { argv, account } of cases) {
 				seen = []
 				const exit = await run(argv, { WA_ACCOUNT: account })

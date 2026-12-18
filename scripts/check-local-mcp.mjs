@@ -14,7 +14,7 @@ import { argsFor, CASES, envFileFor, startGroup, stopAll, stopOnSignals } from '
 
 const PORT = 8795
 const READY_MS = 90_000
-export const EXPECTED_TOOLS = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list']
+export const EXPECTED_TOOLS = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list', 'media_get']
 
 /** What the check read off one client: the steps it took, as lines with no value in them but a status, a name or a count. */
 export const describeRun = (label, { tools, status, refused, unknown, whatsapp }) => [
