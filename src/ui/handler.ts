@@ -302,7 +302,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	const named = route.pattern.exec(url.pathname)?.[1]
 	if (named !== undefined && !ACCOUNT_NAME.test(named)) return reply(400, invalidAccountPage(named, via))
 	const account = named ?? DEFAULT_ACCOUNT
-	const form = new URLSearchParams(posting ? await request.text() : '')
+	const form = new URLSearchParams(posting ? new TextDecoder().decode(await request.arrayBuffer()) : '') // text() makes workerd warn on every form post
 	return route.handle({ env, mode: readServiceMode(env), auth, via, choice, request, signInIsStored, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
 }
 

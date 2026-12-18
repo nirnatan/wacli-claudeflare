@@ -15,7 +15,7 @@ import type { Signer } from './access-helpers'
 import { api, captureLogs, SHARED, withEnv } from './helpers'
 import { cookiePair, readPage, signIn, ui } from './ui-helpers'
 
-const ISSUER = 'https://pages.cloudflareaccess.com'
+const ISSUER = 'https://signin.cloudflareaccess.com'
 const AUD = 'd'.repeat(64)
 const OTHER_AUD = 'e'.repeat(64)
 const NEW = 'a-long-new-password'
@@ -146,7 +146,7 @@ describe('changing the page password', () => {
 		}
 		expect((await ui('/ui/password', { cookie }, DEPLOY)).status).toBe(404) // a GET is no route
 		certs()
-		const access = withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD })
+		const access = withEnv({ ACCESS_TEAM_DOMAIN: 'signin', ACCESS_AUD: AUD })
 		expect((await ui('/ui/password', { method: 'POST', form: SAME_PASSWORD, headers: { 'Cf-Access-Jwt-Assertion': await token() } }, access)).status).toBe(404)
 		expect(await stored()).toEqual([])
 	})
@@ -266,7 +266,7 @@ describe('the password check', () => {
 })
 
 const enable = (headers: Record<string, string>, form: Record<string, string>, cookie?: string, deploy: Env = DEPLOY) => ui('/ui/access/enable', { method: 'POST', form, cookie, headers }, deploy)
-const SETTINGS = { team: 'pages', audience: AUD, emails: '' }
+const SETTINGS = { team: 'signin', audience: AUD, emails: '' }
 
 describe('turning on Cloudflare sign-in from the pages', () => {
 	it('saves when the request carries a valid token under the submitted settings, and the pages then sign in through Access', async () => {
@@ -275,7 +275,7 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 		const res = await enable({ 'Cf-Access-Jwt-Assertion': await token() }, SETTINGS, cookie)
 		expect([res.status, res.headers.get('Location')]).toEqual([303, '/ui/accounts/default'])
 		const [row] = (await stored()) as Record<string, unknown>[]
-		expect(row).toMatchObject({ team: 'pages', audience: AUD, emails: '', pw_hash: null })
+		expect(row).toMatchObject({ team: 'signin', audience: AUD, emails: '', pw_hash: null })
 		const headers = { 'Cf-Access-Jwt-Assertion': await token() }
 		expect((await ui('/ui/accounts/default', { headers }, DEPLOY)).status).toBe(200)
 		expect((await ui('/ui/accounts/default', { cookie }, DEPLOY)).status).toBe(403) // the password session no longer signs in
@@ -322,11 +322,11 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 	})
 
 	it.each([
-		['half-set', { team: 'pages', audience: '', emails: '' }],
+		['half-set', { team: 'signin', audience: '', emails: '' }],
 		['half-set', { team: '', audience: '', emails: '' }],
 		['bad-team-domain', { team: 'pages.example.com', audience: AUD, emails: '' }],
-		['bad-audience', { team: 'pages', audience: 'short', emails: '' }],
-		['bad-emails', { team: 'pages', audience: AUD, emails: 'nobody' }],
+		['bad-audience', { team: 'signin', audience: 'short', emails: '' }],
+		['bad-emails', { team: 'signin', audience: AUD, emails: 'nobody' }],
 		['emails-without-access', { team: '', audience: '', emails: 'a@example.test' }],
 	] as [PagesProblem, Record<string, string>][])('refuses %s with the rule\'s own words, before it asks Access anything', async (problem, form) => {
 		const fetching = certs()
@@ -351,7 +351,7 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 		certs()
 		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'stored-team', audience: OTHER_AUD, emails: '' }, 1))
 		forgetDeploymentAuth()
-		const deploy = withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD })
+		const deploy = withEnv({ ACCESS_TEAM_DOMAIN: 'signin', ACCESS_AUD: AUD })
 		const headers = { 'Cf-Access-Jwt-Assertion': await token() }
 		const res = await ui('/ui/accounts/default', { headers }, deploy)
 		expect(res.status).toBe(200)
@@ -365,7 +365,7 @@ describe('turning on Cloudflare sign-in from the pages', () => {
 	})
 
 	it('lets a deploy\'s broken setting close the pages whatever is stored', async () => {
-		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'pages', audience: AUD, emails: '' }, 1))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'signin', audience: AUD, emails: '' }, 1))
 		forgetDeploymentAuth()
 		const res = await ui('/ui', {}, withEnv({ ACCESS_TEAM_DOMAIN: 'only-team' }))
 		expect(res.status).toBe(500)
@@ -478,7 +478,7 @@ describe('what is never written down', () => {
 	})
 
 	it('reports the stored Access setting by who may sign in, never by the audience', async () => {
-		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'Pages', audience: AUD, emails: 'A@example.test, b@example.test' }, 5))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'Signin', audience: AUD, emails: 'A@example.test, b@example.test' }, 5))
 		const status = await inDefault((account) => pageAuthStatus(account.sql, 'test-token'))
 		expect(status).toEqual({ password: null, access: { issuer: ISSUER, emails: ['a@example.test', 'b@example.test'], changedAt: '1970-01-01T00:00:00.005Z' } })
 		expect(JSON.stringify(status)).not.toContain(AUD)
@@ -548,7 +548,7 @@ describe('replacing API_TOKEN resets the pages', () => {
 	})
 
 	it('returns to the password when a stored Access setting no longer works', async () => {
-		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'pages', audience: AUD, emails: '' }, 1))
+		await inDefault((account) => saveAccess(account.sql, 'test-token', { team: 'signin', audience: AUD, emails: '' }, 1))
 		forgetDeploymentAuth()
 		expect((await ui('/ui', {}, DEPLOY)).status).toBe(403) // Access is in force: no password form
 		const deploy = await rotate()
@@ -567,7 +567,7 @@ describe('replacing API_TOKEN resets the pages', () => {
 		await changed()
 		const deploy = await rotate()
 		certs()
-		await inDefault((account) => saveAccess(account.sql, ROTATED, { team: 'pages', audience: AUD, emails: '' }, 2))
+		await inDefault((account) => saveAccess(account.sql, ROTATED, { team: 'signin', audience: AUD, emails: '' }, 2))
 		forgetDeploymentAuth()
 		const row = ((await stored()) as Record<string, unknown>[])[0]
 		expect(row?.pw_hash).toBeNull()
@@ -575,7 +575,7 @@ describe('replacing API_TOKEN resets the pages', () => {
 	})
 
 	it('treats a row stored with no digest as bound to the API token', async () => {
-		await inDefault((_account, sql) => sql.exec("INSERT INTO page_auth (id, team, audience, emails, access_changed_at) VALUES (1, 'pages', ?, '', 1)", AUD))
+		await inDefault((_account, sql) => sql.exec("INSERT INTO page_auth (id, team, audience, emails, access_changed_at) VALUES (1, 'signin', ?, '', 1)", AUD))
 		forgetDeploymentAuth()
 		expect((await inDefault((account) => pageAuthStatus(account.sql, 'test-token'))).access).not.toBeNull()
 		expect((await inDefault((account) => pageAuthStatus(account.sql, ROTATED))).access).not.toBeNull() // no digest to compare, so it stays

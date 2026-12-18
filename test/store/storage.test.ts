@@ -44,10 +44,14 @@ describe('storage per message, through ingest', () => {
 			const spy = vi.spyOn(proto.WebMessageInfo, 'encode').mockImplementation((info, writer) => (keeps(info, keep) ? encode(info, writer) : ({ finish: () => new Uint8Array(0) } as never))) // ingest keeps raw for every message; this measures what it would cost to keep less
 			const rawBytes = () => sql.all<{ n: number }>('SELECT coalesce(sum(length(raw)), 0) AS n FROM messages')[0]!.n
 			const [first, ...rest] = maps(1000)
-			run(sql, first!, { receivedAt: T + 2_000_000 })
-			const [size, raw] = [sql.databaseSize, rawBytes()]
-			for (const events of rest) run(sql, events, { receivedAt: T + 2_000_000 })
-			spy.mockRestore()
+			let size: number, raw: number
+			try {
+				run(sql, first!, { receivedAt: T + 2_000_000 })
+				;[size, raw] = [sql.databaseSize, rawBytes()]
+				for (const events of rest) run(sql, events, { receivedAt: T + 2_000_000 })
+			} finally {
+				spy.mockRestore() // Baileys' module is shared with the files that run after this one
+			}
 			expect(sql.all<{ n: number }>('SELECT count(*) AS n FROM messages')[0]!.n).toBe(1000)
 			return { bytes: Math.round((sql.databaseSize - size) / 900), raw: Math.round((rawBytes() - raw) / 900) }
 		})
