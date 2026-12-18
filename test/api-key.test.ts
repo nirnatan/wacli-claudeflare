@@ -221,6 +221,7 @@ describe('whether the key may send', () => {
 		const open = accountPage('default', status(true), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
 		expect(open).toContain('It can read and sync and send.')
 		expect(newKeyPage('wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('read, sync and send')
+		expect(newKeyPage('wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('<p class="key" id="api-key">wa_x</p>\n<p><button type="button" class="primary" data-copy="api-key" hidden>Copy key</button></p>')
 	})
 })
 

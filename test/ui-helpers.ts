@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import jsQR from 'jsqr'
 import { expect } from 'vitest'
 import gateway from '../src/gateway'
-import { LOCAL_TIME_HASH, LOCAL_TIME_SCRIPT } from '../src/ui/local-time'
+import { PAGE_SCRIPT_HASH, PAGE_SCRIPT } from '../src/ui/page-script'
 
 export const ORIGIN = 'https://example.test'
 
@@ -17,7 +17,7 @@ interface UiInit {
 }
 
 const HARDENING = {
-	'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${LOCAL_TIME_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+	'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${PAGE_SCRIPT_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
 	'cache-control': 'no-store',
 	'referrer-policy': 'same-origin',
 	'x-content-type-options': 'nosniff',
@@ -61,7 +61,7 @@ export interface Page {
 
 /** The parts of a page the tests check for structure, so wording changes do not break them. */
 /** A page as a reader of its text sees it: UTC times without their `<time>` tags, and without the script that localises them. */
-export const plain = (page: string): string => page.replace(`<script>${LOCAL_TIME_SCRIPT}</script>\n`, '').replace(/<time datetime="[^"]*">(.*?)<\/time>/g, '$1')
+export const plain = (page: string): string => page.replace(`<script>${PAGE_SCRIPT}</script>\n`, '').replace(/<time datetime="[^"]*">(.*?)<\/time>/g, '$1')
 
 export async function readPage(res: Response): Promise<Page> {
 	const text = plain(await res.text())
