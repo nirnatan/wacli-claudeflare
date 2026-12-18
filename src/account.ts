@@ -12,10 +12,10 @@ import { commandNamed } from './commands/registry'
 import type { CommandName, CommandOutput, CommandResult } from './commands/registry'
 import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { secretsOf } from './auth'
-import { readServiceMode } from './service-mode'
+import { ModeStore } from './mode-store'
+import type { ServiceMode } from './mode-store'
 import { callerOf } from './scopes'
 import type { Caller } from './scopes'
-import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
 import type { HandshakeResult } from './wa/handshake'
@@ -54,20 +54,22 @@ export class Account extends DurableObject<Env> {
 	createSocket: CreateSocket // tests swap in a fake
 	readonly downloads = new Downloads()
 	readonly sender: Sender
-	readonly mode: ServiceMode
+	readonly modes: ModeStore
+	readonly getMessage: ReturnType<typeof storedMessage> // answers a recipient's retry request, only while sending is on
 	readonly name: string // set by getByName, which every caller uses; test/log.test.ts proves it
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		installBufferShim() // before anything can encode a protobuf: ingest's `raw`, and Baileys' own messages. The edge has workerd's bug (probe, 2026-12-14)
-		this.mode = readServiceMode(env).mode
 		this.name = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)
 		this.sql = sql
 		ensureStoreSchema(sql)
+		this.modes = new ModeStore(sql)
 		ensureApiKeysTable(sql)
 		ensureSendTables(sql)
-		this.createSocket = (auth, signal) => createWaSocket(auth, signal, { getMessage: storedMessage(sql, this.mode === 'read-send') }) // Baileys answers a recipient's retry request from what this service sent
+		this.getMessage = storedMessage(sql, () => this.modes.mode === 'read-send')
+		this.createSocket = (auth, signal) => createWaSocket(auth, signal, { getMessage: this.getMessage })
 		ensurePageAuthTable(sql)
 		const write = sessionLog(this.name)
 		this.session = new Session(
@@ -87,6 +89,10 @@ export class Account extends DurableObject<Env> {
 			this.sync.recover() // a run the last instance did not finish
 			await this.sync.ensureScheduled()
 		})
+	}
+
+	get mode(): ServiceMode {
+		return this.modes.mode
 	}
 
 	/** The scheduled sync; its run writes the `sync` line, with how late the alarm fired. It throws only when the next alarm could not be set: the fired alarm is spent, so only Cloudflare's retry (up to 6 times) wakes the object again. */
@@ -123,7 +129,7 @@ export class Account extends DurableObject<Env> {
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
 			const { scopes, keyId, viaMcp } = callerOf(caller) // RPC checks no type, so anything but a list of scopes carries nothing
-			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, account: this.name, downloads: this.downloads, viaMcp, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(scopes), keyId, send: this.sender }
+			const context = { session: this.session, modes: this.modes, sync: this.sync, sql: this.sql, account: this.name, downloads: this.downloads, viaMcp, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(scopes), keyId, send: this.sender }
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {

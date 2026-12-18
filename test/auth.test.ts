@@ -32,6 +32,7 @@ describe('which scope each command needs', () => {
 		'key.chat.add': 'admin',
 		'key.chat.remove': 'admin',
 		'pages.password': 'admin',
+		'mode.set': 'admin',
 		'pages.access.enable': 'admin',
 		'pages.access.disable': 'admin',
 		'chats.list': 'read',
@@ -60,7 +61,7 @@ describe('which scope each command needs', () => {
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(SEND_KEY_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope) // a key the owner made able to send is the only bearer that reaches the one send route
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'key.send', 'key.chat.add', 'key.chat.remove', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'key.send', 'key.chat.add', 'key.chat.remove', 'pages.password', 'pages.access.enable', 'pages.access.disable', 'mode.set'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -72,8 +73,8 @@ describe('which scope each command needs', () => {
 
 describe('the check inside execute', () => {
 	const noSession = undefined as unknown as CommandContext['session']
-	const withScopes = (scopes: readonly Scope[] | undefined, mode: CommandContext['mode'] = 'read-send') =>
-		({ session: noSession, mode, sync: undefined, sql: undefined, ...(scopes ? { scopes: new Set(scopes) } : {}) }) as unknown as CommandContext
+	const withScopes = (scopes: readonly Scope[] | undefined, mode: CommandContext['modes']['mode'] = 'read-send') =>
+		({ session: noSession, modes: { mode }, sync: undefined, sql: undefined, ...(scopes ? { scopes: new Set(scopes) } : {}) }) as unknown as CommandContext
 	const ran = vi.fn(async () => ({ done: true }))
 	beforeEach(() => ran.mockClear())
 	const command = (effect: CommandEffect, scope?: Scope) => defineCommand({ effect, ...(scope ? { scope } : {}), params: v.object({ text: v.string('text must be a string') }), run: ran })
@@ -328,6 +329,7 @@ describe('the options a command takes, and the scope each needs', () => {
 		'key.rotate': { id: 'admin' },
 		'key.revoke': { id: 'admin' },
 		'key.send': { id: 'admin', send: 'admin' },
+		'mode.set': { mode: 'admin' },
 		'key.chat.add': { id: 'admin', chat: 'admin', jid: 'admin' },
 		'key.chat.remove': { id: 'admin', row: 'admin' },
 		'messages.send': { chat: 'send', jid: 'send', text: 'send' },
@@ -401,7 +403,7 @@ describe('GET /v1/version', () => {
 		const res = await version(token, deploy)
 		expect(res.status).toBe(200)
 		const text = await res.text()
-		expect(JSON.parse(text)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth, pages: { mode: 'password' } })
+		expect(JSON.parse(text)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth, pages: { mode: 'password' } })
 		for (const secret of [API, AGENT_TEST_TOKEN, SHORT]) expect(text).not.toContain(secret)
 	})
 

@@ -4,7 +4,6 @@ import { AuthLookupFailed } from './deployment-auth'
 import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
-import { readServiceMode } from './service-mode'
 import { bearerCaller, describeSetting, holdsASecret, readAuth, readPages, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
 import { serveMcp } from './mcp/serve'
@@ -40,8 +39,7 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 
 	if (request.method === 'GET' && pathname === '/v1/version') {
 		if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED) // either secret, so the owner can read what a misconfiguration is
-		const { mode, unrecognized } = readServiceMode(env)
-		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })
+		return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })
 	}
 	if (request.method === 'GET' && pathname === '/internal/handshake') {
 		if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED) // the owner's secret only: the agent's token has no use for a diagnostic that opens a connection

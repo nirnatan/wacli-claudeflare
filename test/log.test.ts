@@ -186,7 +186,7 @@ describe('command lines through the Worker', () => {
 		const lines = captureLogs()
 		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-refused'), (account: Account) => account.execute('test.outbound' as never, {}, PAGES_CALLER))
 		expect(result).toMatchObject({ ok: false, code: 'forbidden' })
-		expect(lines).toEqual([{ kind: 'command', name: 'test.outbound', account: 'logs-refused', outcome: 'error', durationMs: expect.any(Number), error: { code: 'forbidden', message: expect.stringContaining('read-only mode') } }])
+		expect(lines).toEqual([{ kind: 'command', name: 'test.outbound', account: 'logs-refused', outcome: 'error', durationMs: expect.any(Number), error: { code: 'forbidden', message: expect.stringContaining('sending is turned off') } }])
 		expect(lines.methods).toEqual(['warn'])
 	})
 

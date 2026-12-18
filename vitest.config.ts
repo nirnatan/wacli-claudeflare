@@ -21,7 +21,7 @@ const workers = (miniflare = {}) => [
 	dropDependencySourcemaps,
 	cloudflareTest({
 		wrangler: { configPath: './wrangler.jsonc' },
-		miniflare: { bindings: { API_TOKEN: 'test-token', SERVICE_MODE: 'read-only', SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' }, ...miniflare }, // pinned, so switching the deploy's mode, interval or budget in wrangler.jsonc leaves the tests as they are
+		miniflare: { bindings: { API_TOKEN: 'test-token', SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' }, ...miniflare }, // pinned, so switching the deploy's interval or budget in wrangler.jsonc leaves the tests as they are
 	}),
 ]
 

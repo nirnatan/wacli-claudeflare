@@ -22,6 +22,7 @@ const EVERY: Record<CommandName, true> = {
 	'key.chat.remove': true,
 	'messages.send': true,
 	'pages.password': true,
+	'mode.set': true,
 	'pages.access.enable': true,
 	'pages.access.disable': true,
 	'account.status': true,
@@ -91,8 +92,8 @@ describe('what a refused parameter says, for every command', () => {
 	})
 
 	it.each(CALLS)('%s with %s is refused in the service\'s own words, quoting nothing sent, in the answer and the log line', (name, _what, params) =>
-		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (existing: Account, state) => {
-			const instance = name === 'messages.send' ? new Account(state, { ...env, SERVICE_MODE: 'read-send' } as unknown as Env) : existing // an outbound command is refused before its parameters are read in read-only mode
+		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (instance: Account) => {
+			instance.modes.set('read-send', 1) // an outbound command is refused before its parameters are read while sending is off
 			const lines = captureLogs()
 			const result = await instance.execute(name, params, PAGES_CALLER)
 			expect(result).toMatchObject({ ok: false, code: expect.stringMatching(/^(params|not_found)$/) }) // a string where an id goes is an id nothing has

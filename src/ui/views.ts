@@ -8,7 +8,7 @@ import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { SyncOutcome } from '../wa/sync-state'
 import type { DrawnOffer, DrawnStatus } from './qr'
-import type { ServiceMode, ServiceModeSetting } from '../service-mode'
+import type { ServiceMode } from '../mode-store'
 import { MAX_API_KEYS, MAX_KEY_NAME } from '../api-key'
 import type { ApiKeyStatus } from '../api-key'
 import { SEND_MODES } from '../scopes'
@@ -18,7 +18,7 @@ import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../aut
 import { html, trusted } from './html'
 import { LOCAL_TIME_SCRIPT } from './local-time'
 import type { Hole, Markup } from './html'
-import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
+import { accessPath, accountPath, keyPath, MODE_PATH, PASSWORD_PATH } from './paths'
 
 /** How the signed-in owner got in, which decides how signing out is offered. */
 export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
@@ -168,7 +168,7 @@ export const noticePage = ({ title, text, signedIn, back }: { title: string; tex
 
 const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	params: 'Check the value and try again.',
-	forbidden: 'Sending needs the service mode read and send. That is a deploy setting, so change it in wrangler.jsonc and deploy.',
+	forbidden: 'Sending is off. Turn it on from the Sending card on the default account\'s page.',
 	conflict: 'The account is not in the state this page assumed. Open the account page to see where it is.',
 	upstream: 'WhatsApp could not be reached or refused the request. Try again in a minute.',
 	timeout: 'WhatsApp did not answer in time. Try again.',
@@ -384,19 +384,19 @@ const accountHero = (account: string, status: PageStatus, retry?: StartRetry): H
 	}
 }
 
-const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
-	'read-only': {
-		label: 'Read only',
-		meaning: 'This service receives and stores messages and answers queries. It sends no messages and changes nothing on WhatsApp. While it is connected, WhatsApp is told that incoming messages were delivered to this device, so senders may see them as delivered.',
-	},
-	'read-send': {
-		label: 'Read and send',
-		meaning: 'This service receives and stores messages, answers queries, and may also send on WhatsApp.',
-	},
-}
+/** Every account receives, so every page says it; only the default account's page holds the switch. */
+const DELIVERED_NOTE = html`<p class="muted">While it is connected, WhatsApp is told that incoming messages were delivered to this device, so senders may see them as delivered.</p>`
 
-const modeNote = ({ mode, unrecognized }: ServiceModeSetting): Markup => html`${unrecognized !== undefined && html`<p class="error">SERVICE_MODE is set to "${unrecognized}", which is not recognized, so the service is read-only.</p>`}
-<p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
+const modeCard = (mode: ServiceMode): Markup =>
+	card(html`<div class="row"><h2>Sending</h2>${mode === 'read-send' ? pill('bad', 'On') : pill('ok', 'Off')}</div>
+${mode === 'read-send'
+		? html`<p><strong>Sending is on.</strong> Keys you made able to send can send text from your WhatsApp.</p>
+<form method="post" action="${MODE_PATH}"><input type="hidden" name="mode" value="read-only">${primary('Turn sending off')}</form>`
+		: html`<p><strong>Sending is off.</strong> This service sends no messages and changes nothing on WhatsApp. Every send is refused, whatever a key may do.</p>
+${fold('Turn sending on', html`<form method="post" action="${MODE_PATH}"><input type="hidden" name="mode" value="read-send">
+${confirmBox('I understand that the agent keys I made able to send can then send messages from my WhatsApp, and that a message the agent reads can ask it to send.')}
+${danger('Turn sending on')}
+</form>`)}`}`)
 
 const misconfiguredText = (problem: AuthProblem): string => `${MISCONFIGURED_TEXT[problem]}, so the API accepts no bearer token until it is replaced.`
 
@@ -422,8 +422,8 @@ const sendSelect = (selected: SendMode): Markup => html`<label>What this key may
 <select name="send">${SEND_MODES.map((mode) => html`<option value="${mode}"${selected === mode ? ' selected' : ''}>${SEND_VIEW[mode].option}</option>`)}</select></label>
 <p class="muted">${SEND_WARNING} A listed key limits what such a message can do to the chats you chose; a key that sends to any chat has no such limit.</p>`
 
-export const sendAvailability = ({ mode }: ServiceModeSetting): Markup | false =>
-	mode === 'read-only' && html`<p class="muted">This deploy is read only, so it refuses every send whatever the key may do.</p>`
+export const sendAvailability = (mode: ServiceMode): Markup | false =>
+	mode === 'read-only' && html`<p class="muted">Sending is off, so every send is refused whatever a key may do. Turn it on from the Sending card on this page.</p>`
 
 const confirmBox = (what: string): Markup => html`<label><input type="checkbox" name="confirm" required> ${what}</label>`
 
@@ -459,7 +459,7 @@ ${confirmBox('I understand this key stops working for good.')}
 ${danger('Revoke this key')}
 </form>`)}</div>`
 
-const keyCard = (apiKeys: readonly ApiKeyStatus[], chats: readonly PickableChat[], mode: ServiceModeSetting): Markup =>
+const keyCard = (apiKeys: readonly ApiKeyStatus[], chats: readonly PickableChat[], mode: ServiceMode): Markup =>
 	card(html`<div class="row"><h2>API keys</h2>${pill('plain', apiKeys.length === 0 ? 'None' : `${apiKeys.length} of ${MAX_API_KEYS}`)}</div>
 <p class="muted">The keys an agent uses for the API, the <code>wa</code> command and MCP. Give each agent its own, so one can be rotated or revoked alone. A key cannot pair or unlink. It is shown once, when you make or rotate it, and cannot be read back.</p>
 ${sendAvailability(mode)}
@@ -471,7 +471,8 @@ ${sendSelect('none')}
 ${primary('Make a key')}
 </form>`) : html`<p class="muted">There are ${MAX_API_KEYS} keys, the most there can be. Revoke one to make another.</p>`}`)
 
-const otherAccountNotes = card(html`<h2>API keys and sign-in</h2>
+const otherAccountNotes = card(html`<h2>Sending, API keys and sign-in</h2>
+<p class="muted">Only the default account sends, so this account never does. Turn sending on or off on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">The API keys belong to the deployment, not to this account. Make, rotate or revoke them on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`)
 
@@ -515,10 +516,10 @@ const signInCard = (status: PageAuthStatus, view: PagesView, via: Via): Markup =
 	card(html`<div class="row"><h2>Sign-in</h2>${pill('plain', via === 'access' ? 'Cloudflare' : 'Password')}</div>
 ${via === 'access' ? accessOn(status, view) : html`${passwordForm(status)}${accessForm(view)}`}`)
 
-export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
+export const accountPage = (account: string, status: PageStatus, mode: ServiceMode, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
 	const hero = accountHero(account, status, retry)
-	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], status.pickableChats, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
-	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${modeNote(mode)}${authNote(auth)}</div>`)}
+	const deployment = account === DEFAULT_ACCOUNT ? html`${modeCard(mode)}${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], status.pickableChats, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
+	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${DELIVERED_NOTE}${authNote(auth)}</div>`)}
 ${hero.after}
 ${deployment}
 ${'state' in status && status.state.kind === 'paired' && logoutCard(account)}

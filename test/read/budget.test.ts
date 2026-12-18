@@ -69,7 +69,7 @@ const inObject = <T>(body: (sql: Sql) => Promise<T>): Promise<T> => runInDurable
 
 /** The whole command, parameters and all, as the router calls it, counted by the same `Sql` the account has. */
 const measure = async (sql: Sql, command: CommandName, params: object) => {
-	const context = { sql, mode: 'read-only', scopes: new Set(['read']), session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
+	const context = { sql, modes: { mode: 'read-only' }, scopes: new Set(['read']), session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
 	const before = sql.counts.read
 	const result = (await commandNamed(command).execute(context, params)) as { items?: unknown[]; people?: unknown[]; groups?: unknown[] }
 	const returned = result.items?.length ?? (result.people && result.groups ? result.people.length + result.groups.length : 1)
@@ -182,7 +182,7 @@ describe('the inbox with incoming only, when almost every message is the owner\'
 
 	const page = (cursor?: string) => runInDurableObject(env.ACCOUNT.getByName(own), async (_instance, state) => {
 		const sql = new Sql(state.storage)
-		const context = { sql, mode: 'read-only', scopes: new Set(['read']), session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
+		const context = { sql, modes: { mode: 'read-only' }, scopes: new Set(['read']), session: undefined as unknown as Session, sync: { status: () => ({ lastSuccessAt: 1 }) } } as unknown as CommandContext
 		const result = (await commandNamed('messages.since').execute(context, { incoming: true, limit: 20, ...(cursor ? { cursor } : {}) })) as { items: { id: string }[]; nextCursor: string | null }
 		return { read: sql.counts.read, ...result }
 	})

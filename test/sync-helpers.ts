@@ -25,11 +25,16 @@ export interface Harness {
 	state: () => ReturnType<SyncStateStore['load']>
 }
 
-/** A paired account object (restarted, so it loads its stored state) with a fake WhatsApp, and the vars of its env overridden. */
-export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T>, { vars = {}, paired = true, seed, groupsAskedAt }: { vars?: Record<string, string>; paired?: boolean; seed?: (sql: Sql) => void; groupsAskedAt?: number | null } = {}): Promise<T> {
+/** A paired account object (restarted, so it loads its stored state) with a fake WhatsApp, and the vars of its env overridden. `sending` stores the owner's switch as on. */
+export async function inAccount<T>(name: string, body: (h: Harness) => Promise<T>, { vars = {}, paired = true, sending = false, seed, groupsAskedAt }: { vars?: Record<string, string>; paired?: boolean; sending?: boolean; seed?: (sql: Sql) => void; groupsAskedAt?: number | null } = {}): Promise<T> {
 	vi.useRealTimers() // seeding and the object's startup are real I/O; fake timers are on again once the object is up
 	if (paired) await seedPaired(name, undefined, undefined, groupsAskedAt)
-	if (seed) await seedAccount(name, (_store, sql) => seed(sql))
+	if (seed || sending) {
+		await seedAccount(name, (_store, sql) => {
+			if (sending) sql.run("INSERT OR REPLACE INTO service_mode (id, mode, changed_at) VALUES (1, 'read-send', 1)") // the owner's switch, as the pages leave it
+			seed?.(sql)
+		})
+	}
 	return runInDurableObject(env.ACCOUNT.getByName(name), async (_instance, state) => {
 		const account = new Account(state, { ...env, ...vars })
 		const wa = new FakeWhatsApp()

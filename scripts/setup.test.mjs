@@ -26,7 +26,7 @@ const pairOf = (api, agent) => ({ API_TOKEN: api.repeat(40), AGENT_TOKEN: agent.
 const THEIRS = pairOf('t', 'u') // what a Worker this checkout did not make holds
 const KEPT = pairOf('k', 'l') // .install/secrets.env
 const PENDING = pairOf('n', 'm') // .install/secrets.env.next
-const VARS = { SERVICE_MODE: 'read-only', SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' }
+const VARS = { SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' }
 const envText = (pair) => `API_TOKEN=${pair.API_TOKEN}\nAGENT_TOKEN=${pair.AGENT_TOKEN}\n`
 const parsePair = (text) => Object.fromEntries(text.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
 const flagOf = (args, name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
@@ -43,7 +43,7 @@ function harness({ world = {}, env = {} } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'setup-test-'))
 	mkdirSync(join(root, 'node_modules', 'wrangler'), { recursive: true })
 	writeFileSync(join(root, '.nvmrc'), '22\n')
-	writeFileSync(join(root, 'wrangler.jsonc'), `{\n  "name": "${NAME}",\n  "main": "src/gateway.ts",\n  "vars": ${JSON.stringify(VARS)},\n  "previews": { "vars": { "SERVICE_MODE": "read-send" } }\n}\n`)
+	writeFileSync(join(root, 'wrangler.jsonc'), `{\n  "name": "${NAME}",\n  "main": "src/gateway.ts",\n  "vars": ${JSON.stringify(VARS)},\n  "previews": { "vars": { "ROWS_BUDGET": "5000" } }\n}\n`)
 	const state = {
 		world: { loggedIn: true, accounts: [{ id: A, name: 'Personal' }], workers: {}, subdomains: { ...SUBDOMAINS }, ...world },
 		env: { PATH: process.env.PATH, HOME: process.env.HOME, API_TOKEN: 'decoy-from-the-environment-0000000', CLAUDECODE: '1', TERM_PROGRAM: 'zed', PAGER: 'cat', WRANGLER_LOG: 'debug', ...env },
@@ -377,7 +377,7 @@ test('a free name: installs with a new pair, verifies with the keys at the print
 	assertInvariants(h, r)
 	assert.equal(r.code, 0, r.text)
 	assert.deepEqual(r.calls.map((call) => call.args.slice(0, 2).join(' ')), ['whoami --json', 'deployments list', 'deploy --name'])
-	assert.match(r.text, /Deploying "wacli-claudeflare" to account "Personal" \(a{32}\) with SERVICE_MODE=read-only/)
+	assert.match(r.text, /Deploying "wacli-claudeflare" to account "Personal" \(a{32}\) with SYNC_INTERVAL_MINUTES=15, ROWS_BUDGET=70000/)
 	assert.match(r.text, /Your service is at https:\/\/wacli-claudeflare\.acme\.workers\.dev/)
 	assert.match(r.text, /\/v1\/version with each key/)
 	assert.match(r.text, /Its key is the one line of \.install\/agent-token/)
@@ -576,22 +576,33 @@ test('every folder and file in .install/ gets its owner-only mode back, and a li
 	assert.equal((statSync(outside).mode & 0o777).toString(8), '644') // a link is never followed to chmod its target
 })
 
-test('sends all three settings on every deploy, names a change and asks for it, and refuses a value the Worker would silently replace', async () => {
+test('sends both settings on every deploy, names a change and asks for it, and refuses a value the Worker would silently replace', async () => {
 	const h = harness()
-	assert.equal((await h.run(['--yes', '--mode', 'read-send', '--interval', '30', '--budget', '50000'])).code, 0)
-	assert.deepEqual(h.worker().vars, ['SERVICE_MODE:read-send', 'SYNC_INTERVAL_MINUTES:30', 'ROWS_BUDGET:50000'])
+	assert.equal((await h.run(['--yes', '--interval', '30', '--budget', '50000'])).code, 0)
+	assert.deepEqual(h.worker().vars, ['SYNC_INTERVAL_MINUTES:30', 'ROWS_BUDGET:50000'])
 	const refused = await h.run(['--interval', '20'], { interactive: true, human: true, answer: 'declines' })
 	assert.match(refused.text, /changes SYNC_INTERVAL_MINUTES from 30 to 20/)
 	assert.equal(refused.calls.filter(isDeploy).length, 0)
 	assert.equal((await h.run(['--interval', '20'], { interactive: true, human: true })).code, 0)
 	assert.equal(h.record().vars.SYNC_INTERVAL_MINUTES, '20')
-	assert.match((await h.run(['--yes', '--update'])).text, /Sending is allowed \(SERVICE_MODE read-send\)/)
-	for (const bad of [['--mode', 'send'], ['--interval', '0'], ['--interval', '1441'], ['--interval', '1.5'], ['--budget', '2000'], ['--budget', '100001'], ['--budget', 'x'], ['--name', 'Upper'], ['--name', '-lead'], ['--name', 'a'.repeat(64)]]) {
+	assert.match((await h.run(['--yes', '--update'])).text, /Sending starts off\. Turn it on from the Sending card/)
+	for (const bad of [['--mode', 'read-send'], ['--interval', '0'], ['--interval', '1441'], ['--interval', '1.5'], ['--budget', '2000'], ['--budget', '100001'], ['--budget', 'x'], ['--name', 'Upper'], ['--name', '-lead'], ['--name', 'a'.repeat(64)]]) {
 		const fresh = harness()
 		const r = await fresh.run(['--yes', ...bad])
 		assert.equal(r.code, 1, bad.join(' '))
 		assert.deepEqual(r.calls, [])
 	}
+})
+
+test('a record made while the mode was a deploy setting is still accepted, and its SERVICE_MODE is never sent again', async () => {
+	const h = harness()
+	assert.equal((await h.run(['--yes'])).code, 0)
+	writeFileSync(h.file('install.json'), JSON.stringify({ ...h.record(), vars: { SERVICE_MODE: 'read-send', ...h.record().vars } }))
+	const r = await h.run(['--yes', '--update'])
+	assert.equal(r.code, 0, r.text)
+	assert.equal(r.calls.filter(isDeploy).length, 1)
+	assert.deepEqual(h.worker().vars, ['SYNC_INTERVAL_MINUTES:15', 'ROWS_BUDGET:70000'])
+	assert.doesNotMatch(r.text, /SERVICE_MODE/)
 })
 
 test('without a terminal it asks for --yes and says what --yes cannot do; at a terminal it asks for the name', async () => {
@@ -674,10 +685,10 @@ test('--dry-run prints the plan and reaches nothing; --help and README list ever
 	assert.equal(r.code, 0)
 	assert.deepEqual(r.calls, [])
 	assert.equal(existsSync(h.file()), false)
-	assert.match(r.text, /wrangler deploy --name my-wa --var SERVICE_MODE:read-only --var SYNC_INTERVAL_MINUTES:15 --var ROWS_BUDGET:70000/)
+	assert.match(r.text, /wrangler deploy --name my-wa --var SYNC_INTERVAL_MINUTES:15 --var ROWS_BUDGET:70000/)
 	const help = (await h.run(['--help'])).text
 	const readme = readFileSync(join(REPO, 'README.md'), 'utf8')
-	for (const flag of ['--name', '--mode', '--interval', '--budget', '--update', '--rotate', '--adopt', '--url', '--yes', '--dry-run']) {
+	for (const flag of ['--name', '--interval', '--budget', '--update', '--rotate', '--adopt', '--url', '--yes', '--dry-run']) {
 		assert.match(help, new RegExp(`^  ${flag}\\b`, 'm'))
 		assert.match(readme, new RegExp(`^\\| \`${flag}\` \\|`, 'm'))
 	}
@@ -691,7 +702,7 @@ test('runs from another working directory, as a script, and --dry-run there touc
 	const result = spawnSync(process.execPath, [join(REPO, 'scripts', 'setup.mjs'), '--dry-run'], { cwd: elsewhere, encoding: 'utf8' })
 	assert.equal(result.status, 0, result.stderr)
 	const vars = JSON.parse(/"vars"\s*:\s*(\{[^}]*\})/.exec(readFileSync(join(REPO, 'wrangler.jsonc'), 'utf8'))[1])
-	assert.match(result.stdout, new RegExp(`SERVICE_MODE=${vars.SERVICE_MODE}, SYNC_INTERVAL_MINUTES=${vars.SYNC_INTERVAL_MINUTES}, ROWS_BUDGET=${vars.ROWS_BUDGET}`))
+	assert.match(result.stdout, new RegExp(`SYNC_INTERVAL_MINUTES=${vars.SYNC_INTERVAL_MINUTES}, ROWS_BUDGET=${vars.ROWS_BUDGET}`))
 	assert.equal(existsSync(join(elsewhere, '.install')), false)
 	assert.equal(existsSync(join(REPO, '.install')), false)
 })

@@ -114,7 +114,7 @@ for (let start = 0; start < starts; start++) {
       {
         name: 'gateway', modulesRoot: dir, modules, compatibilityDate: '2026-11-01', compatibilityFlags: ['nodejs_compat'],
         durableObjects: { ACCOUNT: { className: 'Account', scriptName: 'account', useSQLite: true } },
-        bindings: { API_TOKEN: token, SERVICE_MODE: 'read-only', SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' },
+        bindings: { API_TOKEN: token, SYNC_INTERVAL_MINUTES: '15', ROWS_BUDGET: '70000' },
         outboundService: () => new Response('no network', { status: 502 }),
       },
       { name: 'account', modules: true, script: STUB_ACCOUNT, compatibilityDate: '2026-11-01', durableObjects: { ACCOUNT: { className: 'Account', useSQLite: true } } },

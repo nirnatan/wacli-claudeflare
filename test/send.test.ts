@@ -26,9 +26,9 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-const SENDS = { SERVICE_MODE: 'read-send' }
 const ECHO = SEND_ECHO_POLLS * SEND_ECHO_POLL_MS + 100 // what a send may spend waiting for its own message to be emitted
 const caller = (keyId: number | null, scopes = SEND_KEY_SCOPES) => ({ scopes, keyId })
+const SENDING_OFF = 'sending is turned off, so this service cannot do this on WhatsApp; only the owner can turn it on, from the account page'
 const NEWSLETTER = '120363999999999999@newsletter'
 const STATUS = 'status@broadcast'
 const BOT = '13135550002@bot'
@@ -53,7 +53,7 @@ const seedWorld = (sql: Sql): World => {
 	return { keys, chats }
 }
 
-const withWorld = <T>(name: string, body: (h: Harness, world: World) => Promise<T>, vars: Record<string, string> = SENDS) => {
+const withWorld = <T>(name: string, body: (h: Harness, world: World) => Promise<T>, sending = true) => {
 	let world: World | undefined
 	return inAccount(
 		name,
@@ -61,7 +61,7 @@ const withWorld = <T>(name: string, body: (h: Harness, world: World) => Promise<
 			Object.assign(h.account, { name: DEFAULT_ACCOUNT }) // keys live in the default account's object, and the send refuses any other by its name
 			return body(h, world as World)
 		},
-		{ vars, seed: (sql) => void (world = seedWorld(sql)) },
+		{ sending, seed: (sql) => void (world = seedWorld(sql)) },
 	)
 }
 
@@ -229,11 +229,11 @@ describe('the service mode', () => {
 		withWorld(
 			'send-readonly',
 			async (h, w) => {
-				expect(await sendAs(h, w.keys.any, to(w.chats.ann))).toEqual({ ok: false, code: 'forbidden', error: expect.stringContaining('read-only mode') })
+				expect(await sendAs(h, w.keys.any, to(w.chats.ann))).toEqual({ ok: false, code: 'forbidden', error: expect.stringContaining('sending is turned off') })
 				expect(await sendAs(h, w.keys.any, {})).toMatchObject({ ok: false, code: 'forbidden' })
 				expect(h.wa.sockets).toHaveLength(0)
 			},
-			{ SERVICE_MODE: 'read-only' },
+			false,
 		))
 })
 
@@ -313,7 +313,7 @@ describe('what is sent when something fails', () => {
 			const chat = ensureChat(h.account.sql, [ANN], 1).row
 			expect(await sendAs(h, key, { chat: chatKey(chat.id), jid: ANN, text: 'hi' })).toEqual({ ok: false, code: 'conflict', error: 'the account is not paired' })
 			expect(h.account.sql.all('SELECT 1 FROM send_log')).toHaveLength(0) // a send that cannot be made uses no slot
-		}, { vars: SENDS, paired: false }))
+		}, { sending: true, paired: false }))
 
 	it('does not send when the day\'s rows are short of the reserve, and says when to retry', () =>
 		withWorld('send-budget', async (h, w) => {
@@ -422,7 +422,7 @@ describe('Baileys\' retry requests', () => {
 		withWorld('send-getmessage', async (h, w) => {
 			expect(await sendAs(h, w.keys.any, to(w.chats.ann, 'hello again'))).toMatchObject({ ok: true })
 			const id = h.wa.last.sent[0]!.messageId
-			const get = storedMessage(h.account.sql, true)
+			const get = storedMessage(h.account.sql, () => true)
 			expect(await get({ remoteJid: ANN, fromMe: true, id })).toEqual(expect.objectContaining({ conversation: 'hello again' }))
 			expect(await get({ remoteJid: ANN, fromMe: false, id })).toBeUndefined()
 			expect(await get({ remoteJid: ANN, fromMe: true, id: 'nope' })).toBeUndefined()
@@ -440,18 +440,31 @@ describe('Baileys\' retry requests', () => {
 		}))
 })
 
+describe('Baileys\' retry requests follow the owner\'s switch', () => {
+	it('answer while sending is on, stop when it is turned off, and answer again when it is turned on, on the same object', () =>
+		withWorld('send-getmessage-switch', async (h, w) => {
+			expect(await sendAs(h, w.keys.any, to(w.chats.ann, 'hello again'))).toMatchObject({ ok: true })
+			const key = { remoteJid: ANN, fromMe: true, id: h.wa.last.sent[0]!.messageId }
+			expect(await h.account.getMessage(key)).toEqual(expect.objectContaining({ conversation: 'hello again' }))
+			await h.account.execute('mode.set', { mode: 'read-only' }, PAGES_CALLER)
+			expect(await h.account.getMessage(key)).toBeUndefined()
+			await h.account.execute('mode.set', { mode: 'read-send' }, PAGES_CALLER)
+			expect(await h.account.getMessage(key)).toEqual(expect.objectContaining({ conversation: 'hello again' }))
+		}))
+})
+
 describe('Baileys\' retry requests are answered only for what this service sent', () => {
 	it('answers nothing in read-only mode, for a message not in the send log, or for one sent more than a day ago', () =>
 		withWorld('send-getmessage-gates', async (h, w) => {
 			expect(await sendAs(h, w.keys.any, to(w.chats.ann, 'hello again'))).toMatchObject({ ok: true })
 			const id = h.wa.last.sent[0]!.messageId
 			const key = { remoteJid: ANN, fromMe: true, id }
-			expect(await storedMessage(h.account.sql, true)(key)).toEqual(expect.objectContaining({ conversation: 'hello again' }))
-			expect(await storedMessage(h.account.sql, false)(key)).toBeUndefined() // read-only mode: a peer's retry request puts nothing on the wire
+			expect(await storedMessage(h.account.sql, () => true)(key)).toEqual(expect.objectContaining({ conversation: 'hello again' }))
+			expect(await storedMessage(h.account.sql, () => false)(key)).toBeUndefined() // read-only mode: a peer's retry request puts nothing on the wire
 			h.account.sql.run("UPDATE send_log SET wa_id = 'something-else'")
-			expect(await storedMessage(h.account.sql, true)(key)).toBeUndefined() // a stored message of the owner's own that this service did not send
+			expect(await storedMessage(h.account.sql, () => true)(key)).toBeUndefined() // a stored message of the owner's own that this service did not send
 			h.account.sql.run('UPDATE send_log SET wa_id = ?, at = ?', id, Date.now() - 25 * 3_600_000)
-			expect(await storedMessage(h.account.sql, true)(key)).toBeUndefined() // older than the day the log is kept
+			expect(await storedMessage(h.account.sql, () => true)(key)).toBeUndefined() // older than the day the log is kept
 		}))
 })
 
@@ -525,6 +538,31 @@ describe('a queued send is checked again when its turn comes', () => {
 			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
 		}))
 
+	it('refuses a send whose owner turned sending off while it waited, and opens nothing for it', () =>
+		withWorld('send-recheck-mode-queued', async (h, w) => {
+			const { first, second, release } = await queued(h, w, w.keys.any, w.chats.ann)
+			h.account.modes.set('read-only', Date.now()) // after the second was accepted, before its turn
+			release()
+			await settle(ECHO)
+			expect(await first).toMatchObject({ ok: true })
+			expect(await second).toEqual({ ok: false, code: 'forbidden', error: SENDING_OFF })
+			expect(h.wa.sockets).toHaveLength(1)
+			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
+		}))
+
+	it('refuses a send whose owner turned sending off while its connection opened, and puts nothing on the wire', () =>
+		withWorld('send-recheck-mode-open', async (h, w) => {
+			const { second, release } = await queued(h, w, w.keys.any, w.chats.ann)
+			release()
+			await settle(100)
+			h.account.modes.set('read-only', Date.now()) // after its turn came, before the connection opened
+			h.wa.last.open()
+			await flush()
+			await settle(ECHO)
+			expect(await second).toEqual({ ok: false, code: 'forbidden', error: SENDING_OFF })
+			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
+		}))
+
 	it('lets a send that waited less than the bound go ahead', () =>
 		withWorld('send-in-time', async (h, w) => {
 			const { second, release } = await queued(h, w, w.keys.any, w.chats.ann)
@@ -543,7 +581,7 @@ describe('only the default account sends', () => {
 		inAccount('send-elsewhere', async (h) => {
 			expect(await sendAs(h, 1, { chat: 'chat_1', jid: ANN, text: 'hi' })).toEqual({ ok: false, code: 'forbidden', error: 'sending is only from the default account, which holds the keys' })
 			expect(h.wa.sockets).toHaveLength(0)
-		}, { vars: SENDS }))
+		}, { sending: true }))
 })
 
 describe('what happens to a key\'s list as the key changes, seen through a send', () => {
