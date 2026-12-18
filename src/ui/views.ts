@@ -10,6 +10,8 @@ import type { SyncStatus } from '../wa/sync'
 import type { SyncOutcome } from '../wa/sync-state'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
+import { MAX_API_KEYS, MAX_KEY_NAME } from '../api-key'
+import type { ApiKeyStatus } from '../api-key'
 import { MISCONFIGURED_TEXT } from '../auth'
 import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../auth'
 import { html, trusted } from './html'
@@ -21,9 +23,8 @@ import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
 export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
-type ApiKeyStatus = CommandOutput<'auth.status'>['apiKey']
 type PageAuthStatus = CommandOutput<'auth.status'>['pageAuth']
-type PageStatus = AnyStatus & { sync: SyncStatus; apiKey: ApiKeyStatus; pageAuth: PageAuthStatus }
+type PageStatus = AnyStatus & { sync: SyncStatus; apiKeys: ApiKeyStatus[]; pageAuth: PageAuthStatus }
 
 /** What the sign-in section needs beyond the status: who chose Access, and the address the Access application must cover. */
 export interface PagesView {
@@ -50,6 +51,7 @@ h1{font-size:1.35rem;margin:.15rem 0 .5rem}h1.num{font-size:1.6rem;letter-spacin
 h2{font-size:1rem;margin:0}h3{font-size:1rem;margin:.25rem 0}
 p{margin:.5rem 0}
 .row{display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap}
+.key-row{border-top:1px solid var(--line);margin-top:.75rem;padding-top:.5rem}
 .pill{display:inline-flex;align-items:center;gap:.4rem;font-size:.8rem;font-weight:600;padding:.2rem .6rem;border-radius:999px;background:var(--bg);color:var(--mute)}
 .pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
 .pill.ok{background:var(--soft);color:var(--accent)}.pill.wait{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}
@@ -417,28 +419,34 @@ const confirmBox = (what: string): Markup => html`<label><input type="checkbox" 
 
 const KEY_DELAY = `within ${AUTH_CACHE_MS / 1000} seconds`
 
-const keyCard = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup =>
-	card(html`<div class="row"><h2>API key</h2>${apiKey === null ? pill('plain', 'None') : pill('ok', apiKey.send ? 'Read, sync, send' : 'Read and sync')}</div>
-<p class="muted">The key an agent uses for the API, the <code>wa</code> command and MCP. It cannot pair or unlink. It is shown once, when you generate it, and cannot be read back.</p>
-${sendAvailability(SEND_COMMAND_EXISTS, mode)}
-${apiKey === null && html`<p>No key has been generated.</p>
-<form method="post" action="${keyPath('rotate')}">
-${sendChoice}
-${primary('Generate a key')}
-</form>`}
-${apiKey !== null && html`<p>A key was generated ${whenIso(apiKey.createdAt)}. It can read and sync${apiKey.send ? ' and send' : ', and cannot send'}.</p>
-${fold('Rotate the key', html`<form method="post" action="${keyPath('rotate')}">
-${sendChoice}
-${confirmBox(`I understand the current key stops working ${KEY_DELAY}.`)}
-${primary('Rotate the key')}
+const keyItem = (key: ApiKeyStatus): Markup =>
+	html`<div class="key-row"><div class="row"><h3>${key.name}</h3>${pill('ok', key.send ? 'Read, sync, send' : 'Read and sync')}</div>
+<p class="muted">Made ${whenIso(key.createdAt)}. It can read and sync${key.send ? ' and send' : ', and cannot send'}.</p>
+${fold('Rotate', html`<form method="post" action="${keyPath('rotate')}">
+<input type="hidden" name="id" value="${String(key.id)}">
+${confirmBox(`I understand this key stops working ${KEY_DELAY}, and whatever uses it needs the new one.`)}
+${primary('Rotate this key')}
 </form>`)}
-${fold('Revoke the key', html`<form method="post" action="${keyPath('revoke')}">
-${confirmBox('I understand the current key stops working for good.')}
-${danger('Revoke the key')}
-</form>`)}`}`)
+${fold('Revoke', html`<form method="post" action="${keyPath('revoke')}">
+<input type="hidden" name="id" value="${String(key.id)}">
+${confirmBox('I understand this key stops working for good.')}
+${danger('Revoke this key')}
+</form>`)}</div>`
 
-const otherAccountNotes = card(html`<h2>API key and sign-in</h2>
-<p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
+const keyCard = (apiKeys: readonly ApiKeyStatus[], mode: ServiceModeSetting): Markup =>
+	card(html`<div class="row"><h2>API keys</h2>${pill('plain', apiKeys.length === 0 ? 'None' : `${apiKeys.length} of ${MAX_API_KEYS}`)}</div>
+<p class="muted">The keys an agent uses for the API, the <code>wa</code> command and MCP. Give each agent its own, so one can be rotated or revoked alone. A key cannot pair or unlink. It is shown once, when you make or rotate it, and cannot be read back.</p>
+${sendAvailability(SEND_COMMAND_EXISTS, mode)}
+${apiKeys.length === 0 && html`<p>No key has been made.</p>`}
+${apiKeys.map(keyItem)}
+${apiKeys.length < MAX_API_KEYS ? fold('New key', html`<form method="post" action="${keyPath('create')}">
+<label>Name<input type="text" name="name" maxlength="${String(MAX_KEY_NAME)}" autocomplete="off" placeholder="the agent this key is for" required></label>
+${sendChoice}
+${primary('Make a key')}
+</form>`) : html`<p class="muted">There are ${MAX_API_KEYS} keys, the most there can be. Revoke one to make another.</p>`}`)
+
+const otherAccountNotes = card(html`<h2>API keys and sign-in</h2>
+<p class="muted">The API keys belong to the deployment, not to this account. Make, rotate or revoke them on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`)
 
 const passwordForm = ({ password }: PageAuthStatus): Markup => html`<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : html`You changed the password ${whenIso(password.changedAt)}.`}</p>
@@ -483,7 +491,7 @@ ${via === 'access' ? accessOn(status, view) : html`${passwordForm(status)}${acce
 
 export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
 	const hero = accountHero(account, status, retry)
-	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(status.apiKey, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
+	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
 	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${modeNote(mode)}${authNote(auth)}</div>`)}
 ${hero.after}
 ${deployment}
@@ -492,13 +500,13 @@ ${switchForm(account)}`
 	return page({ title: `${account}: ${hero.title}`, body, refresh: hero.refresh, brand: account, cards: true }, via)
 }
 
-export const newKeyPage = (key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>
+export const newKeyPage = (what: 'created' | 'rotated', name: string, key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>
 	page(
 		{
 			title: 'Your API key',
-			body: html`<p><strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to generate a new one.</p>
+			body: html`<p>This is the key <strong>${name}</strong>, ${what === 'created' ? 'just made' : 'rotated'}. <strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to rotate the key.</p>
 <p class="key">${key}</p>
-<p>${send ? 'This key can read, sync and send.' : 'This key can read and sync. It cannot send.'} Any earlier key stops working ${KEY_DELAY}.</p>
+<p>${send ? 'This key can read, sync and send.' : 'This key can read and sync. It cannot send.'}${what === 'rotated' && html` Its earlier secret stops working ${KEY_DELAY}.`} Your other keys are not changed.</p>
 ${auth.mode === 'misconfigured' && html`<p class="error">${misconfiguredText(auth.problem)} This key will not work until that is fixed.</p>`}
 <h2>Use it</h2>
 <p>With the <code>wa</code> command (download it from <code>${origin}/wa.mjs</code>), put the key in a file only you can read, then:</p>
