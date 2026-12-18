@@ -5,7 +5,7 @@ import type { Signer } from './access-helpers'
 import { api, captureLogs, withEnv } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
 
-const ISSUER = 'https://pages.cloudflareaccess.com'
+const ISSUER = 'https://pages.cloudflareaccess.com' // the key cache lives for the module and is keyed by issuer, so each file names a team of its own
 const AUD = 'd'.repeat(64)
 const ACCESS = withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: AUD })
 const LOGOUT = '/cdn-cgi/access/logout'

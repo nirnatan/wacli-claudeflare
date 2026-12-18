@@ -166,12 +166,12 @@ describe('generating, rotating and revoking on the pages', () => {
 	})
 
 	it('works through Cloudflare Access too', async () => {
-		const issuer = 'https://pages.cloudflareaccess.com'
+		const issuer = 'https://apikey.cloudflareaccess.com'
 		const aud = 'd'.repeat(64)
 		const signer: Signer = await makeSigner('k1')
 		stubCerts(issuer, () => jwks(signer))
 		const headers = { 'Cf-Access-Jwt-Assertion': await sign({ alg: 'RS256', kid: 'k1' }, claims(issuer, aud, Date.now()), signer.privateKey) }
-		const access = withEnv({ ACCESS_TEAM_DOMAIN: 'pages', ACCESS_AUD: aud })
+		const access = withEnv({ ACCESS_TEAM_DOMAIN: 'apikey', ACCESS_AUD: aud })
 		const res = await ui('/ui/key/rotate', { method: 'POST', form: {}, headers }, access)
 		expect(res.status).toBe(200)
 		const key = KEY_IN_PAGE.exec(await res.text())?.[0] as string
