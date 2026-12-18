@@ -347,7 +347,7 @@ describe('who reads the secrets', () => {
 		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in with the page password (at first the secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
 		'../src/llms.ts: - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account\'s page, and save what it shows once to a file only the owner can read (\\`~/wa-agent-token\\`). Or with the Worker secret \\`AGENT_TOKEN\\` (32 characters or more, not the page password), as below.',
 		'../src/llms.ts: - Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \\`AGENT_TOKEN\\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.',
-		'../src/llms.ts: npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
+		'../src/llms.ts: pnpm exec wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
 		'../src/llms.ts: Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \\`Authorization: Bearer <AGENT_TOKEN>\\`. The tools are the commands above with underscores (\\`chats_list\\`).',
 		'../src/ui/views.ts: ? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent\'s key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`',
 		'../src/ui/views.ts: : html`<p class="muted">An agent\'s key (AGENT_TOKEN) can read and sync. Pairing, cancelling and logging out are done on these pages only.</p>`',

@@ -11,7 +11,7 @@ import { buildSpec, CLI_SCOPES } from './spec'
 const SPEC_FILE = resolve(import.meta.dirname, '../../cli/spec.json')
 
 describe('the CLI spec', () => {
-	it('is what the registry makes now; `npm run gen:cli` rewrites it', () => {
+	it('is what the registry makes now; `pnpm run gen:cli` rewrites it', () => {
 		const text = `${JSON.stringify(buildSpec(), null, '\t')}\n`
 		if (process.env.CLI_SPEC_WRITE === '1') writeFileSync(SPEC_FILE, text)
 		expect(readFileSync(SPEC_FILE, 'utf8')).toBe(text)

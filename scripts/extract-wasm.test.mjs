@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -19,12 +19,19 @@ const bridgeSource = (blobs) =>
     'export { initSync }',
   ].join('\n')
 
-function project(source) {
+function project(source, layout = 'pnpm') {
   const root = mkdtempSync(join(tmpdir(), 'extract-wasm-'))
   mkdirSync(join(root, 'scripts'))
   cpSync(script, join(root, 'scripts/extract-wasm.mjs'))
-  mkdirSync(join(root, 'node_modules/whatsapp-rust-bridge/dist'), { recursive: true })
-  writeFileSync(join(root, 'node_modules/whatsapp-rust-bridge/dist/index.js'), source)
+  const modules = layout === 'pnpm' ? join(root, 'node_modules/.pnpm/baileys@7/node_modules') : join(root, 'node_modules') // pnpm puts the bridge beside Baileys, not at the top
+  const pkg = (name, fields) => {
+    mkdirSync(join(modules, name, 'dist'), { recursive: true })
+    writeFileSync(join(modules, name, 'package.json'), JSON.stringify({ name, type: 'module', ...fields }))
+  }
+  pkg('baileys', { dependencies: { 'whatsapp-rust-bridge': '0.5.4' } })
+  pkg('whatsapp-rust-bridge', { exports: { '.': { import: './dist/index.js' } } })
+  writeFileSync(join(modules, 'whatsapp-rust-bridge/dist/index.js'), source)
+  if (layout === 'pnpm') symlinkSync(join(modules, 'baileys'), join(root, 'node_modules/baileys'))
   const run = () => spawnSync(process.execPath, [join(root, 'scripts/extract-wasm.mjs')], { encoding: 'utf8' })
   return { root, run }
 }
@@ -37,6 +44,12 @@ test('writes the SIMD module and a loader that imports it statically', () => {
   assert.match(loader, /^import wasmSimd from '\.\/bridge-simd\.wasm'/)
   assert.match(loader, /initSync\(\{ module: wasmSimd \}\)/)
   assert.ok(!loader.includes(simd.toString('base64')), 'the base64 blob must not stay in the loader')
+})
+
+test('finds the bridge in a flat node_modules too', () => {
+  const { root, run } = project(bridgeSource([simd, fallback]), 'flat')
+  assert.equal(run().status, 0)
+  assert.deepEqual(readFileSync(join(root, 'src/gen/bridge-simd.wasm')), simd)
 })
 
 test('a second run leaves the generated files untouched', () => {

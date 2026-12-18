@@ -12,7 +12,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 ## What you need
 
 - A Cloudflare account on the Free plan, and a `workers.dev` subdomain registered on it (Cloudflare dashboard, Workers & Pages, "Your subdomain").
-- Node 22 or later, and `git`.
+- Node 22 or later, pnpm 11 (`npm install --global pnpm@11`, or `corepack enable`), and `git`.
 - A phone with WhatsApp.
 - A terminal, or an AI agent you trust with your Cloudflare login. An agent runs the setup with `--yes`, which installs on a free name or deploys to the Worker this checkout owns, and prints the account and the Worker name before it deploys. Adopting a Worker, rotating the secrets of an adopted one, and replacing changes someone made to your Worker outside this checkout take you typing the Worker's name in your own terminal. Typing the name is a confirmation, not proof that a person typed it: an agent can drive a terminal. So the setup refuses those steps under `--yes`, without a terminal, and wherever CI or one of wrangler's own signs of an AI agent is set (`CLAUDECODE`, `CODEX_THREAD_ID` and the others wrangler checks). An agent it does not recognise is not stopped by this. The setup hides from wrangler that an agent runs it, because wrangler otherwise registers a `workers.dev` subdomain on its own, named after the folder; without a subdomain the deploy stops and says where to register one.
 
@@ -23,14 +23,14 @@ macOS and Linux are the tested systems. Windows is untested.
 ```
 git clone <this repository> wacli-claudeflare
 cd wacli-claudeflare
-npm ci
-npx wrangler login
-npm run setup
+pnpm install --frozen-lockfile
+pnpm exec wrangler login
+pnpm run setup
 ```
 
-`npm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it: first `/ui`, `/llms.txt` and `/wa.mjs`, then both keys, sent only to the address the deploy printed. It ends by printing your address. After a failure it prints a `Next:` line with the command to run. Usually that is the same command again: it sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy.
+`pnpm run setup` checks your login, asks for a Worker name (it refuses one already in use on your account), makes two secrets, deploys, waits for the Worker to answer and checks it: first `/ui`, `/llms.txt` and `/wa.mjs`, then both keys, sent only to the address the deploy printed. It ends by printing your address. After a failure it prints a `Next:` line with the command to run. Usually that is the same command again: it sends the same secrets again and checks again, whether or not Cloudflare took the failed deploy.
 
-Options go after `--`, for example `npm run setup -- --name my-whatsapp --interval 30`:
+Options go right after the script name, with no `--` (pnpm would pass it on), for example `pnpm run setup --name my-whatsapp --interval 30`:
 
 | Option | Meaning |
 |---|---|
@@ -59,7 +59,7 @@ The agent needs its key. The key is the one line of `.install/agent-token`. Give
 
 You can also make the key on the pages. Sign in, open the default account's page and press "Generate a key" under "API key". It is shown once, so copy it then. The same section rotates the key (the old one stops working within 30 seconds) and revokes it. Leave "This key may send messages" unticked: nothing sends yet, and an agent that can send can be told to by a message it reads. `AGENT_TOKEN` still works beside it.
 
-A generated key is kept apart from the Worker's secrets. Rotating them with `npm run setup -- --rotate` does not end it, and unlinking WhatsApp does not delete it. Revoke it on the pages.
+A generated key is kept apart from the Worker's secrets. Rotating them with `pnpm run setup --rotate` does not end it, and unlinking WhatsApp does not delete it. Revoke it on the pages.
 
 For an MCP client, the endpoint is `https://<name>.<your-subdomain>.workers.dev/v1/accounts/default/mcp`, with the header `Authorization: Bearer <the agent key>`, set in the client's settings and not typed on a command line.
 
@@ -67,7 +67,7 @@ For an MCP client, the endpoint is `https://<name>.<your-subdomain>.workers.dev/
 
 The setup makes a random page password, `API_TOKEN` in `.install/secrets.env`, and that is how you first sign in. Sign in, open the default account's page and use "Page password": give the current password and a new one of at least 12 characters, twice. Saving signs this browser in again and ends every other session within 30 seconds.
 
-After the first change, `API_TOKEN` no longer signs in to the pages. It still guards the handshake diagnostic, and it is the agent's key while `AGENT_TOKEN` is unset. Write the new password down. If you lose it, replace the page password secret: `npm run setup -- --rotate` (or `npx wrangler secret put API_TOKEN`) resets the pages to sign in with the new `API_TOKEN`, and ignores a password or Cloudflare setting saved on the pages. Nothing is deleted, and the next save overwrites it. This does not touch the agent's key.
+After the first change, `API_TOKEN` no longer signs in to the pages. It still guards the handshake diagnostic, and it is the agent's key while `AGENT_TOKEN` is unset. Write the new password down. If you lose it, replace the page password secret: `pnpm run setup --rotate` (or `pnpm exec wrangler secret put API_TOKEN`) resets the pages to sign in with the new `API_TOKEN`, and ignores a password or Cloudflare setting saved on the pages. Nothing is deleted, and the next save overwrites it. This does not touch the agent's key.
 
 Wrong guesses are slowed: five attempts are free, then each waits twice as long as the last, up to 30 seconds. A stranger who retries the moment each wait ends can keep password sign-in refused for as long as they keep at it. Signing in through Cloudflare (below) gets round that.
 
@@ -89,13 +89,13 @@ Cloudflare Zero Trust has a free plan, and it asks for payment details when you 
 
 1. In the Cloudflare dashboard, open Zero Trust and create a self-hosted Access application. Give it the one path `<name>.<your-subdomain>.workers.dev/ui`, and a policy that allows only you. Leave every other path outside it: `/v1/...` (the API and MCP), `/wa.mjs` and `/llms.txt` take the agent's key, not an Access login.
 2. Copy two values: your team domain (`<team>.cloudflareaccess.com`) and the application's AUD tag (on the application's overview page).
-3. Set them as secrets, one at a time, so neither is typed on a command line: `npx wrangler secret put ACCESS_TEAM_DOMAIN`, then `npx wrangler secret put ACCESS_AUD`. If wrangler refuses because the newest version is not the deployed one, read "Auth" in `AGENTS.md` first.
+3. Set them as secrets, one at a time, so neither is typed on a command line: `pnpm exec wrangler secret put ACCESS_TEAM_DOMAIN`, then `pnpm exec wrangler secret put ACCESS_AUD`. If wrangler refuses because the newest version is not the deployed one, read "Auth" in `AGENTS.md` first.
 4. Recommended: set `ACCESS_EMAILS` the same way, to a comma-separated list of the emails that may sign in (`you@example.com,partner@example.com`). Whoever is signed in can pair and unlink your WhatsApp, and without this list every email your Access policy lets through is accepted, so a loosened policy is enough to hand over the account. Emails are compared without regard to case. A list with an entry that has no `@`, or a list set without the two Access settings, closes the pages.
 5. Check: `GET /v1/version` with a bearer reads `pages: { mode: "access" }`. A value that is malformed, or only one of the two set, reads `misconfigured` and the pages stay closed.
 
 Things to know:
 
-- `npm run setup` does not set Access. After you turn it on, `--update` and `--rotate` still deploy, then report that `/ui` did not answer 200 (it now answers 403 without a token).
+- `pnpm run setup` does not set Access. After you turn it on, `--update` and `--rotate` still deploy, then report that `/ui` did not answer 200 (it now answers 403 without a token).
 - The settings belong to the deploy that holds them. A Preview deployment keeps the password sign-in unless you set the same settings for it too.
 - If sign-in fails, remove the settings to return to the password.
 
@@ -117,8 +117,8 @@ Nothing here needs a payment method.
 
 ```
 git pull
-npm ci
-npm run setup -- --update
+pnpm install --frozen-lockfile
+pnpm run setup --update
 ```
 
 `--update` deploys the new code and keeps your secrets and your data.
@@ -128,10 +128,10 @@ npm run setup -- --update
 If you installed from another clone, or lost `.install/`, this checkout does not own your Worker, and the setup refuses to deploy to it, with every flag. To make it this checkout's, run, in your own terminal:
 
 ```
-npm run setup -- --adopt --name <name>
+pnpm run setup --adopt --name <name>
 ```
 
-It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. It is refused under `--yes`, without a terminal, and where CI or an agent's variable is set: run it yourself, outside the agent. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `npm run setup -- --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
+It asks you to type the name, records the Worker in `.install/install.json`, and deploys nothing. It is refused under `--yes`, without a terminal, and where CI or an agent's variable is set: run it yourself, outside the agent. Cloudflare is only read. Afterwards `--update` deploys this checkout's code and sends no secret: the Worker keeps its own, and this checkout does not hold them, so the checks after a deploy skip the keys and say so. To hold a pair here, run `pnpm run setup --rotate` in your own terminal: it replaces both secrets on the Worker. A secrets file left in `.install/` without a record is moved aside to a `.unused-...` name, never sent and never deleted.
 
 ## What the setup never does
 
@@ -149,14 +149,14 @@ What remains: if a Worker this checkout installed is deleted and someone on your
 ## Remove
 
 1. Open `/ui` and unlink the phone. If that fails, remove the device in WhatsApp on your phone (Settings, Linked devices).
-2. `npx wrangler delete --name <name>`. This deletes the Worker. Treat its database as gone with it (every stored chat, message and the WhatsApp session) and do not count on getting it back. Whether Cloudflare erases the stored data at once has not been checked.
+2. `pnpm exec wrangler delete --name <name>`. This deletes the Worker. Treat its database as gone with it (every stored chat, message and the WhatsApp session) and do not count on getting it back. Whether Cloudflare erases the stored data at once has not been checked.
 3. `rm -rf .install`.
 
 ## Secrets
 
 - `.install/secrets.env` holds `API_TOKEN` (the page password) and `AGENT_TOKEN` (the agent's key). `.install/agent-token` holds the agent key alone. The folder is mode 700 and the files 600. Nothing else holds them but Cloudflare.
 - The setup never prints a secret and never passes one on a command line.
-- To replace both: `npm run setup -- --rotate`. It signs you out of `/ui`, resets a page password or Cloudflare sign-in you set on the pages, and the old agent key stops working. Give the agent the new one.
+- To replace both: `pnpm run setup --rotate`. It signs you out of `/ui`, resets a page password or Cloudflare sign-in you set on the pages, and the old agent key stops working. Give the agent the new one.
 - Give an agent only `.install/agent-token`, or its content through the agent's secret setting. `.install/secrets.env` holds the page password and is yours alone.
 - Anyone who holds `API_TOKEN` can pair and unlink the account (until you turn on Cloudflare Access, which closes the password sign-in; the secret still guards the handshake diagnostic and the pre-split agent key). Anyone who holds `AGENT_TOKEN` can read every stored message.
 

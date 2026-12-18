@@ -33,13 +33,13 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 
 ## 2. Get your key (the owner does this once)
 
-- Ask the owner whether they installed with \`npm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds the page password.
+- Ask the owner whether they installed with \`pnpm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds the page password.
 - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account's page, and save what it shows once to a file only the owner can read (\`~/wa-agent-token\`). Or with the Worker secret \`AGENT_TOKEN\` (32 characters or more, not the page password), as below.
 - Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \`AGENT_TOKEN\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
-- Set the secret from the deployment's folder. The value goes to a file and to Cloudflare, never the chat or the shell history:
+- Set the secret from the deployment's folder. The value goes to a file and to Cloudflare, never the chat or shell history:
 \`\`\`
 openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token
-npx wrangler secret put AGENT_TOKEN < ~/wa-agent-token
+pnpm exec wrangler secret put AGENT_TOKEN < ~/wa-agent-token
 \`\`\`
 - If \`wrangler secret put\` is refused because the latest version is not deployed, stop and tell the owner. Never take wrangler's offer to deploy the latest version first, and never use \`wrangler versions secret put\`: both start from the newest uploaded version, which may be code that was never released.
 - Never print the token, put it in a command line, or paste it into a message.

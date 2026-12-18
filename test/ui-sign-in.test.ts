@@ -422,7 +422,7 @@ describe('the sign-in section of the account page', () => {
 		const text = await res.text()
 		expect(text).toContain('the password the installer made')
 		expect(text).toContain('<code>example.test/ui</code>')
-		expect(text).toContain('replace the API token secret (<code>npm run setup -- --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent')
+		expect(text).toContain('replace the API token secret (<code>pnpm run setup --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent')
 		expect(text).not.toContain('only by setting ACCESS_TEAM_DOMAIN')
 	})
 

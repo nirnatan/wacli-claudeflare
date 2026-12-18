@@ -1,0 +1,8 @@
+allowBuilds:
+  baileys: false # preinstall only checks the Node version
+  esbuild: true
+  protobufjs: false # postinstall only warns about dependents' version ranges
+  workerd: true
+minimumReleaseAge: 4320 # 3 days, in minutes
+overrides:
+  workerd: 1.20261123.1

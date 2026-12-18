@@ -49,7 +49,7 @@ test('the bytes do not depend on the working directory or on where the sources l
   for (const [cwd, dir] of [['/', CLI], [tmpdir(), CLI], ['/', copy], [copy, copy]]) assert.equal(await built(cwd, dir), code, `from ${cwd}, sources in ${dir}`)
   assert.equal(code.includes(tmpdir()), false)
   assert.equal(code.includes(CLI), false)
-  assert.match(await output(process.execPath, [SCRIPT], { cwd: '/' }), /unchanged$/m, 'the script, run from elsewhere, writes what npm run gen wrote')
+  assert.match(await output(process.execPath, [SCRIPT], { cwd: '/' }), /unchanged$/m, 'the script, run from elsewhere, writes what pnpm run gen wrote')
 })
 
 test('the id is a hash of the bytes the id is stamped into, so the same id means the same bytes', async () => {
@@ -92,7 +92,7 @@ test('runs on its own, away from the checkout, and prints the help the source pr
 
 test('the generated file the Worker serves is the fresh build', async () => {
   const path = new URL('../src/gen/wa.mjs', import.meta.url).pathname
-  assert.ok(existsSync(path), 'run npm run gen')
+  assert.ok(existsSync(path), 'run pnpm run gen')
   assert.equal(readFileSync(path, 'utf8'), (await buildCli()).code)
 })
 

@@ -310,7 +310,7 @@ const passwordSection = ({ password }: PageAuthStatus): Markup => html`<h2>Page 
 <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
 <label>New password<input type="password" name="next" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
 <label>New password again<input type="password" name="again" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
-<p class="muted">At least ${MIN_PASSWORD_LENGTH} characters. Saving signs this browser in again and ends every other session ${KEY_DELAY}. Write it down: after the first change the API token secret no longer signs in to these pages. It still works for the handshake check, and it is the agent's key while no agent token is set. If you lose the password, replace the API token secret (<code>npm run setup -- --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent's key.</p>
+<p class="muted">At least ${MIN_PASSWORD_LENGTH} characters. Saving signs this browser in again and ends every other session ${KEY_DELAY}. Write it down: after the first change the API token secret no longer signs in to these pages. It still works for the handshake check, and it is the agent's key while no agent token is set. If you lose the password, replace the API token secret (<code>pnpm run setup --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent's key.</p>
 <button>Change password</button>
 </form>`
 
@@ -325,7 +325,7 @@ const accessForm = ({ host }: PagesView): Markup => html`<h2>Sign in with Cloudf
 <label>Team domain<input type="text" name="team" autocomplete="off" placeholder="your-team.cloudflareaccess.com" required></label>
 <label>Application audience tag<input type="text" name="audience" autocomplete="off" required></label>
 <label>Allowed emails, separated by commas (optional)<input type="text" name="emails" autocomplete="off"></label>
-<p class="muted">This saves only when this request already carries a valid Access token for these settings, so a wrong value is not saved. The password then stops signing in until you turn Cloudflare sign-in off. If the Access application is later deleted or recreated, replace the API token secret (<code>npm run setup -- --rotate</code>) to return the pages to the password.</p>
+<p class="muted">This saves only when this request already carries a valid Access token for these settings, so a wrong value is not saved. The password then stops signing in until you turn Cloudflare sign-in off. If the Access application is later deleted or recreated, replace the API token secret (<code>pnpm run setup --rotate</code>) to return the pages to the password.</p>
 <button>Turn on Cloudflare sign-in</button>
 </form>`
 

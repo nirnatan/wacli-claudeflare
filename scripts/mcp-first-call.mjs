@@ -1,5 +1,5 @@
 // Times the gateway's first MCP requests in a fresh workerd isolate against its later ones, over many fresh starts, from a built bundle:
-//   npx wrangler deploy --dry-run --outdir <dir>
+//   pnpm exec wrangler deploy --dry-run --outdir <dir>
 //   node scripts/mcp-first-call.mjs <dir> [starts] [legacy|modern] [--rest-first] [--profile]
 // Each start is a new Miniflare (a new workerd process). The account is a stub in a worker of its own, as the object has its own isolate on the edge,
 // so the client's wall time is the gateway's plus a constant dispatch cost (about 0.6 to 0.9 ms here). Local workerd reports no CPU time, so read ratios
