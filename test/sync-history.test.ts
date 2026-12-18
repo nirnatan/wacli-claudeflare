@@ -12,7 +12,7 @@ import { SETTLE_MS } from '../src/wa/connection'
 import { CONNECT_WAIT_MS } from '../src/wa/session'
 import { SYNC_TIMING } from '../src/wa/sync-run'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 import { ANN, archive, BOB, chat, GROUP, markedRead, markedUnread, message, ME, mute, MUTE_UNTIL, pin, PIN_AT, run as store, T0, unarchive, upsert } from './fixtures/events'
 import { ANSWERED, captureLogs, flush, JID } from './helpers'
 import { fail, hang } from './fake-whatsapp'
@@ -815,7 +815,7 @@ describe('the session tells when a pairing completes', () => {
 				h.wa.last.offerQr('QR-1')
 				await started
 				h.wa.last.accept(JID)
-				const loggedOut = h.account.execute('auth.logout', { force: true }, ALL_SCOPES)
+				const loggedOut = h.account.execute('auth.logout', { force: true }, PAGES_CALLER)
 				await settle(CONNECT_WAIT_MS + 1_000) // the unlink finds no open connection and, forced, gives up
 				await loggedOut
 				expect(linked).not.toHaveBeenCalled()

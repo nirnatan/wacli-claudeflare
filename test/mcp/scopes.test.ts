@@ -12,8 +12,8 @@ const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
 /** A deploy whose account only records what it is asked and with which scopes. */
 const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value: {} }), grants: unknown[] = []) => {
 	const handed: { name: string; scopes: unknown }[] = []
-	const execute = async (name: string, _params: unknown, scopes: unknown) => {
-		handed.push({ name, scopes })
+	const execute = async (name: string, _params: unknown, caller: { scopes: unknown }) => {
+		handed.push({ name, scopes: caller.scopes })
 		return answer()
 	}
 	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, deploymentAuth: async () => ({ keys: grants, pages: { secret: null, access: null } }) }) } as unknown as Env['ACCOUNT'] } }
@@ -28,10 +28,12 @@ describe('the scopes the MCP endpoint hands the account', () => {
 		['split', 'the agent token', AGENT_TEST_TOKEN],
 	] as const)('is exactly read and sync for every tool, in a %s deploy, with %s', async (mode, _bearer, token) => {
 		const { handed, deploy } = recording(DEPLOYS[mode])
-		for (const tool of allTools()) expect((await callTool(tool.definition.name, {}, { token, env: deploy })).isError, tool.definition.name).toBe(false)
-		expect(handed).toHaveLength(allTools().length)
+		const tools = allTools().filter((tool) => tool.scope !== 'send') // the send tool is not listed to this bearer, and a call to it is no such tool
+		for (const tool of tools) expect((await callTool(tool.definition.name, {}, { token, env: deploy })).isError, tool.definition.name).toBe(false)
+		expect((await callTool('messages_send', {}, { token, env: deploy })).reply.json.error.code).toBe(-32602) // there is no such tool, for a caller that cannot send
+		expect(handed).toHaveLength(tools.length)
 		for (const { scopes } of handed) expect(scopes).toEqual(['read', 'sync']) // literal, so widening AGENT_SCOPES fails here too
-		expect(handed.map(({ name }) => name)).toEqual(allTools().map((tool) => tool.command)) // and each tool is its own command
+		expect(handed.map(({ name }) => name)).toEqual(tools.map((tool) => tool.command)) // and each tool is its own command
 	})
 
 	it.each([
@@ -42,12 +44,13 @@ describe('the scopes the MCP endpoint hands the account', () => {
 	] as const)('in a %s deploy, a generated key with send %s hands the account exactly %j, and the same tools', async (mode, maySend, scopes) => {
 		forgetDeploymentAuth()
 		const key = newApiKey()
-		const { handed, deploy } = recording(DEPLOYS[mode], undefined, [{ hash: await sha256Hex(key), send: maySend }])
-		for (const tool of allTools()) expect((await callTool(tool.definition.name, {}, { token: key, env: deploy })).isError, tool.definition.name).toBe(false)
-		expect(handed).toHaveLength(allTools().length)
+		const { handed, deploy } = recording(DEPLOYS[mode], undefined, [{ id: 3, hash: await sha256Hex(key), send: maySend ? 'listed' : 'none' }])
+		const tools = allTools().filter((tool) => maySend || tool.scope !== 'send') // the send tool is listed to a key that sends, and to no other
+		for (const tool of tools) expect((await callTool(tool.definition.name, {}, { token: key, env: deploy })).isError, tool.definition.name).toBe(false)
+		expect(handed).toHaveLength(tools.length)
 		for (const { scopes: given } of handed) expect(given).toEqual(scopes) // literal lists
 		const listed = await send('tools/list', {}, { token: key, env: deploy })
-		expect(listed.json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(allTools().map((tool) => tool.definition.name)) // no send tool exists, so the list is the same
+		expect(listed.json.result.tools.map((tool: { name: string }) => tool.name)).toEqual(tools.map((tool) => tool.definition.name))
 	})
 
 	it('hands the account nothing for a call that carries no valid bearer, and for a call that is not a tool call', async () => {
@@ -73,7 +76,7 @@ describe('the scopes the MCP endpoint hands the account', () => {
 				}),
 				deploy,
 				'default',
-				['read'], // no bearer carries this today, so only a direct call shows that the lookup is the caller's tools and not every tool
+				{ scopes: ['read'], keyId: null }, // no bearer carries this today, so only a direct call shows that the lookup is the caller's tools and not every tool
 			)
 			const text = await response.text()
 			return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text)

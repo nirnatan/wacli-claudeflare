@@ -65,6 +65,7 @@ export const ROUTES: readonly Route[] = [
 	route({ method: 'GET', path: '/chats/:chat/messages', command: 'messages.list', params: { since: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'POST', path: '/messages/search', command: 'messages.search', params: { query: 'body', chat: 'body', cursor: 'body', limit: 'body' } }),
 	route({ method: 'GET', path: '/messages', command: 'messages.since', params: { since: 'query', after: 'query', incoming: 'query', cursor: 'query', limit: 'query' } }),
+	route({ method: 'POST', path: '/messages', command: 'messages.send', params: { chat: 'body', jid: 'body', text: 'body' } }), // the text and the JID are in the body, never in the URL
 	route({ method: 'GET', path: '/messages/:message', command: 'messages.get', params: {} }),
 	route({ method: 'GET', path: '/messages/:message/media', command: 'media.get', params: {} }),
 	route({ method: 'GET', path: '/contacts', command: 'contacts.list', params: { cursor: 'query', limit: 'query' } }),

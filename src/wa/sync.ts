@@ -179,6 +179,7 @@ export class SyncRunner implements SyncPort {
 	readonly #meter: BudgetMeter
 	#state: SyncState // what `sync_state` holds, or would hold if a write failed: the schedule runs on this, never on a stale row
 	#active: Active | undefined
+	#sending: Promise<void> | undefined // the job `exclusive` is running: no run starts meanwhile, and a caller that asks for one waits for it
 	#commandOkAt: number | undefined // when the last run a command started ended `ok`, until any run ends otherwise; in memory only, so a restarted object runs the next command
 	#overdueFrom: number | null = null // the `next_sync_at` that `alarmAt` moved forward because it had passed: a run is late from it, not from the moved time
 	#looking = false
@@ -225,7 +226,28 @@ export class SyncRunner implements SyncPort {
 		if (this.#active) void this.#done(this.#active, endedBy(report))
 	}
 
+	/**
+	 * Runs `job` alone: after the run in flight has ended and before the next starts, so a send has the connection to itself and no run ends the
+	 * socket under it. A run asked for meanwhile (an alarm, a command) starts when the job is done. The jobs go one at a time.
+	 */
+	async exclusive<T>(job: () => Promise<T>): Promise<T> {
+		for (;;) {
+			if (this.#sending) await this.#sending
+			else if (this.#active) await this.#active.result.promise
+			else break // no await between this check and the claim below
+		}
+		const done = Promise.withResolvers<void>()
+		this.#sending = done.promise
+		try {
+			return await job()
+		} finally {
+			this.#sending = undefined
+			done.resolve()
+		}
+	}
+
 	run(trigger: SyncTrigger): Promise<SyncReport> {
+		if (this.#sending) return this.#sending.then(() => this.run(trigger))
 		const running = this.#active
 		if (running) return running.result.promise.then((report) => (report.ok ? { ok: true, result: { ...report.result, joined: true } } : report))
 		const { kind } = this.#deps.session.state

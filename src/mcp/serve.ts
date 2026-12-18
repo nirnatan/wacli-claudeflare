@@ -5,7 +5,7 @@ import type { CommandName, CommandResult } from '../commands/registry'
 import { runCommand } from '../commands/run'
 import { log, unexpectedLine } from '../log'
 import { AGENT_SCOPES } from '../scopes'
-import type { Scope } from '../scopes'
+import type { Caller, Scope } from '../scopes'
 import { describeError } from '../wa/errors'
 import type { MediaInline } from '../media/answer'
 import { SERVER_INSTRUCTIONS } from './instructions'
@@ -198,11 +198,12 @@ async function answer(served: Served, run: Run, scopes: readonly Scope[]): Promi
 /** What the SDK answers every request that is not a POST: there is no stream to open and no session to end. */
 const methodNotAllowed = (): Response => Response.json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { status: 405, headers: { Allow: 'POST' } })
 
-/** One MCP request for one account, from a caller whose bearer carries `scopes`. The gateway has checked the bearer and the account name. */
-export async function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[], sdk: Sdk = viaSdk): Promise<Response> {
+/** One MCP request for one account, from `caller`. The gateway has checked the bearer and the account name. */
+export async function serveMcp(request: Request, env: Env, account: string, caller: Caller, sdk: Sdk = viaSdk): Promise<Response> {
+	const { scopes } = caller
 	const refused = originValidationResponse(request, [new URL(request.url).hostname]) // a request from a web page, in the browser of whoever holds the token, is not a client
 	if (refused) return refused
-	const run: Run = (command, params, viaMcp) => runCommand(env, account, command, params, scopes, viaMcp)
+	const run: Run = (command, params, viaMcp) => runCommand(env, account, command, params, viaMcp ? { ...caller, viaMcp: true } : caller)
 	if (request.method !== 'POST') return methodNotAllowed()
 	if (!isJsonContentType(request.headers.get('content-type'))) return sdk(request, run, scopes, undefined) // the SDK answers 415, and reads no body
 	const body = await parsedBody(request)

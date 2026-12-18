@@ -7,7 +7,7 @@ import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { allTools, HINTS, inputSchemaOf, toolsFor, toolsOf, UNTRUSTED_NOTE } from '../../src/mcp/tools'
 import { RESULT_NAMES } from './helpers'
 
-const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'contacts_list', 'media_get']
+const NAMES = ['account_status', 'sync', 'chats_list', 'chats_get', 'chats_lookup', 'chats_find', 'messages_list', 'messages_search', 'messages_since', 'messages_get', 'messages_send', 'contacts_list', 'media_get']
 const byName = (name: string) => allTools().find((tool) => tool.definition.name === name)?.definition
 
 describe('which commands are tools', () => {
@@ -36,16 +36,16 @@ describe('which commands are tools', () => {
 
 	it('leave out pairing, cancelling, logging out and the pages\' status, whose scope is admin', () => {
 		const admin = commandEntries.filter(([, command]) => command.scope === 'admin')
-		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.status', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'])
+		expect(admin.map(([name]) => name)).toEqual(['auth.start', 'auth.status', 'auth.cancel', 'auth.logout', 'key.create', 'key.send', 'key.chat.add', 'key.chat.remove', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'])
 		for (const [, command] of admin) expect(command.tool).toBeUndefined()
 	})
 
 	it('are listed for the scopes a caller carries, and for no more', () => {
-		expect(toolsFor(AGENT_SCOPES)).toHaveLength(NAMES.length)
+		expect(toolsFor(AGENT_SCOPES).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'messages_send')) // the send tool is listed only to a caller that carries send
 		expect(toolsFor(ALL_SCOPES)).toHaveLength(NAMES.length)
-		expect(toolsFor(['read']).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'sync' && name !== 'media_get'))
+		expect(toolsFor(['read']).map((tool) => tool.definition.name)).toEqual(NAMES.filter((name) => name !== 'sync' && name !== 'media_get' && name !== 'messages_send'))
 		expect(toolsFor(['sync']).map((tool) => tool.definition.name)).toEqual(['sync', 'media_get'])
-		expect(toolsFor(['send', 'admin'])).toEqual([])
+		expect(toolsFor(['send', 'admin']).map((tool) => tool.definition.name)).toEqual(['messages_send'])
 		expect(toolsFor([])).toEqual([])
 	})
 

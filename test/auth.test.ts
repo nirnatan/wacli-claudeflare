@@ -3,15 +3,15 @@ import { runInDurableObject } from 'cloudflare:test'
 import * as v from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '../src/gateway'
-import { bearerScopes, describeSetting, holdsASecret, MIN_AGENT_TOKEN_LENGTH, readAuth } from '../src/auth'
+import { describeSetting, holdsASecret, MIN_AGENT_TOKEN_LENGTH, readAuth } from '../src/auth'
 import { ROUTES } from '../src/api/routes'
 import { CommandError, defineCommand, SCOPE_OF_EFFECT } from '../src/commands/define'
 import type { CommandContext, CommandEffect } from '../src/commands/define'
 import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
-import { AGENT_SCOPES, ALL_SCOPES, SCOPES } from '../src/scopes'
+import { AGENT_SCOPES, ALL_SCOPES, PAGES_CALLER, SCOPES, SEND_KEY_SCOPES } from '../src/scopes'
 import type { Scope } from '../src/scopes'
-import { AGENT_TEST_TOKEN, API, api, asAgent, asPages, captureLogs, SAME, seedPaired, SHARED, SHORT, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
+import { AGENT_CALLER, AGENT_TEST_TOKEN, API, api, asAgent, scopesOf, asPages, captureLogs, failure, SAME, seedPaired, SHARED, SHORT, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
 
 afterEach(() => {
 	vi.restoreAllMocks()
@@ -28,6 +28,9 @@ describe('which scope each command needs', () => {
 		'key.create': 'admin',
 		'key.rotate': 'admin',
 		'key.revoke': 'admin',
+		'key.send': 'admin',
+		'key.chat.add': 'admin',
+		'key.chat.remove': 'admin',
 		'pages.password': 'admin',
 		'pages.access.enable': 'admin',
 		'pages.access.disable': 'admin',
@@ -40,6 +43,7 @@ describe('which scope each command needs', () => {
 		'messages.since': 'read',
 		'messages.get': 'read',
 		'media.get': 'sync', // asks WhatsApp's CDN for a file; the stored messages are readable without it
+		'messages.send': 'send',
 		'contacts.list': 'read',
 		sync: 'sync',
 	}
@@ -55,8 +59,8 @@ describe('which scope each command needs', () => {
 	})
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
-		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
+		for (const { method, path, command } of ROUTES) expect(SEND_KEY_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope) // a key the owner made able to send is the only bearer that reaches the one send route
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'key.send', 'key.chat.add', 'key.chat.remove', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -101,29 +105,29 @@ describe('the check inside execute', () => {
 })
 
 describe('Account.execute with the scopes of the caller', () => {
-	const run = (account: string, name: CommandName, params: unknown, scopes: unknown) =>
-		runInDurableObject(env.ACCOUNT.getByName(account), (instance: Account) => instance.execute(name, params, scopes as never))
+	const run = (account: string, name: CommandName, params: unknown, caller: unknown) =>
+		runInDurableObject(env.ACCOUNT.getByName(account), (instance: Account) => instance.execute(name, params, caller as never))
 
 	it.each(Object.entries({ 'auth.start': {}, 'auth.cancel': {}, 'auth.logout': {} } as Record<string, unknown>))('refuses %s to the scopes a bearer carries, and says use the pages', async (name, params) => {
-		const refused = await run('scope-admin', name as CommandName, params, AGENT_SCOPES)
+		const refused = await run('scope-admin', name as CommandName, params, AGENT_CALLER)
 		expect(refused).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot pair or unlink the account; use the pages' })
 	})
 
 	it('lets every other registered command past the scope check for the scopes a bearer carries', async () => {
 		const names = ['account.status', 'chats.list', 'chats.get', 'chats.lookup', 'chats.find', 'messages.list', 'messages.search', 'messages.since', 'messages.get', 'contacts.list', 'sync'] as const
-		for (const name of names) expect(await run('scope-agent', name, {}, AGENT_SCOPES), name).not.toMatchObject({ code: 'forbidden' })
+		for (const name of names) expect(await run('scope-agent', name, {}, AGENT_CALLER), name).not.toMatchObject({ code: 'forbidden' })
 	})
 
 	it('does not unlink a paired account for a bearer, and does for the pages', async () => {
 		await seedPaired('scope-logout')
-		expect(await run('scope-logout', 'auth.logout', { force: true }, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
-		expect(await run('scope-logout', 'account.status', {}, AGENT_SCOPES)).toMatchObject({ ok: true, value: { whatsapp: 'linked' } })
-		expect(await run('scope-logout', 'auth.logout', { force: true }, ALL_SCOPES)).toMatchObject({ ok: true })
+		expect(await run('scope-logout', 'auth.logout', { force: true }, AGENT_CALLER)).toMatchObject({ ok: false, code: 'forbidden' })
+		expect(await run('scope-logout', 'account.status', {}, AGENT_CALLER)).toMatchObject({ ok: true, value: { whatsapp: 'linked' } })
+		expect(await run('scope-logout', 'auth.logout', { force: true }, PAGES_CALLER)).toMatchObject({ ok: true })
 	})
 
 	it('refuses the pages\' status, with its pairing QR or code and its connection check, to the scopes a bearer carries', async () => {
-		expect(await run('scope-connect', 'auth.status', {}, AGENT_SCOPES)).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot pair or unlink the account; use the pages' })
-		expect(await run('scope-connect', 'auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true, value: { state: { kind: 'unpaired' } } })
+		expect(await run('scope-connect', 'auth.status', {}, AGENT_CALLER)).toEqual({ ok: false, code: 'forbidden', error: 'this token cannot pair or unlink the account; use the pages' })
+		expect(await run('scope-connect', 'auth.status', {}, PAGES_CALLER)).toMatchObject({ ok: true, value: { state: { kind: 'unpaired' } } })
 	})
 
 	it('refuses a caller whose scopes are not a list, since RPC checks no type', async () => {
@@ -132,7 +136,7 @@ describe('Account.execute with the scopes of the caller', () => {
 
 	it('quotes nothing the caller sent in the refusal, and logs it as a warning with no token in it', async () => {
 		const lines = captureLogs()
-		const res = await run('scope-log', 'auth.start', { method: 'code', phone: '15550001111' }, AGENT_SCOPES)
+		const res = await run('scope-log', 'auth.start', { method: 'code', phone: '15550001111' }, AGENT_CALLER)
 		expect(JSON.stringify(res)).not.toContain('1555')
 		expect(lines).toEqual([expect.objectContaining({ kind: 'command', name: 'auth.start', outcome: 'error', error: { code: 'forbidden', message: 'this token cannot pair or unlink the account; use the pages' } })])
 		expect(lines.methods).toEqual(['warn'])
@@ -192,11 +196,11 @@ describe('the scopes a bearer carries', () => {
 		['misconfigured (short)', 'the API token', TOO_SHORT, API, []],
 		['misconfigured (short)', 'the short agent token', TOO_SHORT, SHORT, []],
 	] as const)('in a %s deploy, %s carries the expected scopes', async (_mode, _bearer, deploy, bearer, scopes) => {
-		expect(await bearerScopes(deploy, bearer)).toEqual(scopes)
+		expect(await scopesOf(deploy, bearer)).toEqual(scopes)
 	})
 
 	it('never grants admin or send to any bearer', async () => {
-		for (const deploy of [SHARED, SPLIT_ENV, SAME, TOO_SHORT]) for (const bearer of [API, AGENT_TEST_TOKEN, SHORT]) expect(await bearerScopes(deploy, bearer)).not.toEqual(expect.arrayContaining(['admin']))
+		for (const deploy of [SHARED, SPLIT_ENV, SAME, TOO_SHORT]) for (const bearer of [API, AGENT_TEST_TOKEN, SHORT]) expect(await scopesOf(deploy, bearer)).not.toEqual(expect.arrayContaining(['admin']))
 		expect(AGENT_SCOPES).not.toContain('send')
 	})
 
@@ -220,15 +224,21 @@ const call = (route: (typeof ROUTES)[number], init: { token: string | null; env?
 
 describe('every route, with each kind of bearer', () => {
 	const reached = (status: number) => ![401, 403, 500].includes(status) // the command ran, or refused its parameters or the account's state
+	/** Whether the call got as far as the command. Only a generated key that sends reaches the send route: neither secret does, and the account says so (403). */
+	const reachesTheCommand = async (route: (typeof ROUTES)[number], init: { token: string | null; env?: Env }): Promise<boolean> => {
+		const res = await call(route, init)
+		if (route.command !== 'messages.send') return reached(res.status)
+		return res.status === 403 && JSON.stringify(await res.json()) === JSON.stringify(failure('forbidden', 'this token cannot send'))
+	}
 
 	it.each(ROUTES.map((route) => [`${route.method} ${route.path}`, route] as const))('%s: the API token in a shared deploy', async (_name, route) => {
-		expect(reached((await call(route, { token: API })).status)).toBe(true)
+		expect(await reachesTheCommand(route, { token: API })).toBe(true)
 		expect((await call(route, { token: AGENT_TEST_TOKEN })).status).toBe(401)
 		expect((await call(route, { token: null })).status).toBe(401)
 	})
 
 	it.each(ROUTES.map((route) => [`${route.method} ${route.path}`, route] as const))('%s: the agent token in a split deploy, and the API token refused', async (_name, route) => {
-		expect(reached((await call(route, { token: AGENT_TEST_TOKEN, env: SPLIT_ENV })).status)).toBe(true)
+		expect(await reachesTheCommand(route, { token: AGENT_TEST_TOKEN, env: SPLIT_ENV })).toBe(true)
 		for (const token of [API, 'nope', null]) {
 			const res = await call(route, { token, env: SPLIT_ENV })
 			expect(res.status).toBe(401)
@@ -288,8 +298,8 @@ describe('the scopes the gateway hands the account', () => {
 	// so a gateway that granted every scope to every bearer passed every other test.
 	const recording = (deploy: Env) => {
 		const handed: unknown[] = []
-		const execute = async (_name: string, _params: unknown, scopes: unknown) => {
-			handed.push(scopes)
+		const execute = async (_name: string, _params: unknown, caller: { scopes: unknown }) => {
+			handed.push(caller.scopes)
 			return { ok: true, value: {} }
 		}
 		return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute }) } as unknown as Env['ACCOUNT'] } }
@@ -317,6 +327,10 @@ describe('the options a command takes, and the scope each needs', () => {
 		'key.create': { name: 'admin', send: 'admin' },
 		'key.rotate': { id: 'admin' },
 		'key.revoke': { id: 'admin' },
+		'key.send': { id: 'admin', send: 'admin' },
+		'key.chat.add': { id: 'admin', chat: 'admin', jid: 'admin' },
+		'key.chat.remove': { id: 'admin', row: 'admin' },
+		'messages.send': { chat: 'send', jid: 'send', text: 'send' },
 		'pages.password': { current: 'admin', next: 'admin' },
 		'pages.access.enable': { team: 'admin', audience: 'admin', emails: 'admin' },
 		'pages.access.disable': {},

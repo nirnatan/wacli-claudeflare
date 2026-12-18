@@ -10,7 +10,7 @@ import { fail } from './fake-whatsapp'
 import { captureLogs, flush } from './helpers'
 import { inAccount, openQueue, pastCooldown, ran, settle, startRun } from './sync-helpers'
 import type { Harness } from './sync-helpers'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 
 beforeEach(() => {
 	vi.useFakeTimers()
@@ -345,7 +345,7 @@ describe('the group query of a run', () => {
 				h.wa.last.queueSent()
 				await flush()
 				expect(h.wa.last.calls).toContain('groups')
-				const loggedOut = h.account.execute('auth.logout', { force: false }, ALL_SCOPES)
+				const loggedOut = h.account.execute('auth.logout', { force: false }, PAGES_CALLER)
 				await flush()
 				expect(await run).toMatchObject({ ok: false, failure: { code: 'conflict' } })
 				await loggedOut

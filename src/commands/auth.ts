@@ -1,6 +1,10 @@
 import * as v from 'valibot'
 import { apiKeyStatuses } from '../api-key'
 import { pageAuthStatus } from '../page-auth'
+import { chatViews } from '../read/chats'
+import { canSendTo } from '../send-policy'
+import { listChats } from '../store/chats'
+import type { Sql } from '../db/sql'
 import { withQrSvg } from '../ui/qr'
 import type { DrawnStatus } from '../ui/qr'
 import type { StatusResult } from '../wa/session'
@@ -21,6 +25,15 @@ const startParams = v.variant(
 	'method must be "qr" or "code"',
 ) satisfies v.GenericSchema<unknown, StartInput>
 
+const PICKABLE_CHATS = 50
+
+/** The chats the page offers to add to a key's list: the most recent people and groups, never newsletters or status. Read only when some key has a list. */
+function pickableChats(sql: Sql, keys: readonly { send: string }[]): { id: string; jid: string; name: string | null; kind: string }[] {
+	if (!keys.some((key) => key.send === 'listed')) return []
+	const rows = listChats(sql, { after: null, limit: 100 }).items.filter((row) => canSendTo(row.jid)).slice(0, PICKABLE_CHATS)
+	return chatViews(sql, rows).map(({ id, jid, name, kind }) => ({ id, jid, name, kind })) // the JID rides in the form: adding a chat names the chat by both, as a send does
+}
+
 export const authCommands = {
 	'auth.start': defineCommand({
 		effect: 'session',
@@ -33,9 +46,10 @@ export const authCommands = {
 			connect: v.optional(v.boolean('connect must be a boolean'), false),
 			drawQr: v.optional(v.boolean('drawQr must be a boolean'), false),
 		}),
-		run: async ({ session, sync, sql, apiToken }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus; apiKeys: ReturnType<typeof apiKeyStatuses>; pageAuth: Awaited<ReturnType<typeof pageAuthStatus>> }> => {
+		run: async ({ session, sync, sql, apiToken }, { connect, drawQr }): Promise<(StatusResult | DrawnStatus) & { sync: SyncStatus; apiKeys: ReturnType<typeof apiKeyStatuses>; pickableChats: ReturnType<typeof pickableChats>; pageAuth: Awaited<ReturnType<typeof pageAuthStatus>> }> => {
 			const status = await session.status({ connect })
-			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status(), apiKeys: apiKeyStatuses(sql), pageAuth: await pageAuthStatus(sql, apiToken) } // the schedule, the last run and the day's budget, and this object's keys and page sign-in (only the default account's are the deployment's), beside the session
+			const apiKeys = apiKeyStatuses(sql)
+			return { ...(drawQr ? withQrSvg(status) : status), sync: sync.status(), apiKeys, pickableChats: pickableChats(sql, apiKeys), pageAuth: await pageAuthStatus(sql, apiToken) } // the schedule, the last run and the day's budget, and this object's keys and page sign-in (only the default account's are the deployment's), beside the session
 		},
 	}),
 	'auth.cancel': defineCommand({

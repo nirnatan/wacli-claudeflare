@@ -13,7 +13,7 @@ import { SessionError } from '../src/wa/errors'
 import { CONNECT_WAIT_MS, PAIRING_DEADLINE_MS, Session } from '../src/wa/session'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, asPages, captureLogs, flush, JID, later, linkedCreds, noHooks, seedAccount, seedPaired, useFake, withStore } from './helpers'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 
 const outboundCommand = vi.hoisted(() => ({ current: undefined as unknown }))
 
@@ -184,7 +184,7 @@ describe('command lines through the Worker', () => {
 	it('logs a refused command as a warning', async () => {
 		outboundCommand.current = defineCommand({ effect: 'outbound', params: v.object({}), run: async () => ({}) })
 		const lines = captureLogs()
-		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-refused'), (account: Account) => account.execute('test.outbound' as never, {}, ALL_SCOPES))
+		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-refused'), (account: Account) => account.execute('test.outbound' as never, {}, PAGES_CALLER))
 		expect(result).toMatchObject({ ok: false, code: 'forbidden' })
 		expect(lines).toEqual([{ kind: 'command', name: 'test.outbound', account: 'logs-refused', outcome: 'error', durationMs: expect.any(Number), error: { code: 'forbidden', message: expect.stringContaining('read-only mode') } }])
 		expect(lines.methods).toEqual(['warn'])
@@ -217,7 +217,7 @@ describe('command lines through the Worker', () => {
 		['an object whose toString is null', { toString: null }, '<object>'],
 	])('logs a command name an RPC caller sent as %s by its type', async (_case, name, logged) => {
 		const lines = captureLogs()
-		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-rpc-name'), (account: Account) => account.execute(name as never, {}, ALL_SCOPES))
+		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-rpc-name'), (account: Account) => account.execute(name as never, {}, PAGES_CALLER))
 		expect(result).toMatchObject({ ok: false })
 		expect(lines).toEqual([expect.objectContaining({ kind: 'command', name: logged })])
 	})
@@ -226,7 +226,7 @@ describe('command lines through the Worker', () => {
 		vi.spyOn(realConsole, 'warn').mockImplementation(() => {
 			throw new Error('console is gone')
 		})
-		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-broken-console'), (account: Account) => account.execute('auth.status', { connect: 'yes' }, ALL_SCOPES))
+		const result = await runInDurableObject(env.ACCOUNT.getByName('logs-broken-console'), (account: Account) => account.execute('auth.status', { connect: 'yes' }, PAGES_CALLER))
 		expect(result).toEqual({ ok: false, code: 'params', error: 'connect must be a boolean' })
 	})
 
@@ -239,7 +239,7 @@ describe('command lines through the Worker', () => {
 				wa.fetchVersion = () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`down for ${JID}`)), 60))
 				account.createSocket = wa.createSocket
 				const lines = captureLogs()
-				const status = account.execute('auth.status', { connect: true }, ALL_SCOPES)
+				const status = account.execute('auth.status', { connect: true }, PAGES_CALLER)
 				await flush()
 				await vi.advanceTimersByTimeAsync(60)
 				expect(await status).toMatchObject({ ok: true, value: { connected: false } })
@@ -258,14 +258,14 @@ describe('the account name', () => {
 	it('is readable inside an object made with getByName', async () => {
 		expect(await runInDurableObject(env.ACCOUNT.getByName('named-acct'), (_account, state) => state.id.name)).toBe('named-acct')
 		const lines = captureLogs()
-		await runInDurableObject(env.ACCOUNT.getByName('named-acct'), (account: Account) => account.execute('auth.status', {}, ALL_SCOPES))
+		await runInDurableObject(env.ACCOUNT.getByName('named-acct'), (account: Account) => account.execute('auth.status', {}, PAGES_CALLER))
 		expect(lines[0]).toMatchObject({ account: 'named-acct' })
 	})
 
 	it('falls back to "unnamed" for an object made without a name', async () => {
 		const lines = captureLogs()
 		const stub = env.ACCOUNT.get(env.ACCOUNT.newUniqueId())
-		await runInDurableObject(stub, (account: Account) => account.execute('auth.status', {}, ALL_SCOPES))
+		await runInDurableObject(stub, (account: Account) => account.execute('auth.status', {}, PAGES_CALLER))
 		expect(lines[0]).toMatchObject({ account: 'unnamed' })
 	})
 })
@@ -535,7 +535,7 @@ describe('what is never logged', () => {
 		await startPairing({ method: 'code', phone: `${SPACED} x` }, 'leak-params')
 
 		outboundCommand.current = defineCommand({ effect: 'outbound', params: v.object({}), run: async () => ({}) })
-		await runInDurableObject(env.ACCOUNT.getByName('leak-refused'), (account: Account) => account.execute('test.outbound' as never, { phone: SPACED, note: 'secret-param' }, ALL_SCOPES))
+		await runInDurableObject(env.ACCOUNT.getByName('leak-refused'), (account: Account) => account.execute('test.outbound' as never, { phone: SPACED, note: 'secret-param' }, PAGES_CALLER))
 
 		await seedPaired('leak-session')
 		await startPairing({ method: 'code', phone: SPACED }, 'leak-session')

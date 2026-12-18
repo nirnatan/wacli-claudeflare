@@ -14,7 +14,7 @@ import type { Downloads } from '../src/media/downloads'
 import type { Throttle } from '../src/throttle'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
-import { ALL_SCOPES } from '../src/scopes'
+import { ALL_SCOPES, PAGES_CALLER } from '../src/scopes'
 import { api, asPages } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
 
@@ -26,7 +26,7 @@ const noSql = undefined as unknown as Sql
 const noThrottle = undefined as unknown as Throttle
 const noDownloads = undefined as unknown as Downloads
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES) }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES), keyId: null, send: undefined as never }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -94,6 +94,10 @@ describe('the registry', () => {
 		'key.create': 'local',
 		'key.rotate': 'local', // changes data kept in this service only
 		'key.revoke': 'local',
+		'key.send': 'local',
+		'key.chat.add': 'local',
+		'key.chat.remove': 'local',
+		'messages.send': 'outbound', // another person sees it, and it cannot be taken back
 		'pages.password': 'local',
 		'pages.access.enable': 'local',
 		'pages.access.disable': 'local',
@@ -138,13 +142,13 @@ describe('the Account object', () => {
 	it('takes read-send from its env, and still runs the session commands', async () => {
 		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-send'), async (_instance, state) => {
 			const account = new Account(state, withMode('read-send'))
-			return { mode: account.mode, status: await account.execute('auth.status', {}, ALL_SCOPES) }
+			return { mode: account.mode, status: await account.execute('auth.status', {}, PAGES_CALLER) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKeys: [], pageAuth: { password: null, access: null } } } })
+		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKeys: [], pickableChats: [], pageAuth: { password: null, access: null } } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {
-		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-names'), (instance: Account) => instance.execute('constructor' as CommandName, {}, ALL_SCOPES))
+		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-names'), (instance: Account) => instance.execute('constructor' as CommandName, {}, PAGES_CALLER))
 		expect(result).toEqual({ ok: false, code: 'params', error: 'there is no command named "constructor"' })
 	})
 })

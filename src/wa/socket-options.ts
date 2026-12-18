@@ -67,7 +67,9 @@ export interface WaSocket { // the part of a Baileys socket the session drives, 
 		emit(event: `TAG:${string}`): boolean // the answer to a query, whose wait is the only `TAG:` listener
 		eventNames(): (string | symbol)[]
 	}
+	readonly user?: { id: string } // the linked account, once the creds have one
 	sendNode(node: BinaryNode): Promise<void>
+	sendMessage(jid: string, content: { text: string }, options: { messageId: string }): Promise<unknown> // text only; the id is the service's, so a retry carries the id of the first try
 	end(error: Error | undefined): void
 	logout(): Promise<void>
 	requestPairingCode(phone: string): Promise<string>
@@ -80,7 +82,12 @@ type CreatedSocket =
 	| { ok: true; socket: WaSocket; version: WAVersion; logged: LoggerTally }
 	| { ok: false; stage: 'version' | 'socket'; error: string }
 
-export type CreateSocket = (auth: AuthenticationState, signal: AbortSignal) => Promise<CreatedSocket> // builds no socket once signal is aborted
+/** What Baileys asks the service for: a message it sent, when a recipient could not decrypt it and asks for it again. */
+export interface SocketOptions {
+	getMessage?: (key: proto.IMessageKey) => Promise<proto.IMessage | undefined>
+}
+
+export type CreateSocket = (auth: AuthenticationState, signal: AbortSignal, options?: SocketOptions) => Promise<CreatedSocket> // builds no socket once signal is aborted
 
 export function endSocket(socket: WaSocket): void {
 	try {
@@ -104,7 +111,7 @@ export async function latestWaVersion(signal: AbortSignal): Promise<{ ok: true; 
 	return { ok: true, version: latest.version }
 }
 
-export const createWaSocket: CreateSocket = async (auth, signal) => {
+export const createWaSocket: CreateSocket = async (auth, signal, options = {}) => {
 	installPbkdf2Shim() // Baileys' pairing code needs PBKDF2 above Cloudflare's iteration cap
 	const latest = await latestWaVersion(signal)
 	if (!latest.ok) return { ok: false, stage: 'version', error: latest.error }
@@ -120,6 +127,7 @@ export const createWaSocket: CreateSocket = async (auth, signal) => {
 			markOnlineOnConnect: false,
 			shouldSyncHistoryMessage: shouldSyncHistory,
 			makeSignalRepository,
+			...(options.getMessage ? { getMessage: options.getMessage } : {}),
 		})
 		return { ok: true, socket, version, logged }
 	} catch (err) {

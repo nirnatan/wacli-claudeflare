@@ -13,7 +13,7 @@ import { inAccount, io, openQueue, pastCooldown, ran, settle, startRun, stored }
 import type { Harness } from './sync-helpers'
 import { Sql } from '../src/db/sql'
 import type { Account } from '../src/gateway'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 
 const INTERVAL = 15 * 60_000
 
@@ -395,7 +395,7 @@ describe('a run that does not drain', () => {
 		inAccount('sync-logout', async (h) => {
 			const { run } = await startRun(h)
 			await openQueue(h)
-			const loggedOut = h.account.execute('auth.logout', { force: false }, ALL_SCOPES)
+			const loggedOut = h.account.execute('auth.logout', { force: false }, PAGES_CALLER)
 			await flush()
 			expect(await run).toEqual({ ok: false, failure: { code: 'conflict', message: 'a logout ended the run' } })
 			expect(await loggedOut).toMatchObject({ ok: true })
@@ -485,12 +485,12 @@ describe('what it refuses to start', () => {
 			async (h) => {
 				const rows = () => h.account.sync.status().budget.rows
 				const unpaired = rows()
-				expect(await h.account.execute('sync', {}, ALL_SCOPES)).toMatchObject({ ok: false, code: 'conflict' })
+				expect(await h.account.execute('sync', {}, PAGES_CALLER)).toMatchObject({ ok: false, code: 'conflict' })
 				expect(rows()).toBe(unpaired)
 				void h.account.session.start({ method: 'qr' }).catch(() => {})
 				await flush()
 				const pairing = rows()
-				for (let i = 0; i < 3; i++) expect(await h.account.execute('sync', {}, ALL_SCOPES)).toMatchObject({ ok: false, code: 'conflict', error: expect.stringContaining('pairing') })
+				for (let i = 0; i < 3; i++) expect(await h.account.execute('sync', {}, PAGES_CALLER)).toMatchObject({ ok: false, code: 'conflict', error: expect.stringContaining('pairing') })
 				expect(rows()).toBe(pairing)
 			},
 			{ paired: false },
@@ -600,7 +600,7 @@ describe('the schedule', () => {
 				await io()
 				expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 				expect(h.state().nextSyncAt).toBeGreaterThan(Date.now())
-				const loggedOut = h.account.execute('auth.logout', { force: true }, ALL_SCOPES)
+				const loggedOut = h.account.execute('auth.logout', { force: true }, PAGES_CALLER)
 				await flush()
 				await vi.advanceTimersByTimeAsync(0)
 				expect(await loggedOut).toMatchObject({ ok: true })
@@ -658,7 +658,7 @@ describe('the schedule', () => {
 			const due = h.state().nextSyncAt!
 			vi.setSystemTime(due + 1_000)
 			const rows = h.account.sync.status().budget.rows
-			expect(await h.account.execute('auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true })
+			expect(await h.account.execute('auth.status', {}, PAGES_CALLER)).toMatchObject({ ok: true })
 			expect(h.account.sync.status().budget.rows).toBe(rows)
 			expect(h.state().nextSyncAt).toBe(due)
 			expect(await h.storage.getAlarm()).toBe(due)
@@ -678,10 +678,10 @@ describe('the schedule', () => {
 			const next = h.state().nextSyncAt
 			const getAlarm = vi.spyOn(h.storage, 'getAlarm')
 			await h.storage.deleteAlarm()
-			await h.account.execute('chats.list', {}, ALL_SCOPES)
+			await h.account.execute('chats.list', {}, PAGES_CALLER)
 			expect(await h.storage.getAlarm()).toBe(next)
 			getAlarm.mockClear()
-			for (let i = 0; i < 3; i++) await h.account.execute('chats.list', {}, ALL_SCOPES)
+			for (let i = 0; i < 3; i++) await h.account.execute('chats.list', {}, PAGES_CALLER)
 			expect(getAlarm).toHaveBeenCalledTimes(3)
 		}))
 
@@ -695,7 +695,7 @@ describe('the schedule', () => {
 			expect(lines).toEqual([{ kind: 'alarm', account: 'sched-fail', durationMs: expect.any(Number), outcome: 'error', error: { code: 'internal', message: 'storage is full' } }])
 			expect(lines.methods).toEqual(['error'])
 			expect(await h.storage.getAlarm()).toBeNull() // nothing would wake the object
-			await h.account.execute('auth.status', {}, ALL_SCOPES)
+			await h.account.execute('auth.status', {}, PAGES_CALLER)
 			expect(await h.storage.getAlarm()).toBe(next)
 		}))
 })
@@ -709,7 +709,7 @@ describe('the alarm', () => {
 			const waits: number[] = []
 			for (let fire = 0; fire < 3; fire++) {
 				vi.setSystemTime(Math.max(Date.now(), (await h.storage.getAlarm()) ?? 0) + 1_000)
-				await h.account.execute('auth.status', {}, ALL_SCOPES) // a request between the due time and the fire leaves the alarm alone
+				await h.account.execute('auth.status', {}, PAGES_CALLER) // a request between the due time and the fire leaves the alarm alone
 				const firedAt = Date.now()
 				await h.account.alarm()
 				waits.push(((await h.storage.getAlarm()) ?? 0) - firedAt)
@@ -769,7 +769,7 @@ describe('the alarm', () => {
 
 	it('joins a command\'s run in flight instead of opening a second socket', () =>
 		inAccount('alarm-join', async (h) => {
-			const command = h.account.execute('sync', {}, ALL_SCOPES)
+			const command = h.account.execute('sync', {}, PAGES_CALLER)
 			await flush()
 			const fired = h.account.alarm()
 			await flush()
@@ -905,7 +905,7 @@ describe('GET /status carries the schedule', () => {
 			h.wa.last.queueSent()
 			await settle(3_000)
 			await run
-			const status = await h.account.execute('auth.status', {}, ALL_SCOPES)
+			const status = await h.account.execute('auth.status', {}, PAGES_CALLER)
 			expect(status).toMatchObject({ ok: true, value: { sync: { lastOutcome: 'ok', consecutiveFailures: 0, running: null, intervalMinutes: 15, budget: { limit: 70_000, rows: expect.any(Number) }, databaseSize: expect.any(Number) } } })
 		}))
 })
@@ -960,7 +960,7 @@ describe('a run that crashes, seen from its callers', () => {
 			vi.spyOn(SyncStateStore.prototype, 'save').mockImplementation(() => {
 				throw new Error('disk I/O error')
 			})
-			expect(await h.account.execute('sync', {}, ALL_SCOPES)).toEqual({ ok: false, code: 'internal', error: 'internal error' })
+			expect(await h.account.execute('sync', {}, PAGES_CALLER)).toEqual({ ok: false, code: 'internal', error: 'internal error' })
 			vi.restoreAllMocks()
 			expect(lines.find((l) => l.kind === 'command')).toMatchObject({ name: 'sync', outcome: 'error', error: { code: 'internal', message: 'disk I/O error' } })
 		}))
