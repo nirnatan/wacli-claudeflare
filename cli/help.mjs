@@ -1,13 +1,14 @@
 import { EXIT } from './errors.mjs'
+import { STDIN_FLAGS } from './request.mjs'
 
 const EXITS = [
   [EXIT.ok, 'success: the answer is on stdout; a sync the service held is one too (`outcome: "held"`): read the stored messages'],
   [EXIT.other, 'a refusal with no code of its own below (for example 409), or an unexpected status'],
   [EXIT.usage, 'usage or configuration error: a flag, a value that is not an id or account name, a missing token or URL, a config file others can read'],
-  [EXIT.auth, 'the token was refused (401) or may not do this (403)'],
+  [EXIT.auth, 'the token was refused (401) or may not do this (403): a key that cannot send, or a chat outside its list'],
   [EXIT.notFound, 'not found (404): an id or cursor the service does not know'],
   [EXIT.params, 'the service refused a parameter (400)'],
-  [EXIT.budget, "the day's allowance is used (429, see retryAfterSeconds)"],
+  [EXIT.budget, "an allowance is used (429): the day's, or the limit on sends; see retryAfterSeconds, and wait that long"],
   [EXIT.network, 'no usable answer: the service could not be reached, timed out, or answered something that is not its JSON'],
   [EXIT.server, 'the service failed (5xx): its own error object, not an error page'],
   [EXIT.internal, 'wa itself failed (cli_internal): a bug in wa'],
@@ -56,7 +57,8 @@ const flagLine = (param) => {
   const kind = param.enum ? param.enum.join('|') : param.type === 'integer' ? 'number' : param.type === 'boolean' ? '' : 'text'
   const usage = param.type === 'boolean' ? `--${param.name} | --no-${param.name}` : `--${param.name} <${kind}>`
   const notes = [param.required ? 'required' : 'optional', ...(param.default === undefined ? [] : [`default ${JSON.stringify(param.default)}`])]
-  return `  ${usage}  (${notes.join(', ')})\n      ${param.description}`
+  const stdin = STDIN_FLAGS.has(param.name) ? `\n  --${param.name}-stdin  (read the ${param.name} from stdin instead, which keeps it out of the process list)` : ''
+  return `  ${usage}  (${notes.join(', ')})\n      ${param.description}${stdin}`
 }
 
 export function commandHelp(command) {
@@ -66,6 +68,7 @@ export function commandHelp(command) {
     command.description,
     '',
     `Calls: ${command.method} /v1/accounts/<account>${command.path}`,
+    ...(command.answer === 'bytes' ? ['Answer: a file. It is written to --out, whole or not at all, and stdout is one JSON line: {"saved":true,"file":...,"bytes":...,"mime":...}.'] : []),
     '',
     ...(command.params.length === 0 ? ['Flags: none besides --timeout and --help.'] : ['Flags:', ...command.params.map(flagLine)]),
     '',

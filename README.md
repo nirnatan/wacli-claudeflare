@@ -5,7 +5,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 ## What this is, and what it is not
 
 - **It is an unofficial WhatsApp client.** It links to your phone as a "linked device", the way WhatsApp Web does, but it is not made or approved by WhatsApp. Baileys' own README says it is not affiliated with WhatsApp and that its maintainers do not condone use that breaks WhatsApp's Terms of Service. WhatsApp can limit or ban a number it detects using an unofficial client. Use a number you can afford to lose, or accept the risk.
-- **It reads by default.** `SERVICE_MODE` is `read-only`. The agent's key can read and sync, and it cannot pair, unlink or send. No send command exists yet.
+- **It reads by default.** `SERVICE_MODE` is `read-only`. The agent's key can read and sync, and it cannot pair or unlink. It can send a text only if it is a generated key you made able to send, and only when you switch `SERVICE_MODE` to `read-send`: to the chats you list for that key, or, if you choose, to any chat.
 - **It is one account.** One Durable Object holds one WhatsApp account. It is not a multi-user product.
 - **It still tells senders their messages were delivered,** because a connected device acknowledges what it receives. `AGENTS.md` ("Service mode") has the details.
 
@@ -57,7 +57,7 @@ Give the agent one address: `https://<name>.<your-subdomain>.workers.dev/llms.tx
 
 The agent needs its key. The key is the one line of `.install/agent-token`. Give it to the agent through its host's secret or environment setting, as `WA_TOKEN`. Never paste it into a chat.
 
-You can also make the key on the pages. Sign in, open the default account's page and press "Make a key" under "API keys" and give it a name. It is shown once, so copy it then. Make one key for each agent you connect: the same section rotates a key (its old secret stops working within 30 seconds) or revokes it without touching the others, up to 20 keys. Leave "This key may send messages" unticked: nothing sends yet, and an agent that can send can be told to by a message it reads. `AGENT_TOKEN` still works beside it.
+You can also make the key on the pages. Sign in, open the default account's page and press "Make a key" under "API keys" and give it a name. It is shown once, so copy it then. Make one key for each agent you connect: the same section rotates a key (its old secret stops working within 30 seconds) or revokes it without touching the others, up to 20 keys. Leave "What this key may send" at "Nothing" unless the agent must send: an agent that can send can be told to by a message it reads. "Text, to the chats I list for it" limits that to the chats you add to the key's list on the same page (it starts empty). "Text, to any chat" has no such limit, and the page marks it in red. The service also allows at most 20 sends an hour for a key and 100 a day for all keys. `AGENT_TOKEN` still works beside it.
 
 A generated key is kept apart from the Worker's secrets. Rotating them with `pnpm run setup --rotate` does not end it, and unlinking WhatsApp does not delete it. Revoke it on the pages.
 
@@ -164,7 +164,7 @@ What remains: if a Worker this checkout installed is deleted and someone on your
 
 - **Stored:** your contacts, chats, message text and metadata, and each message in its protobuf form without thumbnails, in the Worker's Durable Object database on your Cloudflare account. Also the WhatsApp session keys. Media files are not stored.
 - **Logs:** Workers Logs keep structured lines for seven days. They hold no message text, names, JIDs or phone numbers. Cloudflare's own request log holds the URL path, so the service keeps ids and search words out of URLs.
-- **Who can read it:** you, anyone with access to your Cloudflare account, and Cloudflare. An agent with the agent key reads everything it asks for, and the company that runs the agent's model sees what it reads. Messages come from other people and can try to instruct the agent. The agent cannot send, pair or unlink.
+- **Who can read it:** you, anyone with access to your Cloudflare account, and Cloudflare. An agent with the agent key reads everything it asks for, and the company that runs the agent's model sees what it reads. Messages come from other people and can try to instruct the agent. The agent cannot pair or unlink, and cannot send unless you made its key able to.
 
 ## More
 

@@ -1,7 +1,10 @@
 import * as v from 'valibot'
 import { ACCOUNT_NAME } from '../account-name'
+import { commandNamed } from '../commands/registry'
 import type { CommandName, CommandResult } from '../commands/registry'
 import { errorResponse } from '../http'
+import { bytesResponse } from '../media/answer'
+import type { MediaAnswer } from '../media/answer'
 import { QUERY, ROUTES } from './routes'
 import type { QueryName, Route, Source } from './routes'
 
@@ -12,6 +15,7 @@ export const MAX_DEPTH = 32 // serializing for the Durable Object call overflowe
 
 interface Compiled {
 	readonly route: Route
+	readonly answersBytes: boolean // the command's result is a file
 	readonly pattern: RegExp
 	readonly pathKeys: readonly string[]
 	readonly queryKeys: ReadonlySet<string>
@@ -31,7 +35,7 @@ function compile(route: Route): Compiled {
 		pathKeys.push(key)
 		return '([^/]+)'
 	})
-	return { route, pattern: new RegExp(`^${source}$`), pathKeys, queryKeys: keysFrom(route, 'query'), bodyKeys: keysFrom(route, 'body') }
+	return { route, answersBytes: commandNamed(route.command).answer === 'bytes', pattern: new RegExp(`^${source}$`), pathKeys, queryKeys: keysFrom(route, 'query'), bodyKeys: keysFrom(route, 'body') }
 }
 
 const rejected = (message: string): Response => errorResponse('params', message)
@@ -123,6 +127,7 @@ export function createRouter(routes: readonly Route[]) {
 		const raw = await gather(request, url, hit.entry, hit.matched)
 		if (raw instanceof Response) return raw
 		const result = await execute(account, hit.entry.route.command, raw)
+		if (result.ok && hit.entry.answersBytes) return bytesResponse(result.value as MediaAnswer) // a REST caller never sets `viaMcp`, so a command that answers bytes answers a file
 		return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error, result.retryAfterSeconds)
 	}
 }

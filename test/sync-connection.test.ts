@@ -99,7 +99,7 @@ describe('a managed connection', () => {
 			session.concludeRun(intake!)
 			await flush()
 			expect(wa.last.closed).toBe(true)
-			expect(reports).toEqual([expect.objectContaining({ type: 'ended', openedBy: 'command', ending: 'cancelled', message: 'the sync ended it' })])
+			expect(reports).toEqual([expect.objectContaining({ type: 'ended', openedBy: 'command', ending: 'cancelled', message: 'ended by its caller' })])
 		}))
 
 	it('takes over a connection that was already open, whose settle timer would have ended it', () =>

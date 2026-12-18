@@ -75,7 +75,7 @@ export const messageCommands = {
 	'messages.get': defineRead({
 		tool: 'messages_get',
 		description:
-			"Returns one WhatsApp message by its id, with its whole text, its media size, its chat, and each reaction with who reacted and when.",
+			"Returns one WhatsApp message by its id, with its whole text, its media size, its chat, and each reaction with who reacted and when. media_get downloads the file of a message that has `media`.",
 		params: paramsOf({ message: idText('message', 'The `id` of the message.') }),
 		run: ({ sql }, { message }): MessagesGetResult => ({ item: messageDetail(sql, getMessage(sql, messageIdOf(message)) ?? notFound('message')) }),
 	}),

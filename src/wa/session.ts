@@ -95,14 +95,14 @@ export class Session<H extends SocketHooks = SocketHooks> {
 		this.#linked = handler
 	}
 
-	/** Opens the connection a sync run uses, or joins the one in flight, and resolves its intake, or `undefined` when it did not open. The run, not a settle timer, ends it. */
-	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command' | 'pairing'>): Promise<H | undefined> {
+	/** Opens the connection a sync run or a send uses, or joins the one in flight, and resolves its intake, or `undefined` when it did not open. Its caller, not a settle timer, ends it. */
+	openForRun(trigger: Extract<ConnectName, 'alarm' | 'command' | 'pairing' | 'send'>): Promise<H | undefined> {
 		return this.#connect(trigger, true)
 	}
 
-	/** Ends the run's connection, if it is still open: what Baileys holds is written, the socket closed, and the attempt reports `cancelled`. */
+	/** Ends the connection `openForRun` opened, if it is still open: what Baileys holds is written, the socket closed, and the attempt reports `cancelled`. */
 	concludeRun(intake: H): void {
-		this.#connection.conclude(intake, 'the sync ended it')
+		this.#connection.conclude(intake, 'ended by its caller')
 	}
 
 	async start(input: StartInput): Promise<StartResult> {

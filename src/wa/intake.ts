@@ -11,6 +11,7 @@ import { judgeChatState } from './app-state-chats'
 import type { ChatState } from './app-state-chats'
 import { storedAppStateComplete } from './auth-store'
 import { tapEmitted } from './emitted'
+import type { EmittedMessages } from './emitted'
 import { OfflineCatchUp } from './offline-queue'
 import type { OfflineReport } from './offline-queue'
 import type { SocketContext, SocketHooks } from './connection'
@@ -173,7 +174,8 @@ export class Intake implements SocketHooks {
 	counterAt: number | null = null // the `creds.update` that set `accountSyncCounter`: Baileys' app-state sync after the history is done
 	historyPendingAt: number | null = null // a history notification Baileys acknowledged and is downloading: its `messaging-history.set` has not been emitted
 	readonly #createdAt = Date.now()
-	readonly #socket: WaSocket
+	readonly socket: WaSocket // the send's call of `sendMessage`
+	readonly emitted: EmittedMessages // what Baileys emitted, as the tap saw it: the send waits for its own message to show here
 	readonly #onChange: () => void
 	readonly #logged: LoggerTally
 	#maps = 0
@@ -194,7 +196,8 @@ export class Intake implements SocketHooks {
 	/** The tap goes in first: it must see every event, and an event can arrive as soon as the socket exists. */
 	constructor(socket: WaSocket, { creds, saveCreds, logged }: Pick<SocketContext, 'creds' | 'saveCreds' | 'logged'>, sql: Sql, onChange: () => void, history: HistoryAllowance) {
 		const emitted = tapEmitted(socket.ev, (event, data) => this.#seeHistory(event, data))
-		this.#socket = socket
+		this.emitted = emitted
+		this.socket = socket
 		const write = (events: IngestEvents, undecrypted = 0): void => {
 			const result = ingest(sql, events, {
 				receivedAt: Date.now(),
@@ -246,7 +249,7 @@ export class Intake implements SocketHooks {
 	 * read as Baileys' on the next tick, and nothing but the flag, which may never come, would close it.
 	 */
 	writeHeld(): boolean {
-		const { ev } = this.#socket
+		const { ev } = this.socket
 		if (!ev.isBuffering()) return false
 		this.bufferingAt = Date.now()
 		ev.flush()
@@ -272,7 +275,7 @@ export class Intake implements SocketHooks {
 		debt.triesLeft--
 		this.#creds.appStateOwed = debt.triesLeft
 		this.#saveCreds()
-		return this.#socket.resyncAppState(ALL_WA_PATCH_NAMES, true)
+		return this.socket.resyncAppState(ALL_WA_PATCH_NAMES, true)
 	}
 
 	/** Called at the end of a run that started owing the sync: clears the debt once the store holds every collection, or when the tries are spent. */
@@ -295,18 +298,18 @@ export class Intake implements SocketHooks {
 	 * no timeout, so Baileys' 60 s outlive the run, and it turns a timeout into an empty list of groups.
 	 */
 	async fetchGroups(timeoutMs: number): Promise<number | null> {
-		const id = this.#socket.generateMessageTag()
+		const id = this.socket.generateMessageTag()
 		let answer: BinaryNode | undefined
 		try {
-			answer = await this.#socket.query(participatingQuery(id), timeoutMs)
+			answer = await this.socket.query(participatingQuery(id), timeoutMs)
 		} catch (err) {
 			if (!timedOut(err)) throw err
 		} finally {
-			if (answer === undefined) this.#socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
+			if (answer === undefined) this.socket.ws.emit(`TAG:${id}`) // a send that rejects leaves Baileys' wait for this id registered with its timer
 		}
 		if (answer === undefined) return null
 		const groups = getBinaryNodeChildren(getBinaryNodeChild(answer, 'groups'), 'group').map((group) => extractGroupMetadata({ tag: 'result', attrs: {}, content: [group] }))
-		this.#socket.ev.emit('groups.update', groups)
+		this.socket.ev.emit('groups.update', groups)
 		return groups.length
 	}
 
@@ -317,7 +320,7 @@ export class Intake implements SocketHooks {
 
 	/** Releases what Baileys' buffer holds into ingest, then app state's chat updates whose chat no map stored, and returns once both have been written. */
 	beforeEnd(): void {
-		this.#socket.ev.flush()
+		this.socket.ev.flush()
 		this.#chatState?.release()
 	}
 
@@ -327,7 +330,7 @@ export class Intake implements SocketHooks {
 			maps: this.#maps,
 			lastMapMs: since(now, this.mapAt),
 			lastBufferingMs: since(now, this.bufferingAt),
-			buffering: this.#socket.ev.isBuffering(),
+			buffering: this.socket.ev.isBuffering(),
 			mapEvents: { ...this.#mapEvents },
 			upserts: { ...this.#upserts },
 			ib: Object.fromEntries(Object.entries(this.#ib).map(([tag, { firstAt, ...seen }]) => [tag, { ...seen, firstMs: firstAt - (this.openAt ?? this.#createdAt) }])),

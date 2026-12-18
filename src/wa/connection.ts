@@ -10,7 +10,7 @@ import type { CreateSocket, LoggerTally, WaSocket } from './socket-options'
 export const SETTLE_MS = 30_000 // a connection nothing manages: the page's check, or a pairing connection the first sync did not take over
 
 /** What opened a connection. Add a name when a new path opens one. `alarm` and `command` are a sync's triggers. */
-export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake' | 'alarm' | 'command'
+export type ConnectName = 'pairing' | 'pairingRestart' | 'status' | 'logout' | 'handshake' | 'alarm' | 'command' | 'send'
 
 const FIRST_SYNC: ReadonlySet<ConnectName> = new Set(['pairing', 'pairingRestart'])
 

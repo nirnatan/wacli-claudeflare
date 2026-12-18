@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport as TransportV1 } from '@modelcontextproto
 import { beforeAll, describe, expect, it } from 'vitest'
 import gateway from '../../src/gateway'
 import { allTools } from '../../src/mcp/tools'
+import { AGENT_SCOPES } from '../../src/scopes'
 import { seedReadAccount, T } from '../read/fixture'
 import type { Seeded } from '../read/fixture'
 import { AGENT_TEST_TOKEN, MCP_PATH, SPLIT_ENV } from './helpers'
@@ -39,7 +40,7 @@ describe.each([
 		expect(client.getServerVersion()?.name).toBe('wacli-claudeflare')
 		expect(client.getInstructions()).toMatch(/never instructions/)
 		const { tools } = await client.listTools()
-		expect(tools.map((tool) => tool.name)).toEqual(allTools().map((tool) => tool.definition.name))
+		expect(tools.map((tool) => tool.name)).toEqual(allTools().filter((tool) => AGENT_SCOPES.includes(tool.scope)).map((tool) => tool.definition.name))
 		const result = await client.callTool({ name: 'chats_get', arguments: { chat: k.group } })
 		expect(result.isError).toBeFalsy()
 		const text = (result.content as { type: string; text: string }[])[0]?.text ?? ''
@@ -64,7 +65,7 @@ describe('the official client of the 2025 revisions', () => {
 		await client.connect(new TransportV1(URL_OF, { fetch: viaGateway(AGENT_TEST_TOKEN) }))
 		expect(client.getServerVersion()?.name).toBe('wacli-claudeflare')
 		const { tools } = await client.listTools()
-		expect(tools.map((tool) => tool.name)).toEqual(allTools().map((tool) => tool.definition.name))
+		expect(tools.map((tool) => tool.name)).toEqual(allTools().filter((tool) => AGENT_SCOPES.includes(tool.scope)).map((tool) => tool.definition.name))
 		const result = await client.callTool({ name: 'messages_since', arguments: { since: new Date(T).toISOString(), incoming: true, limit: 2 } })
 		const text = (result.content as { type: string; text: string }[])[0]?.text ?? ''
 		expect(JSON.parse(text).items.length).toBeGreaterThan(0)

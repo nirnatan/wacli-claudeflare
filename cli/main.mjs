@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util'
 import { checkedAccount, checkedToken, checkedUrl, DEFAULT_ACCOUNT, describeConfig, loadConfig, writeConfig } from './config.mjs'
 import { EXIT, Failure, usage } from './errors.mjs'
 import { commandHelp, programHelp } from './help.mjs'
-import { buildRequest, send } from './request.mjs'
+import { buildRequest, download, send, STDIN_FLAGS } from './request.mjs'
 import { SPEC } from './spec.mjs'
 
 const BUILD_ID = /^[0-9a-f]{12}$/
@@ -91,13 +91,25 @@ async function dispatch(argv, ctx) {
     return { stdout: JSON.stringify(describeConfig(ctx)), exit: EXIT.ok }
   }
   const { command, rest } = resolve(SPEC, argv)
-  const options = { help: { type: 'boolean', short: 'h' }, timeout: { type: 'string' }, ...Object.fromEntries(command.params.map((param) => [param.name, { type: param.type === 'boolean' ? 'boolean' : 'string' }])) }
+  const stdinParams = command.params.filter((param) => STDIN_FLAGS.has(param.name))
+  const options = {
+    help: { type: 'boolean', short: 'h' },
+    timeout: { type: 'string' },
+    ...Object.fromEntries(command.params.map((param) => [param.name, { type: param.type === 'boolean' ? 'boolean' : 'string' }])),
+    ...Object.fromEntries(stdinParams.map((param) => [`${param.name}-stdin`, { type: 'boolean' }])),
+  }
   const { values, positionals } = parsed(rest, options)
   if (values.help) return { stdout: commandHelp(command), exit: EXIT.ok }
   if (positionals.length > 0) throw usage('flags only: write each value after its flag, as --limit 5')
+  for (const param of stdinParams) {
+    if (!values[`${param.name}-stdin`]) continue
+    if (values[param.name] !== undefined) throw usage(`give --${param.name} or --${param.name}-stdin, not both`)
+    if (ctx.stdin.isTTY) throw usage(`pipe the ${param.name} in on stdin`)
+    values[param.name] = (await readAll(ctx.stdin)).replace(/\r?\n$/, '') // one trailing newline: echo and heredocs add it
+  }
   const timeoutMs = timeoutOf(values.timeout)
   const request = buildRequest(command, values, loadConfig(ctx))
-  const result = await send(request, { fetch: ctx.fetch, timeoutMs })
+  const result = command.answer === 'bytes' ? await download(request, { fetch: ctx.fetch, timeoutMs, out: values.out, overwrite: values.overwrite === true }) : await send(request, { fetch: ctx.fetch, timeoutMs })
   return { ...result, notice: staleNotice(ctx.build, result.build, request.url) }
 }
 

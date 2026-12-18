@@ -1,16 +1,17 @@
 import { env } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_KEY_SHAPE, ensureApiKeysTable, generatedKeyScopes, MAX_API_KEYS, newApiKey, sha256Hex } from '../src/api-key'
+import { API_KEY_SHAPE, ensureApiKeysTable, generatedKey, MAX_API_KEYS, newApiKey, sha256Hex } from '../src/api-key'
 import type { KeyGrant } from '../src/api-key'
 import { AUTH_CACHE_MS as KEY_CACHE_MS, AuthLookupFailed as KeyLookupFailed, FAILED_LOOKUP_MS, forgetDeploymentAuth as forgetStoredKey } from '../src/deployment-auth'
-import { bearerScopes, holdsASecret } from '../src/auth'
+import { holdsASecret } from '../src/auth'
 import { runCommand } from '../src/commands/run'
-import { ALL_SCOPES, AGENT_SCOPES, SEND_KEY_SCOPES } from '../src/scopes'
-import type { Scope } from '../src/scopes'
+import { AGENT_SCOPES, PAGES_CALLER, SEND_KEY_SCOPES } from '../src/scopes'
+import type { Caller } from '../src/scopes'
+import type { SendMode } from '../src/scopes'
 import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
-import { AGENT_TEST_TOKEN, API, api, captureLogs, SAME, SHARED, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
+import { AGENT_CALLER, AGENT_TEST_TOKEN, API, api, captureLogs, keyScopes, SAME, scopesOf, SHARED, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
 import type { LoggedLine } from './helpers'
 import { plain as pagePlain, readPage, signIn, ui } from './ui-helpers'
 import { accountPage, newKeyPage, sendAvailability } from '../src/ui/views'
@@ -18,11 +19,11 @@ import { accountPage, newKeyPage, sendAvailability } from '../src/ui/views'
 const KEY_IN_PAGE = /wa_[A-Za-z0-9_-]{43}/
 
 type KeyCommand = 'key.create' | 'key.rotate' | 'key.revoke'
-const asKeyHolder = (name: KeyCommand, params: unknown = {}, scopes: readonly Scope[] = ALL_SCOPES) => runCommand(env, 'default', name, params, scopes)
+const asKeyHolder = (name: KeyCommand, params: unknown = {}, caller: Caller = PAGES_CALLER) => runCommand(env, 'default', name, params, caller)
 const inDefault = <T>(body: (account: import('../src/account').Account, state: DurableObjectState) => T | Promise<T>) => runInDurableObject(env.ACCOUNT.getByName('default'), body)
 const storedRows = () => inDefault((_account, state) => state.storage.sql.exec('SELECT * FROM api_keys ORDER BY id').toArray())
 const grants = async () => (await env.ACCOUNT.getByName('default').deploymentAuth()).keys
-const status = async () => ((await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES)) as { ok: true; value: { apiKeys: { id: number; name: string; createdAt: string; send: boolean }[] } }).value.apiKeys
+const status = async () => ((await runCommand(env, 'default', 'auth.status', {}, PAGES_CALLER)) as { ok: true; value: { apiKeys: { id: number; name: string; createdAt: string; send: string; chats: unknown[] }[] } }).value.apiKeys
 
 beforeEach(async () => {
 	forgetStoredKey()
@@ -90,14 +91,14 @@ describe('making, rotating and revoking on the pages', () => {
 		expect(account).toMatch(/Claude Code<\/h3><span class="pill ok">Read and sync<\/span><\/div>\s*<p class="muted">Made \d{4}-\d{2}-\d{2} \d\d:\d\d UTC\. It can read and sync, and cannot send\./)
 		const stored = await storedRows()
 		expect(JSON.stringify(stored)).not.toContain(key) // only the hash is kept
-		expect(stored).toEqual([{ id: expect.any(Number), name: 'Claude Code', hash: await sha256Hex(key), created_at: expect.any(Number), send: 0 }])
+		expect(stored).toEqual([{ id: expect.any(Number), name: 'Claude Code', hash: await sha256Hex(key), created_at: expect.any(Number), send: 0, send_mode: 'none' }])
 	})
 
 	it('is accepted as a bearer in a shared and a split deploy, with read and sync', async () => {
 		const key = await generate(await signIn())
 		for (const deploy of [SHARED, SPLIT_ENV]) {
 			expect((await chats(key, deploy)).status).toBe(200)
-			expect(await bearerScopes(deploy, key)).toEqual(['read', 'sync'])
+			expect(await scopesOf(deploy, key)).toEqual(['read', 'sync'])
 		}
 	})
 
@@ -113,7 +114,7 @@ describe('making, rotating and revoking on the pages', () => {
 
 	it('rotates one key: its old secret is refused at once, the new one works, and the others, the name and the send choice stay', async () => {
 		const cookie = await signIn()
-		const sender = await make(cookie, { send: 'on' })
+		const sender = await make(cookie, { send: 'listed' })
 		const other = await make(cookie)
 		const res = await ui('/ui/key/rotate', { method: 'POST', form: { id: String(sender.id), confirm: 'on' }, cookie })
 		expect(res.status).toBe(200)
@@ -122,10 +123,10 @@ describe('making, rotating and revoking on the pages', () => {
 		const fresh = KEY_IN_PAGE.exec(text)?.[0] as string
 		expect(text).toContain(sender.name)
 		expect(text).toContain('Its earlier secret stops working within 30 seconds.')
-		expect(text).toContain('This key can read, sync and send.')
+		expect(text).toContain('send text to the chats listed below')
 		expect(fresh).not.toBe(sender.key)
 		expect((await chats(sender.key)).status).toBe(401)
-		expect(await bearerScopes(SPLIT_ENV, fresh)).toEqual(['read', 'sync', 'send'])
+		expect(await scopesOf(SPLIT_ENV, fresh)).toEqual(['read', 'sync', 'send'])
 		expect((await chats(other.key)).status).toBe(200)
 		expect((await status()).map(({ id, name }) => [id, name])).toEqual([[sender.id, sender.name], [other.id, other.name]])
 	})
@@ -217,8 +218,8 @@ describe('making, rotating and revoking on the pages', () => {
 		expect(page.forms.filter((form) => form === 'Rotate this key -> /ui/key/rotate')).toHaveLength(2)
 		expect(page.forms.filter((form) => form === 'Revoke this key -> /ui/key/revoke')).toHaveLength(2)
 		expect(page.forms).toContain('Make a key -> /ui/key/create')
-		expect(page.text.match(/name="confirm" required/g)).toHaveLength(4)
-		expect(page.text.match(/<input type="hidden" name="id" value="\d+">/g)).toHaveLength(4)
+		expect(page.text.match(/name="confirm" required/g)).toHaveLength(6) // rotate, revoke and change what it may send, for each of two keys
+		expect(page.text.match(/<input type="hidden" name="id" value="\d+">/g)).toHaveLength(6)
 		expect(page.text).toContain('stops working within 30 seconds')
 	})
 
@@ -240,9 +241,9 @@ describe('making, rotating and revoking on the pages', () => {
 		expect(text).not.toContain('will not work until')
 		const broken = await (await rotate(TOO_SHORT)).text()
 		expect(broken).toContain('AGENT_TOKEN is shorter than 32 characters, so the API accepts no bearer token until it is replaced. This key will not work until that is fixed.')
-		expect(newKeyPage('created', 'n', 'wa_x', false, 'https://h.test', { mode: 'misconfigured', problem: 'too-short' }, 'password').text).toContain('AGENT_TOKEN is shorter than 32 characters')
-		expect(newKeyPage('created', 'n', 'wa_x', false, 'https://h.test', { mode: 'split' }, 'password').text).toContain('just made')
-		expect(newKeyPage('created', 'n', 'wa_x', false, 'https://h.test', { mode: 'split' }, 'password').text).not.toContain('earlier secret')
+		expect(newKeyPage('created', 'n', 'wa_x', 'none', 'https://h.test', { mode: 'misconfigured', problem: 'too-short' }, 'password').text).toContain('AGENT_TOKEN is shorter than 32 characters')
+		expect(newKeyPage('created', 'n', 'wa_x', 'none', 'https://h.test', { mode: 'split' }, 'password').text).toContain('just made')
+		expect(newKeyPage('created', 'n', 'wa_x', 'none', 'https://h.test', { mode: 'split' }, 'password').text).not.toContain('earlier secret')
 	})
 
 	it('refuses a request that did not come from this site, and one with no session', async () => {
@@ -280,29 +281,29 @@ describe('whether a key may send', () => {
 	it('is off unless the box is ticked, is its own for each key, and is shown', async () => {
 		const cookie = await signIn()
 		const plain = await make(cookie)
-		const sending = await make(cookie, { send: 'on' })
-		expect(await bearerScopes(SPLIT_ENV, plain.key)).toEqual(['read', 'sync'])
-		expect(await bearerScopes(SPLIT_ENV, sending.key)).toEqual(['read', 'sync', 'send'])
-		expect(await grants()).toEqual([{ hash: await sha256Hex(plain.key), send: false }, { hash: await sha256Hex(sending.key), send: true }])
+		const sending = await make(cookie, { send: 'listed' })
+		expect(await scopesOf(SPLIT_ENV, plain.key)).toEqual(['read', 'sync'])
+		expect(await scopesOf(SPLIT_ENV, sending.key)).toEqual(['read', 'sync', 'send'])
+		expect(await grants()).toEqual([{ id: plain.id, hash: await sha256Hex(plain.key), send: 'none' }, { id: sending.id, hash: await sha256Hex(sending.key), send: 'listed' }])
 		const page = pagePlain(await (await ui('/ui/accounts/default', { cookie })).text())
 		expect(page).toContain('It can read and sync, and cannot send.')
-		expect(page).toContain('It can read and sync and send.')
-		expect(await (await ui('/ui/key/create', { method: 'POST', form: { name: 'third', send: 'on' }, cookie })).text()).toContain('This key can read, sync and send.')
+		expect(page).toContain('send text to the chats listed below')
+		expect(await (await ui('/ui/key/create', { method: 'POST', form: { name: 'third', send: 'listed' }, cookie })).text()).toContain('send text to the chats listed below')
 	})
 
 	it('survives a rotation of the key that has it, and a rotation of another key does not touch it', async () => {
 		const cookie = await signIn()
-		const sending = await make(cookie, { send: 'on' })
+		const sending = await make(cookie, { send: 'listed' })
 		const plain = await make(cookie)
 		const rotated = KEY_IN_PAGE.exec(await (await ui('/ui/key/rotate', { method: 'POST', form: { id: String(plain.id), confirm: 'on' }, cookie })).text())?.[0] as string
-		expect(await bearerScopes(SPLIT_ENV, rotated)).toEqual(['read', 'sync'])
-		expect(await bearerScopes(SPLIT_ENV, sending.key)).toEqual(['read', 'sync', 'send'])
+		expect(await scopesOf(SPLIT_ENV, rotated)).toEqual(['read', 'sync'])
+		expect(await scopesOf(SPLIT_ENV, sending.key)).toEqual(['read', 'sync', 'send'])
 	})
 
 	it('is never carried by the two secrets', async () => {
-		await generate(await signIn(), { send: 'on' })
+		await generate(await signIn(), { send: 'listed' })
 		for (const deploy of [SHARED, SPLIT_ENV]) {
-			for (const token of [API, AGENT_TEST_TOKEN]) expect(await bearerScopes(deploy, token)).not.toContain('send')
+			for (const token of [API, AGENT_TEST_TOKEN]) expect(await scopesOf(deploy, token)).not.toContain('send')
 		}
 		expect(SEND_KEY_SCOPES).toEqual(['read', 'sync', 'send'])
 		expect(AGENT_SCOPES).not.toContain('send')
@@ -314,19 +315,19 @@ describe('whether a key may send', () => {
 		expect(text).toContain('No key has been made.')
 	})
 
-	it('names the warning and, while no command sends, says so; and says read only when one does', () => {
-		const key = (send: boolean) => [{ id: 1, name: 'n', createdAt: '2026-12-17T00:00:00.000Z', send }]
-		const pageStatus = (send: boolean) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: key(send), pageAuth: { password: null, access: null } })
+	it('names the warning, and says when the deploy is read only', () => {
+		const key = (send: SendMode) => [{ id: 1, name: 'n', createdAt: '2026-12-17T00:00:00.000Z', send, chats: [] }]
+		const pageStatus = (send: SendMode) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: key(send), pickableChats: [], pageAuth: { password: null, access: null } })
 		const VIEW = { setBy: null, host: 'h.test' } as const
-		const none = accountPage('default', pageStatus(false), { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text // no send command exists yet
-		expect(none).toContain('no command that sends yet')
+		const none = accountPage('default', pageStatus('none'), { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text 
+		expect(none).toContain('This deploy is read only')
 		expect(none).toContain('can try to instruct it')
-		expect(sendAvailability(true, { mode: 'read-only' })).toMatchObject({ text: expect.stringContaining('This deploy is read only') })
-		expect(sendAvailability(true, { mode: 'read-send' })).toBe(false)
-		const open = accountPage('default', pageStatus(true), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
-		expect(open).toContain('It can read and sync and send.')
-		expect(newKeyPage('rotated', 'n', 'wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('read, sync and send')
-		expect(newKeyPage('rotated', 'n', 'wa_x', true, 'https://h.test', { mode: 'split' }, 'access').text).toContain('<p class="key" id="api-key">wa_x</p>\n<p><button type="button" class="primary" data-copy="api-key" hidden>Copy key</button></p>')
+		expect(sendAvailability({ mode: 'read-only' })).toMatchObject({ text: expect.stringContaining('This deploy is read only') })
+		expect(sendAvailability({ mode: 'read-send' })).toBe(false)
+		const open = accountPage('default', pageStatus('listed'), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
+		expect(open).toContain('send text to the chats listed below')
+		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('send text to the chats listed below')
+		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('<p class="key" id="api-key">wa_x</p>\n<p><button type="button" class="primary" data-copy="api-key" hidden>Copy key</button></p>')
 	})
 })
 
@@ -340,11 +341,11 @@ describe('what a key-shaped bearer costs', () => {
 		return { calls, deploy: keyStub(async () => (calls.n++, answer)) }
 	}
 	const shaped = newApiKey()
-	const stored = async (send: boolean): Promise<KeyGrant> => ({ hash: await sha256Hex(shaped), send })
+	const stored = async (send: boolean): Promise<KeyGrant> => ({ id: 7, hash: await sha256Hex(shaped), send: send ? 'listed' : 'none' })
 
 	it('makes no object call for a bearer that does not have the key\'s shape', async () => {
 		const { calls, deploy } = counting([])
-		for (const token of ['nope', '', API, AGENT_TEST_TOKEN, `wa_${'a'.repeat(42)}`]) expect(await bearerScopes(deploy, token)).toEqual(token === AGENT_TEST_TOKEN ? AGENT_SCOPES : [])
+		for (const token of ['nope', '', API, AGENT_TEST_TOKEN, `wa_${'a'.repeat(42)}`]) expect(await scopesOf(deploy, token)).toEqual(token === AGENT_TEST_TOKEN ? AGENT_SCOPES : [])
 		expect(calls.n).toBe(0)
 	})
 
@@ -370,50 +371,62 @@ describe('what a key-shaped bearer costs', () => {
 	it('holds what the key may do with its hash', async () => {
 		for (const [send, scopes] of [[false, ['read', 'sync']], [true, ['read', 'sync', 'send']]] as const) {
 			forgetStoredKey()
-			expect(await generatedKeyScopes(counting([await stored(send)]).deploy, shaped)).toEqual(scopes)
+			expect(await keyScopes(counting([await stored(send)]).deploy, shaped)).toEqual(scopes)
 		}
 		forgetStoredKey()
-		expect(await generatedKeyScopes(counting([await stored(true)]).deploy, newApiKey())).toEqual([]) // a key-shaped bearer that is not the key
+		expect(await keyScopes(counting([await stored(true)]).deploy, newApiKey())).toEqual([]) // a key-shaped bearer that is not the key
+	})
+
+	it('grants send only for a setting this version knows and a whole id: the previous version\'s answer is a key that reads', async () => {
+		const hash = await sha256Hex(shaped)
+		for (const grant of [{ hash, send: false }, { hash, send: true }, { hash, send: 'any' }, { id: 5, hash, send: 'everyone' }, { id: 1.5, hash, send: 'any' }, { id: 5, hash, send: 'none' }]) {
+			forgetStoredKey()
+			expect(await keyScopes(counting([grant as never]).deploy, shaped), JSON.stringify(grant)).toEqual(['read', 'sync'])
+		}
+		for (const send of ['listed', 'any']) {
+			forgetStoredKey()
+			expect(await generatedKey(counting([{ id: 5, hash, send } as never]).deploy, shaped)).toEqual({ scopes: ['read', 'sync', 'send'], keyId: 5 })
+		}
 	})
 
 	it('gives each key its own scopes whichever place it holds among 20', async () => {
-		const others = await Promise.all(Array.from({ length: 19 }, async () => ({ hash: await sha256Hex(newApiKey()), send: false })))
+		const others = await Promise.all(Array.from({ length: 19 }, async (): Promise<KeyGrant> => ({ id: 100, hash: await sha256Hex(newApiKey()), send: 'none' })))
 		for (const position of [0, 7, 19]) {
 			for (const send of [false, true]) {
 				forgetStoredKey()
 				const list = [...others]
 				list.splice(position, 0, await stored(send))
-				expect([position, await generatedKeyScopes(counting(list).deploy, shaped)]).toEqual([position, send ? ['read', 'sync', 'send'] : ['read', 'sync']])
+				expect([position, await keyScopes(counting(list).deploy, shaped)]).toEqual([position, send ? ['read', 'sync', 'send'] : ['read', 'sync']])
 			}
 		}
 	})
 
 	it('treats an answer without keys, as an object still on the previous version gives, as no key: the 401, not a failure', async () => {
 		const old = withEnv({ AGENT_TOKEN: AGENT_TEST_TOKEN, ACCOUNT: { getByName: () => ({ deploymentAuth: async () => ({ key: { hash: 'x', send: false }, pages: { secret: null, access: null } }) }) } })
-		expect(await generatedKeyScopes(old, shaped)).toEqual([])
+		expect(await keyScopes(old, shaped)).toEqual([])
 		expect((await chats(shaped, old)).status).toBe(401)
 	})
 
 	it('does not let one key\'s send choice reach another', async () => {
 		const other = newApiKey()
-		const list = [{ hash: await sha256Hex(other), send: true }, await stored(false)]
-		expect(await generatedKeyScopes(counting(list).deploy, shaped)).toEqual(['read', 'sync'])
+		const list: KeyGrant[] = [{ id: 8, hash: await sha256Hex(other), send: 'listed' }, await stored(false)]
+		expect(await keyScopes(counting(list).deploy, shaped)).toEqual(['read', 'sync'])
 		forgetStoredKey()
-		expect(await generatedKeyScopes(counting(list).deploy, other)).toEqual(['read', 'sync', 'send'])
+		expect(await keyScopes(counting(list).deploy, other)).toEqual(['read', 'sync', 'send'])
 	})
 
 	it('drops the cache of the isolate that rotated, and a call in flight cannot put the old answer back', async () => {
 		const resolvers: ((grants: KeyGrant[]) => void)[] = []
 		const deploy = keyStub(() => new Promise<KeyGrant[]>((resolve) => resolvers.push(resolve)))
-		const slow = generatedKeyScopes(deploy, shaped)
+		const slow = keyScopes(deploy, shaped)
 		forgetStoredKey() // a rotation lands while the old answer is on its way
-		const fresh = generatedKeyScopes(deploy, shaped)
+		const fresh = keyScopes(deploy, shaped)
 		expect(resolvers).toHaveLength(2)
 		resolvers[1]?.([]) // the new answer first, the old one after it
 		expect(await fresh).toEqual([])
 		resolvers[0]?.([await stored(true)])
 		expect(await slow).toEqual(['read', 'sync', 'send']) // that request had asked before the change
-		expect(await generatedKeyScopes(deploy, shaped)).toEqual([])
+		expect(await keyScopes(deploy, shaped)).toEqual([])
 		expect(resolvers).toHaveLength(2)
 	})
 })
@@ -482,13 +495,13 @@ describe('a key lookup that fails', () => {
 		captureLogs()
 		const rejections: ((error: Error) => void)[] = []
 		const deploy = keyStub(() => new Promise<KeyGrant[]>((_resolve, reject) => rejections.push(reject)))
-		const stale = generatedKeyScopes(deploy, shaped())
+		const stale = keyScopes(deploy, shaped())
 		forgetStoredKey()
-		const fresh = generatedKeyScopes(deploy, shaped())
+		const fresh = keyScopes(deploy, shaped())
 		rejections[0]?.(new Error('lost'))
 		await expect(stale).rejects.toThrow(KeyLookupFailed)
 		vi.advanceTimersByTime(FAILED_LOOKUP_MS + 1) // the old failure's window is over, the newer call's has not begun
-		const joined = generatedKeyScopes(deploy, shaped())
+		const joined = keyScopes(deploy, shaped())
 		expect(rejections).toHaveLength(2) // the newer call was not forgotten, so this request joined it
 		rejections[1]?.(new Error('lost too'))
 		await expect(fresh).rejects.toThrow(KeyLookupFailed)
@@ -502,7 +515,7 @@ describe('every auth mode', () => {
 		const key = await generate(await signIn())
 		for (const deploy of [SHARED, SPLIT_ENV]) expect((await api('/v1/version', { token: key, env: deploy })).status).toBe(200)
 		for (const deploy of [SAME, TOO_SHORT]) {
-			expect(await bearerScopes(deploy, key)).toEqual([])
+			expect(await scopesOf(deploy, key)).toEqual([])
 			expect((await chats(key, deploy)).status).toBe(500)
 			expect((await api('/v1/version', { token: key, env: deploy })).status).toBe(200) // the owner reads what is wrong
 		}
@@ -532,8 +545,8 @@ describe('the commands', () => {
 	const created = (value: unknown) => (value as { value: { id: number; name: string; key: string } }).value
 
 	it('are the pages\': an agent\'s scopes are refused, and the parameters are checked', async () => {
-		for (const [name, params] of [['key.create', { name: 'a' }], ['key.rotate', { id: 1 }], ['key.revoke', { id: 1 }]] as const) expect(await asKeyHolder(name, params, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
-		expect(await asKeyHolder('key.create', { name: 'a', send: 'yes' })).toEqual({ ok: false, code: 'params', error: 'send must be a boolean' })
+		for (const [name, params] of [['key.create', { name: 'a' }], ['key.rotate', { id: 1 }], ['key.revoke', { id: 1 }]] as const) expect(await asKeyHolder(name, params, AGENT_CALLER)).toMatchObject({ ok: false, code: 'forbidden' })
+		expect(await asKeyHolder('key.create', { name: 'a', send: true })).toEqual({ ok: false, code: 'params', error: 'send must be one of none, listed, any' })
 		expect(await asKeyHolder('key.create', { name: 'a', other: 1 })).toMatchObject({ ok: false, code: 'params' })
 		expect(await asKeyHolder('key.create', {})).toMatchObject({ ok: false, code: 'params', error: 'name is required' })
 		expect(await asKeyHolder('key.create', { name: 1 })).toEqual({ ok: false, code: 'params', error: 'name must be text' })
@@ -555,9 +568,9 @@ describe('the commands', () => {
 	})
 
 	it('create a key and return it once, with its id, name, time and send', async () => {
-		const first = await asKeyHolder('key.create', { name: 'Claude', send: true })
-		expect(first).toEqual({ ok: true, value: { id: expect.any(Number), name: 'Claude', key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: true } })
-		expect(await grants()).toEqual([{ hash: await sha256Hex(created(first).key), send: true }])
+		const first = await asKeyHolder('key.create', { name: 'Claude', send: 'listed' })
+		expect(first).toEqual({ ok: true, value: { id: expect.any(Number), name: 'Claude', key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: 'listed' } })
+		expect(await grants()).toEqual([{ id: created(first).id, hash: await sha256Hex(created(first).key), send: 'listed' }])
 		expect(JSON.stringify(await status())).not.toContain(created(first).key)
 	})
 
@@ -575,17 +588,17 @@ describe('the commands', () => {
 	it('let one of three creations of one name that arrive together win, whichever finishes its hash first', async () => {
 		const results = await Promise.all([asKeyHolder('key.create', { name: 'Race' }), asKeyHolder('key.create', { name: 'Race' }), asKeyHolder('key.create', { name: 'Race' })])
 		expect(results.map((result) => (result.ok ? 'ok' : result.code)).sort()).toEqual(['conflict', 'conflict', 'ok'])
-		expect(await grants()).toEqual([{ hash: await sha256Hex(created(results.find((result) => result.ok)).key), send: false }])
+		expect(await grants()).toEqual([{ id: created(results.find((result) => result.ok)).id, hash: await sha256Hex(created(results.find((result) => result.ok)).key), send: 'none' }])
 	})
 
 	it('rotate a key: a new secret and time, the same id, name and send; an unknown id is not found', async () => {
-		const made = created(await asKeyHolder('key.create', { name: 'Rotated', send: true }))
+		const made = created(await asKeyHolder('key.create', { name: 'Rotated', send: 'listed' }))
 		const before = (await storedRows())[0] as { created_at: number }
 		await new Promise((resolve) => setTimeout(resolve, 5))
 		const rotated = await asKeyHolder('key.rotate', { id: made.id })
-		expect(rotated).toEqual({ ok: true, value: { id: made.id, name: 'Rotated', key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: true } })
+		expect(rotated).toEqual({ ok: true, value: { id: made.id, name: 'Rotated', key: expect.stringMatching(API_KEY_SHAPE), createdAt: expect.stringMatching(/Z$/), send: 'listed' } })
 		expect(created(rotated).key).not.toBe(made.key)
-		expect(await grants()).toEqual([{ hash: await sha256Hex(created(rotated).key), send: true }])
+		expect(await grants()).toEqual([{ id: made.id, hash: await sha256Hex(created(rotated).key), send: 'listed' }])
 		expect(((await storedRows())[0] as { created_at: number }).created_at).toBeGreaterThan(before.created_at)
 		expect(await asKeyHolder('key.rotate', { id: made.id + 100 })).toEqual({ ok: false, code: 'not_found', error: 'there is no such key: take the id from the keys listed on the account page' })
 		expect(await grants()).toHaveLength(1)
@@ -603,7 +616,7 @@ describe('the commands', () => {
 	it('revoke a key, and say not found for one that is gone', async () => {
 		const [a, b] = [created(await asKeyHolder('key.create', { name: 'A' })), created(await asKeyHolder('key.create', { name: 'B' }))]
 		expect(await asKeyHolder('key.revoke', { id: a.id })).toEqual({ ok: true, value: { revoked: true } })
-		expect(await grants()).toEqual([{ hash: await sha256Hex(b.key), send: false }])
+		expect(await grants()).toEqual([{ id: b.id, hash: await sha256Hex(b.key), send: 'none' }])
 		expect(await asKeyHolder('key.revoke', { id: a.id })).toMatchObject({ ok: false, code: 'not_found' })
 	})
 
@@ -618,21 +631,21 @@ describe('the commands', () => {
 			const out: Record<string, { written: number; read: number }> = {}
 			out.check0 = await step(() => account.deploymentAuth())
 			let id = 0
-			out.create = await step(async () => void (id = (((await account.execute('key.create', { name: 'one' }, ALL_SCOPES)) as { value: { id: number } }).value.id)))
-			out.refused = await step(() => account.execute('key.create', { name: 'one' }, ALL_SCOPES))
+			out.create = await step(async () => void (id = (((await account.execute('key.create', { name: 'one' }, PAGES_CALLER)) as { value: { id: number } }).value.id)))
+			out.refused = await step(() => account.execute('key.create', { name: 'one' }, PAGES_CALLER))
 			out.check1 = await step(() => account.deploymentAuth())
-			out.rotate = await step(() => account.execute('key.rotate', { id }, ALL_SCOPES))
-			for (let i = 1; i < MAX_API_KEYS; i++) await account.execute('key.create', { name: `k${i}` }, ALL_SCOPES)
-			out.refusedFull = await step(() => account.execute('key.create', { name: 'more' }, ALL_SCOPES))
+			out.rotate = await step(() => account.execute('key.rotate', { id }, PAGES_CALLER))
+			for (let i = 1; i < MAX_API_KEYS; i++) await account.execute('key.create', { name: `k${i}` }, PAGES_CALLER)
+			out.refusedFull = await step(() => account.execute('key.create', { name: 'more' }, PAGES_CALLER))
 			out.check20 = await step(() => account.deploymentAuth())
-			out.status20 = await step(() => account.execute('auth.status', {}, ALL_SCOPES))
-			out.revoke = await step(() => account.execute('key.revoke', { id }, ALL_SCOPES))
-			out.revokeAgain = await step(() => account.execute('key.revoke', { id }, ALL_SCOPES))
+			out.status20 = await step(() => account.execute('auth.status', {}, PAGES_CALLER))
+			out.revoke = await step(() => account.execute('key.revoke', { id }, PAGES_CALLER))
+			out.revokeAgain = await step(() => account.execute('key.revoke', { id }, PAGES_CALLER))
 			return out
 		})
 		expect(counts).toEqual({
 			check0: { written: 0, read: 2 }, // the keys' scan finds nothing and the engine counts it, and the pages' sign-in row
-			create: { written: 4, read: 2 }, // the row, its two unique indexes and the id counter, which a reused id would cost an old tab's Revoke; reads: the id it returns, and the name's index
+			create: { written: 4, read: 3 }, // one read more than before send_mode, measured; the row, its two unique indexes and the id counter, which a reused id would cost an old tab's Revoke; reads: the id it returns, and the name's index
 			refused: { written: 0, read: 1 }, // the name's index entry
 			check1: { written: 0, read: 2 },
 			rotate: { written: 2, read: 2 }, // the row and the hash's index entry
@@ -646,15 +659,15 @@ describe('the commands', () => {
 
 	it('are reported by auth.status of the default account, oldest first, as ISO times and never a hash; another account holds none', async () => {
 		expect(await status()).toEqual([])
-		await asKeyHolder('key.create', { name: 'Older', send: true })
+		await asKeyHolder('key.create', { name: 'Older', send: 'listed' })
 		await asKeyHolder('key.create', { name: 'Newer' })
 		expect(await status()).toEqual([
-			{ id: expect.any(Number), name: 'Older', createdAt: expect.stringMatching(/Z$/), send: true },
-			{ id: expect.any(Number), name: 'Newer', createdAt: expect.stringMatching(/Z$/), send: false },
+			{ id: expect.any(Number), name: 'Older', createdAt: expect.stringMatching(/Z$/), send: 'listed', chats: [] },
+			{ id: expect.any(Number), name: 'Newer', createdAt: expect.stringMatching(/Z$/), send: 'none', chats: [] },
 		])
-		expect(await runCommand(env, 'key-elsewhere', 'auth.status', {}, ALL_SCOPES)).toMatchObject({ ok: true, value: { apiKeys: [] } })
-		expect(JSON.stringify(await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES))).not.toContain('hash')
-		expect(await runCommand(env, 'default', 'auth.status', {}, AGENT_SCOPES)).toMatchObject({ ok: false, code: 'forbidden' })
+		expect(await runCommand(env, 'key-elsewhere', 'auth.status', {}, PAGES_CALLER)).toMatchObject({ ok: true, value: { apiKeys: [] } })
+		expect(JSON.stringify(await runCommand(env, 'default', 'auth.status', {}, PAGES_CALLER))).not.toContain('hash')
+		expect(await runCommand(env, 'default', 'auth.status', {}, AGENT_CALLER)).toMatchObject({ ok: false, code: 'forbidden' })
 	})
 
 	it('fail on the page as a failure page that links to the default account', async () => {
@@ -684,10 +697,10 @@ describe('the previous version\'s one key', () => {
 
 	it.each([[0, ['read', 'sync']], [1, ['read', 'sync', 'send']]] as const)('moves the key (send %i) to api_keys as First key with its hash, time and send, so the same bearer has the same scopes', async (send, scopes) => {
 		await seed([{ hash: await sha256Hex(KNOWN), send }])
-		expect(await bearerScopes(SPLIT_ENV, KNOWN)).toEqual(scopes)
-		expect(await storedRows()).toEqual([{ id: expect.any(Number), name: 'First key', hash: await sha256Hex(KNOWN), created_at: 1700000000000, send }])
+		expect(await scopesOf(SPLIT_ENV, KNOWN)).toEqual(scopes)
+		expect(await storedRows()).toEqual([{ id: expect.any(Number), name: 'First key', hash: await sha256Hex(KNOWN), created_at: 1700000000000, send: 0, send_mode: send === 1 ? 'listed' : 'none' }])
 		expect(await tables()).toEqual(['api_keys'])
-		expect(await status()).toEqual([{ id: expect.any(Number), name: 'First key', createdAt: '2023-11-14T22:13:20.000Z', send: send === 1 }])
+		expect(await status()).toEqual([{ id: expect.any(Number), name: 'First key', createdAt: '2023-11-14T22:13:20.000Z', send: send === 1 ? 'listed' : 'none', chats: [] }])
 	})
 
 	it('writes no row on any later start, and does not bring a revoked key back', async () => {
@@ -696,7 +709,7 @@ describe('the previous version\'s one key', () => {
 		expect(await asKeyHolder('key.revoke', { id: first?.id })).toMatchObject({ ok: true })
 		await abortAllDurableObjects()
 		forgetStoredKey()
-		expect(await bearerScopes(SPLIT_ENV, KNOWN)).toEqual([])
+		expect(await scopesOf(SPLIT_ENV, KNOWN)).toEqual([])
 		expect(await tables()).toEqual(['api_keys'])
 		const written = await inDefault((account) => {
 			const before = account.sql.counts
@@ -725,9 +738,9 @@ describe('the previous version\'s one key', () => {
 		const rollback = newApiKey()
 		await lateOldKey(await sha256Hex(rollback), 1)
 		expect((await status()).map(({ name }) => name)).toEqual(['First key', 'Later', 'Key from rollback'])
-		expect(await bearerScopes(SPLIT_ENV, KNOWN)).toEqual(['read', 'sync'])
+		expect(await scopesOf(SPLIT_ENV, KNOWN)).toEqual(['read', 'sync'])
 		forgetStoredKey()
-		expect(await bearerScopes(SPLIT_ENV, rollback)).toEqual(['read', 'sync', 'send'])
+		expect(await scopesOf(SPLIT_ENV, rollback)).toEqual(['read', 'sync', 'send'])
 		expect(await tables()).toEqual(['api_keys'])
 	})
 
@@ -751,7 +764,7 @@ describe('what the logs hold', () => {
 		await chats(first.key, SHARED)
 		await ui('/ui/key/create', { method: 'POST', form: { name: NAME }, cookie }) // refused: the name is taken
 		const rotated = KEY_IN_PAGE.exec(await (await ui('/ui/key/rotate', { method: 'POST', form: { id: String(first.id), confirm: 'on' }, cookie })).text())?.[0] as string
-		const second = await make(cookie, { name: 'Second-Agent-Label', send: 'on' })
+		const second = await make(cookie, { name: 'Second-Agent-Label', send: 'listed' })
 		await chats(first.key)
 		await ui('/ui/key/revoke', { method: 'POST', form: { id: String(second.id), confirm: 'on' }, cookie })
 		await chats(second.key)

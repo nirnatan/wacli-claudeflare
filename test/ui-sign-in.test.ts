@@ -9,7 +9,7 @@ import { forgetDeploymentAuth } from '../src/deployment-auth'
 import { checkPassword, MAX_PASSWORD_LENGTH, pageAuthState, pageAuthStatus, PASSWORD_ITERATIONS, saveAccess, savePassword } from '../src/page-auth'
 import { Throttle } from '../src/throttle'
 import { accountPage } from '../src/ui/views'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
 import { api, captureLogs, SHARED, withEnv } from './helpers'
@@ -159,10 +159,10 @@ describe('changing the page password', () => {
 				return { written: account.sql.counts.written - before.written, read: account.sql.counts.read - before.read }
 			}
 			return {
-				wrong: await step(() => account.execute('pages.password', { current: 'nope', next: NEW }, ALL_SCOPES)),
-				changed: await step(() => account.execute('pages.password', { current: 'test-token', next: NEW }, ALL_SCOPES)),
+				wrong: await step(() => account.execute('pages.password', { current: 'nope', next: NEW }, PAGES_CALLER)),
+				changed: await step(() => account.execute('pages.password', { current: 'test-token', next: NEW }, PAGES_CALLER)),
 				view: await step(() => account.deploymentAuth()),
-				status: await step(() => account.execute('auth.status', {}, ALL_SCOPES)),
+				status: await step(() => account.execute('auth.status', {}, PAGES_CALLER)),
 			}
 		})
 		expect(counts.wrong.written).toBe(0)
@@ -447,7 +447,7 @@ describe('the sign-in section of the account page', () => {
 	})
 
 	it('says Access is on even when the status it was handed has no stored setting yet', () => {
-		const status = { state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: [], pageAuth: { password: null, access: null } }
+		const status = { state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: [], pickableChats: [], pageAuth: { password: null, access: null } }
 		const text = accountPage('default', status, { mode: 'read-only' }, { mode: 'split' }, 'access', { setBy: 'owner', host: 'h.test' }).text
 		expect(text).toContain('Cloudflare sign-in is on. Anyone the Access policy lets through can sign in.')
 	})
@@ -469,7 +469,7 @@ describe('what is never written down', () => {
 		responses.push(await ui('/ui/login', { method: 'POST', form: { token: NEW } }))
 		responses.push(await ui('/ui/login', { method: 'POST', form: { token: 'a-wrong-guess-here' } }))
 		responses.push(await ui('/ui/accounts/default', { cookie: cookiePair(ok) }))
-		const status = await runCommand(env, 'default', 'auth.status', {}, ALL_SCOPES)
+		const status = await runCommand(env, 'default', 'auth.status', {}, PAGES_CALLER)
 		const [row] = (await stored()) as { pw_hash: string; pw_secret: string; pw_salt: string }[]
 		const everything = JSON.stringify(lines) + JSON.stringify(status) + (await Promise.all(responses.map((res) => res.text()))).join('')
 		for (const secret of [NEW, 'wrong-current-password', 'a-wrong-guess-here', row?.pw_hash, row?.pw_secret, row?.pw_salt]) expect(everything).not.toContain(secret as string)
@@ -493,10 +493,10 @@ describe('what is never written down', () => {
 })
 
 describe('the commands', () => {
-	const run = (name: 'pages.password' | 'pages.access.enable' | 'pages.access.disable', params: unknown) => runCommand(env, 'default', name, params, ALL_SCOPES)
+	const run = (name: 'pages.password' | 'pages.access.enable' | 'pages.access.disable', params: unknown) => runCommand(env, 'default', name, params, PAGES_CALLER)
 
 	it('refuse a caller that does not carry admin', async () => {
-		for (const name of ['pages.password', 'pages.access.enable', 'pages.access.disable'] as const) expect(await runCommand(env, 'default', name, {}, ['read', 'sync'])).toMatchObject({ ok: false, code: 'forbidden' })
+		for (const name of ['pages.password', 'pages.access.enable', 'pages.access.disable'] as const) expect(await runCommand(env, 'default', name, {}, { scopes: ['read', 'sync'], keyId: null })).toMatchObject({ ok: false, code: 'forbidden' })
 	})
 
 	it('validate the Access setting again, whoever sends it', async () => {

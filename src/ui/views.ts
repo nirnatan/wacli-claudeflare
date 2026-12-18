@@ -3,7 +3,6 @@ import { ACCOUNT_NAME_FIELD, ACCOUNT_NAME_HELP, DEFAULT_ACCOUNT } from '../accou
 import { AUTH_CACHE_MS } from '../deployment-auth'
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../page-auth'
 import type { CommandFailureCode } from '../commands/define'
-import { commandEntries } from '../commands/registry'
 import type { CommandOutput } from '../commands/registry'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
@@ -12,6 +11,8 @@ import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MAX_API_KEYS, MAX_KEY_NAME } from '../api-key'
 import type { ApiKeyStatus } from '../api-key'
+import { SEND_MODES } from '../scopes'
+import type { SendMode } from '../scopes'
 import { MISCONFIGURED_TEXT } from '../auth'
 import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../auth'
 import { html, trusted } from './html'
@@ -24,7 +25,8 @@ export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
 
 type AnyStatus = StatusResult | DrawnStatus // the pairing page asks for the drawing, the connection check does not
 type PageAuthStatus = CommandOutput<'auth.status'>['pageAuth']
-type PageStatus = AnyStatus & { sync: SyncStatus; apiKeys: ApiKeyStatus[]; pageAuth: PageAuthStatus }
+type PickableChat = CommandOutput<'auth.status'>['pickableChats'][number]
+type PageStatus = AnyStatus & { sync: SyncStatus; apiKeys: ApiKeyStatus[]; pickableChats: PickableChat[]; pageAuth: PageAuthStatus }
 
 /** What the sign-in section needs beyond the status: who chose Access, and the address the Access application must cover. */
 export interface PagesView {
@@ -73,6 +75,7 @@ input[type=checkbox]{margin-top:.3rem;accent-color:var(--accent)}
 input[type=text],input[type=password],input[type=tel]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
 button{font:inherit;font-weight:550;padding:.5rem .9rem;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+form.inline{display:inline;margin-left:.5rem}
 button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
 details{border-top:1px solid var(--line);margin-top:.75rem;padding-top:.75rem}
 summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between}
@@ -407,22 +410,45 @@ const authNote = (auth: AuthSetting): Markup =>
 
 const SEND_WARNING = "Every message the agent reads is someone else's text and can try to instruct it. A key that can send lets a message it read ask the agent to send."
 
-const sendChoice = html`<label><input type="checkbox" name="send"> <span>This key may send messages<br><span class="muted">${SEND_WARNING}</span></span></label>`
+const ANY_CHAT_WARNING = 'A message the agent reads can ask it to send to anyone, and this key will.'
 
-const SEND_COMMAND_EXISTS = commandEntries.some(([, command]) => command.effect === 'outbound') // so the note goes stale with no edit when a send command lands
+/** How each setting of a key reads on the pages: its pill, the sentence about it, and its option in the select. */
+const SEND_VIEW: Record<SendMode, { pill: Markup; sentence: Markup | string; option: string }> = {
+	none: { pill: pill('ok', 'Read and sync'), sentence: 'It can read and sync, and cannot send.', option: 'Nothing: it reads and syncs' },
+	listed: { pill: pill('ok', 'Read, sync, send to listed chats'), sentence: 'It can read and sync, and send text to the chats listed below.', option: 'Text, to the chats I list for it (none at first)' },
+	any: { pill: pill('bad', 'Send to any chat'), sentence: html`It can read and sync, and send text to any chat. <strong>${ANY_CHAT_WARNING}</strong>`, option: 'Text, to any chat' },
+}
 
-export const sendAvailability = (sendCommandExists: boolean, { mode }: ServiceModeSetting): Markup | false =>
-	!sendCommandExists
-		? html`<p class="muted">This service has no command that sends yet, so a key cannot send anything whatever you choose.</p>`
-		: mode === 'read-only' && html`<p class="muted">This deploy is read only, so it refuses every send whatever the key may do.</p>`
+const sendSelect = (selected: SendMode): Markup => html`<label>What this key may send
+<select name="send">${SEND_MODES.map((mode) => html`<option value="${mode}"${selected === mode ? ' selected' : ''}>${SEND_VIEW[mode].option}</option>`)}</select></label>
+<p class="muted">${SEND_WARNING} A listed key limits what such a message can do to the chats you chose; a key that sends to any chat has no such limit.</p>`
+
+export const sendAvailability = ({ mode }: ServiceModeSetting): Markup | false =>
+	mode === 'read-only' && html`<p class="muted">This deploy is read only, so it refuses every send whatever the key may do.</p>`
 
 const confirmBox = (what: string): Markup => html`<label><input type="checkbox" name="confirm" required> ${what}</label>`
 
 const KEY_DELAY = `within ${AUTH_CACHE_MS / 1000} seconds`
 
-const keyItem = (key: ApiKeyStatus): Markup =>
-	html`<div class="key-row"><div class="row"><h3>${key.name}</h3>${pill('ok', key.send ? 'Read, sync, send' : 'Read and sync')}</div>
-<p class="muted">Made ${whenIso(key.createdAt)}. It can read and sync${key.send ? ' and send' : ', and cannot send'}.</p>
+const chatPicker = (key: ApiKeyStatus, chats: readonly PickableChat[]): Markup =>
+	html`${key.chats.length === 0 ? html`<p class="muted">No chat is listed, so this key cannot send yet.</p>` : html`<ul>${key.chats.map((chat) => html`<li>${chat.name ?? 'A chat with no name'} <form method="post" action="${keyPath('chat-remove')}" class="inline"><input type="hidden" name="id" value="${String(key.id)}"><input type="hidden" name="row" value="${String(chat.row)}"><button type="submit">Remove</button></form></li>`)}</ul>`}
+${chats.length === 0 ? html`<p class="muted">The service has no chat to offer yet.</p>` : fold('Add a chat', html`<form method="post" action="${keyPath('chat-add')}">
+<input type="hidden" name="id" value="${String(key.id)}">
+<label>Chat<select name="chat">${chats.map((chat) => html`<option value="${`${chat.id} ${chat.jid}`}">${chat.name ?? 'A chat with no name'} (${chat.kind === 'group' ? 'group' : 'person'})</option>`)}</select></label>
+<p class="muted">The 50 most recent chats. The list keeps the chat's WhatsApp address, so it follows the chat and not a number that can be reused.</p>
+${primary('Add this chat')}
+</form>`)}`
+
+const keyItem = (chats: readonly PickableChat[]) => (key: ApiKeyStatus): Markup =>
+	html`<div class="key-row"><div class="row"><h3>${key.name}</h3>${SEND_VIEW[key.send].pill}</div>
+<p class="muted">Made ${whenIso(key.createdAt)}. ${SEND_VIEW[key.send].sentence}</p>
+${key.send === 'listed' && chatPicker(key, chats)}
+${fold('Change what it may send', html`<form method="post" action="${keyPath('send')}">
+<input type="hidden" name="id" value="${String(key.id)}">
+${sendSelect(key.send)}
+${confirmBox('I understand this changes what the key can do on WhatsApp. Making it narrower removes its list.')}
+${primary('Change')}
+</form>`)}
 ${fold('Rotate', html`<form method="post" action="${keyPath('rotate')}">
 <input type="hidden" name="id" value="${String(key.id)}">
 ${confirmBox(`I understand this key stops working ${KEY_DELAY}, and whatever uses it needs the new one.`)}
@@ -434,15 +460,15 @@ ${confirmBox('I understand this key stops working for good.')}
 ${danger('Revoke this key')}
 </form>`)}</div>`
 
-const keyCard = (apiKeys: readonly ApiKeyStatus[], mode: ServiceModeSetting): Markup =>
+const keyCard = (apiKeys: readonly ApiKeyStatus[], chats: readonly PickableChat[], mode: ServiceModeSetting): Markup =>
 	card(html`<div class="row"><h2>API keys</h2>${pill('plain', apiKeys.length === 0 ? 'None' : `${apiKeys.length} of ${MAX_API_KEYS}`)}</div>
 <p class="muted">The keys an agent uses for the API, the <code>wa</code> command and MCP. Give each agent its own, so one can be rotated or revoked alone. A key cannot pair or unlink. It is shown once, when you make or rotate it, and cannot be read back.</p>
-${sendAvailability(SEND_COMMAND_EXISTS, mode)}
+${sendAvailability(mode)}
 ${apiKeys.length === 0 && html`<p>No key has been made.</p>`}
-${apiKeys.map(keyItem)}
+${apiKeys.map(keyItem(chats))}
 ${apiKeys.length < MAX_API_KEYS ? fold('New key', html`<form method="post" action="${keyPath('create')}">
 <label>Name<input type="text" name="name" maxlength="${String(MAX_KEY_NAME)}" autocomplete="off" placeholder="the agent this key is for" required></label>
-${sendChoice}
+${sendSelect('none')}
 ${primary('Make a key')}
 </form>`) : html`<p class="muted">There are ${MAX_API_KEYS} keys, the most there can be. Revoke one to make another.</p>`}`)
 
@@ -492,7 +518,7 @@ ${via === 'access' ? accessOn(status, view) : html`${passwordForm(status)}${acce
 
 export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
 	const hero = accountHero(account, status, retry)
-	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
+	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], status.pickableChats, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
 	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${modeNote(mode)}${authNote(auth)}</div>`)}
 ${hero.after}
 ${deployment}
@@ -501,14 +527,14 @@ ${switchForm(account)}`
 	return page({ title: `${account}: ${hero.title}`, body, refresh: hero.refresh, brand: account, cards: true }, via)
 }
 
-export const newKeyPage = (what: 'created' | 'rotated', name: string, key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>
+export const newKeyPage = (what: 'created' | 'rotated', name: string, key: string, send: SendMode, origin: string, auth: AuthSetting, via: Via): Markup =>
 	page(
 		{
 			title: 'Your API key',
 			body: html`<p>This is the key <strong>${name}</strong>, ${what === 'created' ? 'just made' : 'rotated'}. <strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to rotate the key.</p>
 <p class="key" id="api-key">${key}</p>
 <p><button type="button" class="primary" data-copy="api-key" hidden>Copy key</button></p>
-<p>${send ? 'This key can read, sync and send.' : 'This key can read and sync. It cannot send.'}${what === 'rotated' && html` Its earlier secret stops working ${KEY_DELAY}.`} Your other keys are not changed.</p>
+<p>${SEND_VIEW[send].sentence}${what === 'rotated' && html` Its earlier secret stops working ${KEY_DELAY}.`} Your other keys are not changed.</p>
 ${auth.mode === 'misconfigured' && html`<p class="error">${misconfiguredText(auth.problem)} This key will not work until that is fixed.</p>`}
 <h2>Use it</h2>
 <p>With the <code>wa</code> command (download it from <code>${origin}/wa.mjs</code>), put the key in a file only you can read, then:</p>

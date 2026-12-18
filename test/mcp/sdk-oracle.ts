@@ -5,7 +5,7 @@ import { MAX_BODY_BYTES, MAX_DEPTH, readBody, tooDeep } from '../../src/api/rout
 import type { CommandName, CommandResult } from '../../src/commands/registry'
 import { runCommand } from '../../src/commands/run'
 import { log, unexpectedLine } from '../../src/log'
-import type { Scope } from '../../src/scopes'
+import type { Caller, Scope } from '../../src/scopes'
 import { describeError } from '../../src/wa/errors'
 import { SERVER_INSTRUCTIONS } from '../../src/mcp/instructions'
 import { allTools, toolsFor } from '../../src/mcp/tools'
@@ -83,10 +83,10 @@ export async function handleMcp(factory: () => McpServer, request: Request, body
 export const sdkAnswer = (request: Request, run: Run, scopes: readonly Scope[], body: unknown): Promise<Response> => handleMcp(() => buildServer(run, scopes), request, body)
 
 /** One MCP request for one account, from a caller whose bearer carries `scopes`. The gateway has checked the bearer and the account name. */
-export async function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[]): Promise<Response> {
+export async function serveMcp(request: Request, env: Env, account: string, caller: Caller): Promise<Response> {
 	const refused = originValidationResponse(request, [new URL(request.url).hostname]) // a request from a web page, in the browser of whoever holds the token, is not a client
 	if (refused) return refused
-	const factory = () => buildServer((command, params) => runCommand(env, account, command, params, scopes), scopes)
+	const factory = () => buildServer((command, params) => runCommand(env, account, command, params, caller), caller.scopes)
 	if (request.method !== 'POST' || !isJsonContentType(request.headers.get('content-type'))) return handleMcp(factory, request, undefined) // the SDK answers 405 or 415, and reads no body
 	const body = await parsedBody(request)
 	return body instanceof Response ? body : handleMcp(factory, request, body)

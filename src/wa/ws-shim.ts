@@ -9,6 +9,9 @@ interface ShimOptions {
 
 type RuntimeSocket = NonNullable<Response['webSocket']>
 
+/** Frames this isolate's sockets have written. A send that fails with no frame written since it began cannot have reached WhatsApp; any frame written (a prekey query, a receipt) makes the outcome unknown. The count is isolate-wide, so another account's frames can only turn "not sent" into "unknown", which fails safe. */
+export const frames = { written: 0 }
+
 const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
 
 class WsShim extends EventEmitter {
@@ -68,6 +71,7 @@ class WsShim extends EventEmitter {
 		try {
 			if (!this.socket || this.readyState !== WsShim.OPEN) throw new Error('websocket is not open')
 			this.socket.send(data)
+			frames.written++
 		} catch (err) {
 			const error = toError(err)
 			if (!callback) throw error

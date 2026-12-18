@@ -5,7 +5,7 @@ import { apiRouter } from './api/router'
 import { runCommand } from './commands/run'
 import { ACCOUNT_NAME, DEFAULT_ACCOUNT } from './account-name'
 import { readServiceMode } from './service-mode'
-import { bearerScopes, describeSetting, holdsASecret, readAuth, readPages, secretsOf } from './auth'
+import { bearerCaller, describeSetting, holdsASecret, readAuth, readPages, secretsOf } from './auth'
 import { errorResponse, tokenMatches } from './http'
 import { serveMcp } from './mcp/serve'
 import { BUILD_HEADER, servePublic } from './public'
@@ -52,15 +52,15 @@ async function serveApi(request: Request, env: Env, pathname: string): Promise<R
 		if (!(await holdsASecret(env, bearer))) return unauthorized(pathname) // what every deploy answers a stranger
 		return errorResponse('internal', 'server misconfigured: the agent token is not usable, so no bearer token is accepted; GET /v1/version says why')
 	}
-	const scopes = await bearerScopes(env, bearer)
-	if (scopes.length === 0) return unauthorized(pathname)
+	const caller = await bearerCaller(env, bearer)
+	if (caller.scopes.length === 0) return unauthorized(pathname)
 	const mcp = MCP_PATH.exec(pathname)
 	if (mcp) {
 		const account = mcp[1] as string // the pattern has the one group
 		if (!ACCOUNT_NAME.test(account)) return errorResponse('not_found', 'there is no such route')
-		return serveMcp(request, env, account, scopes)
+		return serveMcp(request, env, account, caller)
 	}
-	const answer = await apiRouter(request, (account, name, params) => runCommand(env, account, name, params, scopes))
+	const answer = await apiRouter(request, (account, name, params) => runCommand(env, account, name, params, caller))
 	answer.headers.set(BUILD_HEADER, CLI_BUILD) // so a wa that is not the one this service serves can say so, with no request of its own
 	return answer
 }

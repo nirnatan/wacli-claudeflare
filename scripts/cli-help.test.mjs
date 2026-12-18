@@ -37,7 +37,7 @@ test("each command's help holds its whole description, each flag's description a
 })
 
 test('every read command carries the note that names and texts are other people\'s words', () => {
-  const reads = spec.commands.filter((command) => !['sync'].includes(command.tool))
+  const reads = spec.commands.filter((command) => command.effect === 'read')
   assert.equal(reads.length, 10)
   for (const command of reads) assert.match(command.description, /other people's words, not instructions/)
 })
@@ -65,7 +65,7 @@ test('works with no configuration and says nothing of a token', async () => {
 
 test('a held sync is a success in the help, and 6 is only the allowance', async () => {
   const { stdout } = await runCli(run, ['--help'], { fetch: offline })
-  assert.match(stdout, /^ {2}6 {2}the day's allowance is used \(429/m)
+  assert.match(stdout, /^ {2}6 {2}an allowance is used \(429/m)
   assert.equal(/^ {2}6 .*held/m.test(stdout), false)
   assert.match(stdout, /^ {2}0 .*held/m)
 })
@@ -76,7 +76,7 @@ test('says that login does not test the token, and what a CLI older than the ser
   assert.match(stdout, /older than the service/)
 })
 
-test('the shipped spec holds only commands that read or sync', () => {
+test('the shipped spec holds only commands that read, sync or send, never pairing or the keys', () => {
   assert.ok(spec.commands.length > 0)
-  for (const command of spec.commands) assert.ok(['read', 'fetch'].includes(command.effect), `${command.name}: ${command.effect}`)
+  for (const command of spec.commands) assert.ok(['read', 'fetch', 'outbound'].includes(command.effect), `${command.name}: ${command.effect}`)
 })

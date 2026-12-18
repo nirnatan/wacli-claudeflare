@@ -4,6 +4,7 @@ import type { AuthenticationCreds, BaileysEventMap, BinaryNode, Chat, ChatMutati
 import { describeError } from '../src/wa/errors'
 import { makeSignalRepository, shouldSyncHistory, socketLogger } from '../src/wa/socket-options'
 import type { CreateSocket, LoggerTally, WaSocket } from '../src/wa/socket-options'
+import { frames } from '../src/wa/ws-shim'
 
 const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
 
@@ -77,6 +78,11 @@ export class FakeSocket implements WaSocket {
 	appStateGate: Promise<void> = Promise.resolve() // WhatsApp's answer to an app-state sync: a test holds it to play a slow one
 	appStateMutations: ChatMutation[] = [] // the decoded mutations of a synced app state
 	parked: readonly WAPatchName[] = [] // collections whose patches name a key the phone has not shared: Baileys parks them after `MAX_SYNC_ATTEMPTS` and stores nothing for them
+	readonly sent: { jid: string; text: string; messageId: string }[] = [] // what `sendMessage` put on the wire, once for each message id (WhatsApp keeps one message for an id)
+	readonly sendAttempts: { jid: string; text: string; messageId: string }[] = [] // every call, a failed one too
+	sendFailures: ('before' | 'after')[] = [] // one for each coming call: `before` throws with no frame written (Baileys' `Connection Closed`), `after` writes the frame and then throws (the answer never came)
+	echoSent = true // Baileys' `emitOwnEvents`: the sent message is emitted as `messages.upsert`; a test turns it off to play a message the store never got
+	sendHold: Promise<void> = Promise.resolve() // a test holds a send in flight
 	fullResyncs = 0 // `resyncAppState(ALL_WA_PATCH_NAMES, true)` calls, Baileys' own after a first history chunk or the service's
 	readonly #keys: SignalKeyStore
 	readonly #signal: ReturnType<typeof makeSignalRepository>
@@ -122,6 +128,30 @@ export class FakeSocket implements WaSocket {
 			this.calls.push('destroy')
 			destroy()
 		}
+	}
+
+	get user(): { id: string } | undefined {
+		return this.creds.me ? { id: this.creds.me.id } : undefined
+	}
+
+	/**
+	 * Baileys' `sendMessage` for a text (`Socket/messages-send.js` about 1020-1140): the frames go out through `relayMessage`, and then, because
+	 * `emitOwnEvents` is on, the sent message is emitted as `messages.upsert` of type `append` with status PENDING through a buffered function. A
+	 * call that fails before the frame is Baileys' `Connection Closed`; one that fails after it has written the frame whatever it throws.
+	 */
+	async sendMessage(jid: string, content: { text: string }, { messageId }: { messageId: string }): Promise<unknown> {
+		const call = { jid, text: content.text, messageId }
+		this.sendAttempts.push(call)
+		this.calls.push('sendMessage')
+		await this.sendHold
+		const failure = this.sendFailures.shift()
+		if (this.#closed || failure === 'before') throw boom(DisconnectReason.connectionClosed, 'Connection Closed')
+		frames.written++
+		if (!this.sent.some((each) => each.messageId === messageId)) this.sent.push(call)
+		if (failure === 'after') throw boom(DisconnectReason.timedOut, 'Timed Out')
+		const message: WAMessage = { key: { remoteJid: jid, fromMe: true, id: messageId }, message: { conversation: content.text }, messageTimestamp: Math.floor(Date.now() / 1000), status: proto.WebMessageInfo.Status.PENDING }
+		if (this.echoSent) process.nextTick(() => void this.ev.createBufferedFunction(async () => void this.ev.emit('messages.upsert', { messages: [message], type: 'append' }))())
+		return message
 	}
 
 	get closed(): boolean {

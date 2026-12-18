@@ -5,9 +5,11 @@ import type { CommandName, CommandResult } from '../commands/registry'
 import { runCommand } from '../commands/run'
 import { log, unexpectedLine } from '../log'
 import { AGENT_SCOPES } from '../scopes'
-import type { Scope } from '../scopes'
+import type { Caller, Scope } from '../scopes'
 import { describeError } from '../wa/errors'
+import type { MediaInline } from '../media/answer'
 import { SERVER_INSTRUCTIONS } from './instructions'
+import { mediaResult } from './media'
 import { allTools, toolsFor } from './tools'
 
 /** A command's refusal as the model reads it: the service's own words and code, and for `budget` when to retry. Never anything the caller sent. */
@@ -16,15 +18,16 @@ const failure = (error: { code: string; message: string; retryAfterSeconds?: num
 	content: [{ type: 'text', text: JSON.stringify({ error }) }],
 })
 
-type Run = (command: CommandName, params: unknown) => Promise<CommandResult<CommandName>>
+type Run = (command: CommandName, params: unknown, viaMcp?: true) => Promise<CommandResult<CommandName>>
 
 /** A tool call's result, or `undefined` for a tool the caller's scopes do not list. One function for both paths, so the SDK's answer and the endpoint's are the same. */
 async function callTool(run: Run, scopes: readonly Scope[], name: string, args: unknown): Promise<CallToolResult | undefined> {
 	const tool = toolsFor(scopes).find((candidate) => candidate.definition.name === name)
 	if (!tool) return undefined
 	try {
-		const result = await run(tool.command, args ?? {})
+		const result = await run(tool.command, args ?? {}, true)
 		if (!result.ok) return failure({ code: result.code, message: result.error, ...(result.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: result.retryAfterSeconds }) })
+		if (tool.answer === 'bytes') return mediaResult(result.value as MediaInline) // the one result that is a file and not JSON: `viaMcp` made the command answer an inline image
 		return { content: [{ type: 'text', text: JSON.stringify(result.value) }] }
 	} catch (err) {
 		log(unexpectedLine('mcp', describeError(err))) // a call into the account that threw: the caller sees only that
@@ -195,11 +198,12 @@ async function answer(served: Served, run: Run, scopes: readonly Scope[]): Promi
 /** What the SDK answers every request that is not a POST: there is no stream to open and no session to end. */
 const methodNotAllowed = (): Response => Response.json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { status: 405, headers: { Allow: 'POST' } })
 
-/** One MCP request for one account, from a caller whose bearer carries `scopes`. The gateway has checked the bearer and the account name. */
-export async function serveMcp(request: Request, env: Env, account: string, scopes: readonly Scope[], sdk: Sdk = viaSdk): Promise<Response> {
+/** One MCP request for one account, from `caller`. The gateway has checked the bearer and the account name. */
+export async function serveMcp(request: Request, env: Env, account: string, caller: Caller, sdk: Sdk = viaSdk): Promise<Response> {
+	const { scopes } = caller
 	const refused = originValidationResponse(request, [new URL(request.url).hostname]) // a request from a web page, in the browser of whoever holds the token, is not a client
 	if (refused) return refused
-	const run: Run = (command, params) => runCommand(env, account, command, params, scopes)
+	const run: Run = (command, params, viaMcp) => runCommand(env, account, command, params, viaMcp ? { ...caller, viaMcp: true } : caller)
 	if (request.method !== 'POST') return methodNotAllowed()
 	if (!isJsonContentType(request.headers.get('content-type'))) return sdk(request, run, scopes, undefined) // the SDK answers 415, and reads no body
 	const body = await parsedBody(request)

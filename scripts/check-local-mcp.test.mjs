@@ -5,7 +5,7 @@ import { describeRun, EXPECTED_TOOLS } from './check-local-mcp.mjs'
 const seen = { tools: EXPECTED_TOOLS, status: 'ok', whatsapp: 'not_linked', refused: 'params', unknown: 'is refused' }
 
 test('reports a run with the expected tools as such, and one without them as not', () => {
-  assert.match(describeRun('c', seen)[0], /listed 11 tools \(the expected ones, in order\)/)
+  assert.match(describeRun('c', seen)[0], /listed 12 tools \(the expected ones, in order\)/)
   assert.match(describeRun('c', { ...seen, tools: EXPECTED_TOOLS.slice(1) })[0], /NOT the expected ones/)
 })
 

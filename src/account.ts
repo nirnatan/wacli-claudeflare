@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { ensureApiKeysTable, keyGrants } from './api-key'
 import type { DeploymentAuth } from './deployment-auth'
+import { Downloads } from './media/downloads'
 import { checkPassword, ensurePageAuthTable, pagesGrant } from './page-auth'
 import type { PasswordCheck } from './page-auth'
 import { Throttle } from './throttle'
@@ -12,7 +13,8 @@ import type { CommandName, CommandOutput, CommandResult } from './commands/regis
 import { commandLine, connectLine, log, pairingKeyLine, protobufLine, sessionLog } from './log'
 import { secretsOf } from './auth'
 import { readServiceMode } from './service-mode'
-import type { Scope } from './scopes'
+import { callerOf } from './scopes'
+import type { Caller } from './scopes'
 import type { ServiceMode } from './service-mode'
 import type { ConnectEnding } from './wa/connection'
 import { probeHandshake } from './wa/handshake'
@@ -26,6 +28,10 @@ import { checkProtobufLongString } from './wa/protobuf-check'
 import type { ProtobufCheck } from './wa/protobuf-check'
 import { Session } from './wa/session'
 import { createWaSocket } from './wa/socket-options'
+import { Sender } from './wa/sender'
+import { storedMessage } from './wa/stored-message'
+import { frames } from './wa/ws-shim'
+import { ensureSendTables } from './send-policy'
 import type { Intake } from './wa/intake'
 import { SyncRunner } from './wa/sync'
 import { GroupFetchStore } from './wa/group-fetch'
@@ -45,21 +51,25 @@ export class Account extends DurableObject<Env> {
 	readonly sql: Sql
 	readonly throttle = new Throttle() // password attempts, in memory
 	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
-	createSocket: CreateSocket = createWaSocket // tests swap in a fake
+	createSocket: CreateSocket // tests swap in a fake
+	readonly downloads = new Downloads()
+	readonly sender: Sender
 	readonly mode: ServiceMode
-	readonly #account: string // set by getByName, which every caller uses; test/log.test.ts proves it
+	readonly name: string // set by getByName, which every caller uses; test/log.test.ts proves it
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		installBufferShim() // before anything can encode a protobuf: ingest's `raw`, and Baileys' own messages. The edge has workerd's bug (probe, 2026-12-14)
 		this.mode = readServiceMode(env).mode
-		this.#account = ctx.id.name ?? 'unnamed'
+		this.name = ctx.id.name ?? 'unnamed'
 		const sql = new Sql(ctx.storage)
 		this.sql = sql
 		ensureStoreSchema(sql)
 		ensureApiKeysTable(sql)
+		ensureSendTables(sql)
+		this.createSocket = (auth, signal) => createWaSocket(auth, signal, { getMessage: storedMessage(sql, this.mode === 'read-send') }) // Baileys answers a recipient's retry request from what this service sent
 		ensurePageAuthTable(sql)
-		const write = sessionLog(this.#account)
+		const write = sessionLog(this.name)
 		this.session = new Session(
 			new AuthStore(sql),
 			(auth, signal) => this.createSocket(auth, signal),
@@ -69,7 +79,8 @@ export class Account extends DurableObject<Env> {
 			},
 			(socket, context) => this.sync.attach(socket, context), // every socket stores what it receives, whoever opened it
 		)
-		this.sync = new SyncRunner({ account: this.#account, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
+		this.sync = new SyncRunner({ account: this.name, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: syncInterval(env), budget: rowsBudget(env) })
+		this.sender = new Sender({ session: this.session, sync: this.sync, frames: () => frames.written })
 		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
 		this.session.onLinked(() => void this.sync.run('pairing')) // the connection pairing opened receives the history, as the first sync
 		this.ready = ctx.blockConcurrencyWhile(async () => {
@@ -87,11 +98,11 @@ export class Account extends DurableObject<Env> {
 	async handshake(): Promise<HandshakeReport> {
 		const result = await probeHandshake(HANDSHAKE_TIMEOUT_MS, this.createSocket)
 		const ending = result.ok ? 'cancelled' : HANDSHAKE_ENDING[result.stage] // the probe ends its own socket
-		log(connectLine(this.#account, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
+		log(connectLine(this.name, { type: 'ended', openedBy: 'handshake', ending, durationMs: result.ms, message: result.ok ? 'pairing ref received' : result.error }))
 		const pairingKey = await checkPairingKey()
-		log(pairingKeyLine(this.#account, pairingKey))
+		log(pairingKeyLine(this.name, pairingKey))
 		const protobufLongString = checkProtobufLongString()
-		log(protobufLine(this.#account, protobufLongString))
+		log(protobufLine(this.name, protobufLongString))
 		return { ...result, pairingKey, protobufLongString }
 	}
 
@@ -105,13 +116,14 @@ export class Account extends DurableObject<Env> {
 		return checkPassword(this.sql, this.throttle, typeof password === 'string' ? password : '', Date.now(), secretsOf(this.env).api) // RPC checks no type
 	}
 
-	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {
+	async execute<N extends CommandName>(name: N, params: unknown, caller: Caller): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
 		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
-			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
+			const { scopes, keyId, viaMcp } = callerOf(caller) // RPC checks no type, so anything but a list of scopes carries nothing
+			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, account: this.name, downloads: this.downloads, viaMcp, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(scopes), keyId, send: this.sender }
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {
@@ -124,7 +136,7 @@ export class Account extends DurableObject<Env> {
 			}
 		}
 		const label = typeof name === 'string' ? name : `<${typeof name}>` // RPC does not check the type of what a caller sends
-		log(commandLine(this.#account, label, Date.now() - startedAt, result.ok ? undefined : { code: result.code, message: cause ?? result.error }))
+		log(commandLine(this.name, label, Date.now() - startedAt, result.ok ? undefined : { code: result.code, message: cause ?? result.error }))
 		return result
 	}
 }
