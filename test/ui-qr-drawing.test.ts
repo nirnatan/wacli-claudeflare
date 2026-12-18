@@ -19,7 +19,7 @@ beforeEach(() => {
 const pageEnv = (offer: object): Env => ({
 	...env,
 	ACCOUNT: {
-		getByName: () => ({ execute: async () => ({ ok: true, value: { state: { kind: 'pairing', method: 'qr', startedAt: 0 }, pairing: { stage: 'offered', offer }, apiKey: null, pageAuth: { password: null, access: null } } }) }),
+		getByName: () => ({ execute: async () => ({ ok: true, value: { state: { kind: 'pairing', method: 'qr', startedAt: 0 }, pairing: { stage: 'offered', offer }, apiKeys: [], pageAuth: { password: null, access: null } } }) }),
 	} as unknown as Env['ACCOUNT'],
 })
 

@@ -11,7 +11,7 @@ import { forgetWaVersion } from '../src/wa/socket-options'
 beforeAll(async () => {
 	await runInDurableObject(env.ACCOUNT.getByName(DEFAULT_ACCOUNT), (_account: Account, state: DurableObjectState) => {
 		state.storage.sql.exec('DELETE FROM page_auth') // the one row the gateway reads for every account's pages
-		state.storage.sql.exec('DELETE FROM api_key')
+		state.storage.sql.exec('DELETE FROM api_keys')
 	})
 	await abortAllDurableObjects() // an object's memory, such as the password throttle, starts fresh too
 	forgetDeploymentAuth()

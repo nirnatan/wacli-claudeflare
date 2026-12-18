@@ -14,6 +14,7 @@ const EVERY: Record<CommandName, true> = {
 	'auth.status': true,
 	'auth.cancel': true,
 	'auth.logout': true,
+	'key.create': true,
 	'key.rotate': true,
 	'key.revoke': true,
 	'pages.password': true,

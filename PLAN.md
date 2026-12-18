@@ -83,6 +83,7 @@ Quoted exactly. Only these are settled.
 18. **A key made and replaced on the pages** (2026-12-17). "I want to be able to generate the api key from the main ui and be able to rotate it". Built in [PR 8e](#pr-8e-an-api-key-from-the-pages). `AGENT_TOKEN` keeps working beside it until a later pull request removes it.
 19. **Whether the key may send** (2026-12-17). "I want to be able to choose if the key can be used to send messages too or not". Built in PR 8e. PR 9 builds the command it applies to.
 20. **The pages' sign-in set from the pages** (2026-12-17). "Just start with a default password and let me change it on the ui or set the oauth". Read as: the installer's generated password is the starting one (a fixed default on a public address would let the first visitor pair or unlink the account), and the account page changes it or turns Cloudflare sign-in on and off, with no command line. Built in [PR 8f](#pr-8f-the-pages-sign-in-from-the-pages).
+21. **Several API keys, one for each agent** (2026-12-18). "I want to be able to create more then one API key so each agent I connect can have its own key". Up to 20 named keys, each with its own send choice, rotated or revoked alone; the one existing key becomes `First key`. Built in [PR 8g](#pr-8g-several-api-keys). Where decisions 18 and 19 say "the key", read "a key".
 
 This plan reads decision 8 as: no fallback may drop either method.
 
@@ -1102,6 +1103,17 @@ Owner decision 20 (2026-12-17). `AGENTS.md` ("Auth") has the rules.
 - [x] Replacing `API_TOKEN` resets the pages: the stored password and Access setting are bound to a digest of the token that was in force, and are ignored under another one (`pnpm run setup --rotate` is the way back in). Tests: a lost password, a stored Access setting that broke, the same token keeping the state, the `same-as-api-token` closure.
 - [ ] Live check: on production, store a password, run `pnpm run setup --rotate`, and sign in with the new `API_TOKEN`; the old stored password gets 401.
 - [ ] Open: whether a per-address throttle is worth trusting a header for.
+
+### PR 8g: several API keys
+
+Owner decision 21 (2026-12-18). `AGENTS.md` ("Auth", "A third credential") has the rules.
+
+- [x] An `api_keys` table (id, unique name, unique hash, time, send) replaces the one-row `api_key`; the old key is moved once as `First key` and the old table dropped, in one transaction, writing 0 rows on every later start.
+- [x] `key.create { name, send }`, `key.rotate { id }`, `key.revoke { id }` (pages only); `auth.status` lists `apiKeys`; at most 20 keys, a name used twice is `conflict`.
+- [x] The gateway holds every key's hash and send choice (`DeploymentAuth.keys`) and compares a bearer with all of them, so the send choice is the matching key's own.
+- [x] The default account's page lists the keys, each with a Rotate and a Revoke that need the ticked box, and a New key form; the page that shows a key names it.
+- [x] Tests: the move, each command, each page route, per-key scope, revoking one leaving the others, the 21st key, a name used twice, rows pinned for 0, 1 and 20 keys, no key, hash or name in a log line.
+- [ ] Live check on a deploy: after the merge, the existing key still works (as `First key`) once the old version is gone, make a second key, see each bearer's scopes, revoke one. For about a minute after the merge the previous version answers and reads an empty `api_key`, so the existing key gets 401 from it; accepted.
 
 ### PR 8b: MCP endpoint
 

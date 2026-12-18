@@ -64,6 +64,10 @@ const accessRefused = (): Response => reply(403, accessRequiredPage())
 
 const commandFailed = ({ account, via }: Context, { code, error }: CommandFailure): Response => reply(HTTP_STATUS[code], failurePage(account, code, error, via))
 
+/** Runs a handler only for a form whose box was ticked; the refusal says what the box is for. */
+const confirmed = (refusal: string, handle: (context: Context) => Response | Promise<Response>) => (context: Context): Response | Promise<Response> =>
+	context.form.has('confirm') ? handle(context) : commandFailed(context, { ok: false, code: 'params', error: refusal })
+
 function onCommand<N extends CommandName>(
 	name: N,
 	params: (form: URLSearchParams) => unknown, // raw form input: the command's schema is the validation
@@ -92,20 +96,23 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 }
 
 const ACCESS_CONFIRM_NEEDED = 'Tick the box to confirm that the pages go back to the password.'
-const CONFIRM_NEEDED = 'Tick the box to confirm that the current key stops working.'
-const KEY_EXISTS = 'A key already exists. Tick the box to replace it.' // a stale Generate tab, or a resubmitted one
+const CONFIRM_NEEDED = 'Tick the box to confirm that the key stops working.'
 
-const keyFailed = (context: Context, failure: CommandFailure): Response => commandFailed(context, failure.code === 'conflict' ? { ...failure, error: KEY_EXISTS } : failure)
+const keyId = (form: URLSearchParams): number => Number(form.get('id')) // a missing id is 0 and a malformed one NaN, which the command's schema refuses
 
-function keyIssued({ origin, auth, via }: Context, { key, send }: CommandOutput<'key.rotate'>): Response {
-	forgetDeploymentAuth() // this isolate refuses the old key at once; others within the cache's 30 seconds
-	return reply(200, newKeyPage(key, send, origin, auth, via)) // the key is in this response and nowhere else
+function keyIssued(what: 'created' | 'rotated'): (context: Context, value: CommandOutput<'key.create'>) => Response {
+	return ({ origin, auth, via }, { name, key, send }) => {
+		forgetDeploymentAuth() // this isolate refuses a replaced key at once; others within the cache's 30 seconds
+		return reply(200, newKeyPage(what, name, key, send, origin, auth, via)) // the key is in this response and nowhere else
+	}
 }
 
-const revokeKey = onCommand('key.revoke', () => ({}), ({ via }) => {
+const revokeKey = onCommand('key.revoke', (form) => ({ id: keyId(form) }), ({ via }) => {
 	forgetDeploymentAuth()
 	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
 })
+
+const rotateKey = onCommand('key.rotate', (form) => ({ id: keyId(form) }), keyIssued('rotated'))
 
 const back = accountPath(DEFAULT_ACCOUNT)
 
@@ -229,15 +236,21 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
+		pattern: new RegExp(`^${keyPath('create')}$`),
+		access: 'session',
+		handle: onCommand('key.create', (form) => ({ name: form.get('name'), send: form.has('send') }), keyIssued('created')),
+	},
+	{
+		method: 'POST',
 		pattern: new RegExp(`^${keyPath('rotate')}$`),
 		access: 'session',
-		handle: onCommand('key.rotate', (form) => ({ send: form.has('send'), replace: form.has('confirm') }), keyIssued, keyFailed),
+		handle: confirmed(CONFIRM_NEEDED, rotateKey),
 	},
 	{
 		method: 'POST',
 		pattern: new RegExp(`^${keyPath('revoke')}$`),
 		access: 'session',
-		handle: (context) => (context.form.has('confirm') ? revokeKey(context) : commandFailed(context, { ok: false, code: 'params', error: CONFIRM_NEEDED })),
+		handle: confirmed(CONFIRM_NEEDED, revokeKey),
 	},
 	{
 		method: 'POST',
@@ -255,9 +268,7 @@ export const UI_ROUTES: readonly Route[] = [
 		handle: (context) =>
 			context.choice.setBy === 'deploy'
 				? reply(409, noticePage({ title: 'Not changed', text: 'Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.', signedIn: context.via, back }))
-				: context.form.has('confirm')
-					? disableAccess(context)
-					: commandFailed(context, { ok: false, code: 'params', error: ACCESS_CONFIRM_NEEDED }),
+				: confirmed(ACCESS_CONFIRM_NEEDED, disableAccess)(context),
 	},
 	{
 		method: 'POST',
