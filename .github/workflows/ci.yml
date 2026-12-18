@@ -22,6 +22,15 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: corepack enable # installs the pnpm that packageManager names
+      - id: store
+        run: p=$(pnpm store path --silent); echo "path=$p" >> "$GITHUB_OUTPUT" # the assignment fails the step when pnpm does
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: | # the metadata cache saves most of the time: minimumReleaseAge's check reads it
+            ${{ steps.store.outputs.path }}
+            ~/.cache/pnpm
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run lint
