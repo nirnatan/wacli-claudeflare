@@ -1,7 +1,7 @@
 import { api, asAgent, SPLIT_ENV, AGENT_TEST_TOKEN } from '../helpers'
 
 /** Fields and values of results that a description names in backticks; `test/mcp/calls.test.ts` finds each in a real result. A parameter is checked against the tool's own schema instead. */
-export const RESULT_NAMES = ['syncedAt', 'nextSyncAt', 'whatsapp', 'linked', 'ownerAction', 'lastSync', 'outcome', 'ok', 'lastRunEndedAt', 'retryAfterMs', 'id', 'group', 'memberCount', 'members', 'isExcerpt', 'people', 'groups', 'chat', 'matchedName', 'chatName', 'nextCursor', 'media']
+export const RESULT_NAMES = ['syncedAt', 'nextSyncAt', 'whatsapp', 'linked', 'ownerAction', 'sending', 'lastSync', 'outcome', 'ok', 'lastRunEndedAt', 'retryAfterMs', 'id', 'group', 'memberCount', 'members', 'isExcerpt', 'people', 'groups', 'chat', 'matchedName', 'chatName', 'nextCursor', 'media']
 
 export const MCP_PATH = (account = 'default'): string => `/v1/accounts/${account}/mcp`
 

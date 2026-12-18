@@ -36,9 +36,8 @@ const SHORTEST_REDACTED = 16
 const VERIFY_MS = 120_000
 const VERIFY_EVERY_MS = 3_000
 
-/** The three deploy settings, with the ranges `src/service-mode.ts`, `src/wa/sync-interval.ts` and `src/wa/budget.ts` accept; outside them the Worker falls back to its default without a word, so the installer refuses instead. */
+/** The two deploy settings, with the ranges `src/wa/sync-interval.ts` and `src/wa/budget.ts` accept; outside them the Worker falls back to its default without a word, so the installer refuses instead. */
 export const SETTINGS = {
-	mode: { var: 'SERVICE_MODE', check: (v) => v === 'read-only' || v === 'read-send', rule: 'read-only or read-send' },
 	interval: { var: 'SYNC_INTERVAL_MINUTES', check: (v) => /^[0-9]{1,4}$/.test(v) && v >= 1 && v <= 1440, rule: 'a whole number of minutes from 1 to 1440' },
 	budget: { var: 'ROWS_BUDGET', check: (v) => /^[0-9]{1,6}$/.test(v) && v > 2000 && v <= 100_000, rule: 'a whole number from 2001 to 100000' },
 }
@@ -101,7 +100,6 @@ Typing a Worker's name confirms an adoption or a rotate of an adopted Worker; it
 wherever an AI agent or CI shows in the environment (wrangler's own signs of an agent, or CI).
 
   --name <worker>     the Worker's name (default: the one this checkout owns, else the name in wrangler.jsonc)
-  --mode <mode>       read-only (default) or read-send
   --interval <min>    minutes between syncs (default 15)
   --budget <rows>     rows written a day a sync may use (default 70000)
   --update            deploy the current code to the Worker this checkout owns, keeping its secrets
@@ -148,6 +146,9 @@ export function parseRecord(text) {
 		&& typeof value.vars === 'object' && value.vars !== null && Object.values(SETTINGS).every((setting) => typeof value.vars[setting.var] === 'string' && setting.check(value.vars[setting.var]))
 	return ok ? value : null
 }
+
+/** A record made before the mode moved to the pages may hold `SERVICE_MODE`: it is accepted and never sent to the Worker again. */
+const currentVars = (record) => Object.fromEntries(Object.values(SETTINGS).filter((setting) => record?.vars[setting.var] !== undefined).map((setting) => [setting.var, record.vars[setting.var]]))
 
 /** `.install/`: the record is the one fact of ownership; the secrets stay in files. */
 const running = (pid) => {
@@ -276,7 +277,7 @@ export async function main(argv, overrides = {}) {
 
 function readArgs(argv) {
 	try {
-		return parseArgs({ args: argv, options: { name: { type: 'string' }, mode: { type: 'string' }, interval: { type: 'string' }, budget: { type: 'string' }, url: { type: 'string' }, update: { type: 'boolean' }, rotate: { type: 'boolean' }, adopt: { type: 'boolean' }, yes: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } }, allowPositionals: false }).values
+		return parseArgs({ args: argv, options: { name: { type: 'string' }, interval: { type: 'string' }, budget: { type: 'string' }, url: { type: 'string' }, update: { type: 'boolean' }, rotate: { type: 'boolean' }, adopt: { type: 'boolean' }, yes: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' } }, allowPositionals: false }).values
 	} catch (error) {
 		throw stop(`${error.message}\n\n${HELP}`, { args: ['--help'] })
 	}
@@ -286,7 +287,7 @@ function configDefaults(root) {
 	const vars = /"vars"\s*:\s*(\{[^}]*\})/.exec(readFileSync(join(root, 'wrangler.jsonc'), 'utf8'))?.[1]
 	const parsed = vars ? JSON.parse(vars) : {}
 	const defaults = Object.fromEntries(Object.values(SETTINGS).map((setting) => [setting.var, parsed[setting.var]]))
-	if (Object.values(SETTINGS).some((setting) => !setting.check(defaults[setting.var] ?? ''))) throw stop('wrangler.jsonc does not hold valid defaults for SERVICE_MODE, SYNC_INTERVAL_MINUTES and ROWS_BUDGET in its top-level "vars".', { first: 'restore wrangler.jsonc with `git checkout wrangler.jsonc`', args: [] })
+	if (Object.values(SETTINGS).some((setting) => !setting.check(defaults[setting.var] ?? ''))) throw stop('wrangler.jsonc does not hold valid defaults for SYNC_INTERVAL_MINUTES and ROWS_BUDGET in its top-level "vars".', { first: 'restore wrangler.jsonc with `git checkout wrangler.jsonc`', args: [] })
 	return defaults
 }
 
@@ -323,7 +324,7 @@ function dryRun(args, deps, say) {
 	const state = join(deps.root, '.install', 'install.json')
 	const record = existsSync(state) ? parseRecord(readFileSync(state, 'utf8')) : null
 	const name = args.name ?? record?.name ?? configName(deps.root)
-	const vars = { ...configDefaults(deps.root), ...record?.vars }
+	const vars = { ...configDefaults(deps.root), ...currentVars(record) }
 	for (const [flag, setting] of Object.entries(SETTINGS)) if (args[flag] !== undefined) vars[setting.var] = args[flag]
 	say(`\nDry run: nothing is written, and nothing reaches Cloudflare. Worker "${name}", settings ${shownVars(vars)}.`)
 	say(`  ownership: ${record?.name === name ? `.install/install.json owns "${name}"${record.holdsKeys ? '' : ' (adopted: its secrets are not held here)'}` : `this checkout owns no Worker named "${name}"`}`)
@@ -427,7 +428,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	const exists = probe.code === 0
 	if (!exists && !FREE.test(probe.stdout + probe.stderr)) throw stop(`Could not tell whether a Worker named "${name}" exists, so nothing was deployed:\n${tail(probe.stdout + probe.stderr)}`, { ...retry, first: 'check your network and that `pnpm exec wrangler whoami` works with this account' })
 	if (exists && record && !record.known) await claimOrStop(run, name, record, home.state, say)
-	const vars = { ...defaults, ...record?.vars }
+	const vars = { ...defaults, ...currentVars(record) }
 	for (const [flag, setting] of Object.entries(SETTINGS)) if (args[flag] !== undefined) vars[setting.var] = args[flag]
 	const id = record?.id ?? randomBytes(8).toString('hex')
 	const save = (fields) => home.saveRecord({ name, account, vars, id, label: record?.label ?? null, url: record?.url ?? null, ...fields })
@@ -534,9 +535,7 @@ async function installLocked(argv, args, deps, home, say, remember) {
 	if (pair && keysTo && result.otherBuild) say('  The keys were not checked: the Worker serves another build of wa.mjs than this checkout holds (normal after a git pull, before an update). `pnpm run setup --update` deploys this checkout\'s code and checks them.')
 	if (pair && !keysTo) say(`  The keys were not checked: no deploy of this checkout printed this address, and a key goes only to such an address. Check them with the CLI: \`node wa.mjs login --url ${origin} --token-file .install/agent-token\`, then \`node wa.mjs account status\`.`)
 	if (!pair) say('  The keys were not checked: this checkout does not hold them. Only /ui, /llms.txt and /wa.mjs were checked.')
-	say(vars.SERVICE_MODE === 'read-send'
-		? '  Sending is allowed (SERVICE_MODE read-send): a command that sends may run, though none exists yet and no key can call one.'
-		: '  Sending is off: the service only reads (SERVICE_MODE read-only).')
+	say('  Sending starts off. Turn it on from the Sending card on the default account\'s page, only if you want an agent key to send.')
 	return 0
 }
 

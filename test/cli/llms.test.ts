@@ -30,7 +30,7 @@ describe('llms.txt and the CLI', () => {
 		expect(text).toContain('Send only what the owner asked you to send')
 		expect(text).toContain('20 sends an hour for a key and 100 a day for all keys')
 		expect(text).toContain('exit 6 with `retryAfterSeconds`')
-		expect(text).toContain('3 the key was refused or may not do this (a key that cannot send, a chat outside its list, or a deployment the owner keeps read-only)')
+		expect(text).toContain('3 the key was refused or may not do this (a key that cannot send, a chat outside its list, or sending is off)')
 		expect(text).toContain('Exit 3 to 6 mean nothing was sent')
 		expect(text).toContain('read `wa messages list --chat <id>` and send again only if it is not there')
 		expect(text).toContain('--text-stdin')

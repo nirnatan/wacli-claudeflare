@@ -32,6 +32,7 @@ describe('the account status an agent reads', () => {
 	it('says a linked account is linked, when it last synced and ended, and when the next sync is due, every time in ISO', async () => {
 		expect(await statusOf({ kind: 'paired', jid: JID, pairedAt: 1 }, { lastSuccessAt: T, lastAttemptAt: T, lastOutcome: 'ok', nextSyncAt: T + 900_000 })).toEqual({
 			whatsapp: 'linked',
+			sending: 'off',
 			syncing: false,
 			nextSyncAt: '2026-12-14T09:45:00.000Z',
 			lastSync: { outcome: 'ok', endedAt: '2026-12-14T09:30:00.000Z' },
@@ -57,7 +58,7 @@ describe('the account status an agent reads', () => {
 		['being paired', { kind: 'pairing', method: 'qr', startedAt: 1 }, 'pairing'],
 		['logged out by WhatsApp', { kind: 'revoked', reason: 'loggedOut', revokedAt: 1 }, 'logged_out'],
 	] as const)('tells the agent what to tell the owner when the account is %s', async (_what, state, whatsapp) => {
-		expect(await statusOf(state)).toEqual({ whatsapp, ownerAction: OWNER_ACTION, syncing: false, nextSyncAt: null, lastSync: null, syncedAt: null })
+		expect(await statusOf(state)).toEqual({ whatsapp, ownerAction: OWNER_ACTION, sending: 'off', syncing: false, nextSyncAt: null, lastSync: null, syncedAt: null })
 	})
 
 	it('carries nothing of the pages\' status: no pairing QR or code, no budget, no database size, no epoch milliseconds', async () => {

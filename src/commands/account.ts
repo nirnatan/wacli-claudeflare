@@ -12,9 +12,9 @@ export const accountCommands = {
 	'account.status': defineRead({
 		tool: 'account_status',
 		description:
-			"WhatsApp link and freshness: whether the owner's WhatsApp is linked to this service, when the stored messages were last synced (`syncedAt`), whether a sync is running, when the next is due, and how the last ended (`lastSync.endedAt` is absent while a sync runs and for a sync that was interrupted, whose end is not known). When `whatsapp` is not `linked`, `ownerAction` says what to tell the owner.",
+			"WhatsApp link and freshness: whether the owner's WhatsApp is linked to this service, when the stored messages were last synced (`syncedAt`), whether a sync is running, when the next is due, and how the last ended (`lastSync.endedAt` is absent while a sync runs and for a sync that was interrupted, whose end is not known). `sending` says whether the owner has turned sending on; when it is off, every send is refused and only the owner can turn it on, from the account page. When `whatsapp` is not `linked`, `ownerAction` says what to tell the owner.",
 		params: paramsOf({}),
-		run: ({ session, sync }): AccountStatusResult => {
+		run: ({ session, sync, mode }): AccountStatusResult => {
 			const status = sync.status()
 			const whatsapp = WHATSAPP[session.state.kind]
 			const endKnown = status.running === null && status.lastOutcome !== 'interrupted' // a running or an interrupted attempt's time is its start
@@ -22,6 +22,7 @@ export const accountCommands = {
 			return {
 				whatsapp,
 				...(whatsapp === 'linked' ? {} : { ownerAction: OWNER_ACTION }),
+				sending: mode === 'read-send' ? 'on' : 'off',
 				syncing: status.running !== null,
 				nextSyncAt: isoTimeOrNull(status.nextSyncAt),
 				lastSync:

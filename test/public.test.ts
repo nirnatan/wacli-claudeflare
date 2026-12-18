@@ -164,7 +164,7 @@ describe('the public paths answer the same to every caller and every deployment 
 			const response = await call(path, { headers })
 			expect([response.status, await response.text(), response.headers.get('etag'), response.headers.get('content-type')]).toEqual(wanted)
 		}
-		for (const env of [SPLIT_ENV, withEnv({ SERVICE_MODE: 'read-send' }), withEnv({ AGENT_TOKEN: 'x' })]) {
+		for (const env of [SPLIT_ENV, withEnv({ ROWS_BUDGET: '5000' }), withEnv({ AGENT_TOKEN: 'x' })]) {
 			const response = await (await import('../src/gateway')).default.fetch(new Request(`https://wa.example.test${path}`), env)
 			expect([response.status, await response.text()]).toEqual([wanted[0], wanted[1]])
 		}
@@ -271,7 +271,7 @@ describe('what can answer before the bearer check, by construction', () => {
 		expect(returnsIn('async function serveApi(', 'const caller = await bearerCaller(')).toEqual([
 			"if (!api) return errorResponse('internal', 'server misconfigured')",
 			"if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED)",
-			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })",
+			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })",
 			"if (!(await tokenMatches(bearer, api))) return errorResponse('unauthorized', UNAUTHORIZED)",
 			'return Response.json(result, { status: result.ok && result.pairingKey.ok ? 200 : 502 })',
 			"if (!(await holdsASecret(env, bearer))) return unauthorized(pathname)",

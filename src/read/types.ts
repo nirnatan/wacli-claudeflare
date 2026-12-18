@@ -168,6 +168,7 @@ export type ContactsListResult = Listed<ContactView>
 export interface AccountStatusResult {
 	whatsapp: 'linked' | 'not_linked' | 'pairing' | 'logged_out' // logged_out: WhatsApp removed this device
 	ownerAction?: string // when not linked: what to tell the owner, who links it from the pages
+	sending: 'on' | 'off' // off: every send is refused, and only the owner turns it on, from the account page
 	syncing: boolean
 	nextSyncAt: IsoTime | null // null when nothing is scheduled, which is so while the account is not linked
 	lastSync: { outcome: SyncOutcome; endedAt?: IsoTime; error?: { code: SyncErrorCode; message: string } } | null // endedAt is absent while a sync runs and for an interrupted one, whose end is not known

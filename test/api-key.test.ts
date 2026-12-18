@@ -218,7 +218,7 @@ describe('making, rotating and revoking on the pages', () => {
 		expect(page.forms.filter((form) => form === 'Rotate this key -> /ui/key/rotate')).toHaveLength(2)
 		expect(page.forms.filter((form) => form === 'Revoke this key -> /ui/key/revoke')).toHaveLength(2)
 		expect(page.forms).toContain('Make a key -> /ui/key/create')
-		expect(page.text.match(/name="confirm" required/g)).toHaveLength(6) // rotate, revoke and change what it may send, for each of two keys
+		expect(page.text.match(/name="confirm" required/g)).toHaveLength(7) // rotate, revoke and change what it may send, for each of two keys, and turning sending on
 		expect(page.text.match(/<input type="hidden" name="id" value="\d+">/g)).toHaveLength(6)
 		expect(page.text).toContain('stops working within 30 seconds')
 	})
@@ -311,20 +311,20 @@ describe('whether a key may send', () => {
 
 	it('shows no keys, and does not fail, for a status from an object still on the previous version', () => {
 		const old = { state: { kind: 'unpaired' } as const, sync: undefined as never, pageAuth: { password: null, access: null } } as never
-		const text = accountPage('default', old, { mode: 'read-only' }, { mode: 'split' }, 'password', { setBy: null, host: 'h.test' }).text
+		const text = accountPage('default', old, 'read-only', { mode: 'split' }, 'password', { setBy: null, host: 'h.test' }).text
 		expect(text).toContain('No key has been made.')
 	})
 
-	it('names the warning, and says when the deploy is read only', () => {
+	it('names the warning, and says when sending is off', () => {
 		const key = (send: SendMode) => [{ id: 1, name: 'n', createdAt: '2026-12-17T00:00:00.000Z', send, chats: [] }]
 		const pageStatus = (send: SendMode) => ({ state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: key(send), pickableChats: [], pageAuth: { password: null, access: null } })
 		const VIEW = { setBy: null, host: 'h.test' } as const
-		const none = accountPage('default', pageStatus('none'), { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text 
-		expect(none).toContain('This deploy is read only')
+		const none = accountPage('default', pageStatus('none'), 'read-only', { mode: 'split' }, 'password', VIEW).text 
+		expect(none).toContain('Sending is off, so every send is refused')
 		expect(none).toContain('can try to instruct it')
-		expect(sendAvailability({ mode: 'read-only' })).toMatchObject({ text: expect.stringContaining('This deploy is read only') })
-		expect(sendAvailability({ mode: 'read-send' })).toBe(false)
-		const open = accountPage('default', pageStatus('listed'), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
+		expect(sendAvailability('read-only')).toMatchObject({ text: expect.stringContaining('Sending is off') })
+		expect(sendAvailability('read-send')).toBe(false)
+		const open = accountPage('default', pageStatus('listed'), 'read-send', { mode: 'split' }, 'password', VIEW).text
 		expect(open).toContain('send text to the chats listed below')
 		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('send text to the chats listed below')
 	})

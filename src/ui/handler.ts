@@ -7,8 +7,6 @@ import { runCommand } from '../commands/run'
 import { choosePages, PAGES_PROBLEM_TEXT, parsePages, readAuth, readPages, secretsOf } from '../auth'
 import type { AuthSetting, PagesChoice } from '../auth'
 import { PAGES_CALLER } from '../scopes'
-import { readServiceMode } from '../service-mode'
-import type { ServiceModeSetting } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
@@ -30,7 +28,6 @@ const SECURITY_HEADERS = {
 
 interface Context {
 	readonly env: Env
-	readonly mode: ServiceModeSetting
 	readonly auth: AuthSetting
 	readonly via: Via // how the pages sign in on this deploy
 	readonly choice: PagesChoice // and who chose it
@@ -92,7 +89,7 @@ async function startFailed(context: Context, failure: CommandFailure): Promise<R
 	if (failure.code !== 'params') return commandFailed(context, failure)
 	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS, PAGES_CALLER)
 	if (!status.ok) return commandFailed(context, status)
-	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, pagesView(context), { error: failure.error, phone: context.form.get('phone') ?? '' }))
+	return reply(400, accountPage(context.account, status.value, status.value.serviceMode, context.auth, context.via, pagesView(context), { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
 
 const ACCESS_CONFIRM_NEEDED = 'Tick the box to confirm that the pages go back to the password.'
@@ -111,6 +108,10 @@ const revokeKey = onCommand('key.revoke', (form) => ({ id: keyId(form) }), ({ vi
 	forgetDeploymentAuth()
 	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
 })
+
+const MODE_CONFIRM_NEEDED = 'Tick the box to confirm that sending is turned on.'
+
+const setMode = onCommand('mode.set', (form) => ({ mode: form.get('mode') }), ({ account }) => redirect(accountPath(account)))
 
 const SEND_CONFIRM_NEEDED = 'Tick the box to confirm the change.'
 
@@ -230,7 +231,7 @@ export const UI_ROUTES: readonly Route[] = [
 		method: 'GET',
 		pattern: accountPattern(),
 		access: 'session',
-		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, (context, status) => reply(200, accountPage(context.account, status, context.mode, context.auth, context.via, pagesView(context)))),
+		handle: onCommand('auth.status', () => ACCOUNT_PAGE_STATUS, (context, status) => reply(200, accountPage(context.account, status, status.serviceMode, context.auth, context.via, pagesView(context)))),
 	},
 	{
 		method: 'POST',
@@ -291,6 +292,12 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
+		pattern: accountPattern('mode'),
+		access: 'session',
+		handle: (context) => (context.form.get('mode') === 'read-send' ? confirmed(MODE_CONFIRM_NEEDED, setMode)(context) : setMode(context)), // turning it off needs no box
+	},
+	{
+		method: 'POST',
 		pattern: accountPattern('connect'),
 		access: 'session',
 		handle: onCommand('auth.status', () => ({ connect: true }), ({ account, via }, status) => reply(200, connectPage(account, status, via))),
@@ -334,7 +341,7 @@ async function respond(request: Request, env: Env): Promise<Response> {
 	if (named !== undefined && !ACCOUNT_NAME.test(named)) return reply(400, invalidAccountPage(named, via))
 	const account = named ?? DEFAULT_ACCOUNT
 	const form = new URLSearchParams(posting ? new TextDecoder().decode(await request.arrayBuffer()) : '') // text() makes workerd warn on every form post
-	return route.handle({ env, mode: readServiceMode(env), auth, via, choice, request, signInIsStored, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
+	return route.handle({ env, auth, via, choice, request, signInIsStored, account, origin: url.origin, form, query: url.searchParams, signedIn, now })
 }
 
 /** Every /ui response passes here, so each one carries the security headers and no error escapes as a bare 500. */

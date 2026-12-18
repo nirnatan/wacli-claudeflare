@@ -211,7 +211,7 @@ describe('routing', () => {
 
 	it('leaves /v1 as it was', async () => {
 		expect((await api('/v1/version', { token: null })).status).toBe(401)
-		expect(await (await api('/v1/version')).json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' }, pages: { mode: 'password' } })
+		expect(await (await api('/v1/version')).json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, pages: { mode: 'password' } })
 		const unknown = await api('/uix', { token: null })
 		expect(unknown.status).toBe(401)
 		expect(unknown.headers.get('Content-Security-Policy')).toBeNull()
@@ -244,6 +244,7 @@ describe('account page: unpaired', () => {
 			'Sign out -> /ui/logout-session',
 			'Show a QR code -> /ui/accounts/ui-fresh/start',
 			'Get a pairing code -> /ui/accounts/ui-fresh/start',
+			'Turn sending on -> /ui/accounts/ui-fresh/mode',
 			'Switch account -> /ui/accounts',
 		])
 		expect(page.text).toContain('name="phone"')

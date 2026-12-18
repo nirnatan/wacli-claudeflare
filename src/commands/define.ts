@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import type { Session } from '../wa/session'
-import type { ServiceMode } from '../service-mode'
+import type { ModeStore, ServiceMode } from '../mode-store'
 import type { SessionErrorCode } from '../wa/errors'
 import type { Sql } from '../db/sql'
 import type { Scope } from '../scopes'
@@ -75,6 +75,7 @@ const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch'
 export interface CommandContext {
 	readonly session: Session
 	readonly mode: ServiceMode
+	readonly modes: ModeStore // the owner's switch; only `mode.set` writes it
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
 	readonly account: string // the object's name, which a command that writes its own log line names
@@ -126,7 +127,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 		execute: async (context, rawParams) => {
 			if (!context.scopes?.has(scope)) throw new CommandError('forbidden', MISSING_SCOPE[scope]) // before anything else: who is asking comes before what is asked
 			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
-				throw new CommandError('forbidden', 'this service is in read-only mode, so it cannot do this on WhatsApp; the mode is a deploy setting (SERVICE_MODE), not something a caller can change')
+				throw new CommandError('forbidden', 'sending is turned off, so this service cannot do this on WhatsApp; only the owner can turn it on, from the account page')
 			}
 			if (typeof rawParams !== 'object' || rawParams === null || Array.isArray(rawParams)) {
 				throw new CommandError('params', 'parameters must be a JSON object') // valibot's object() accepts arrays

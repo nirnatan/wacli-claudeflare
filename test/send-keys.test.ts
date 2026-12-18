@@ -229,12 +229,12 @@ describe('the gateway hands the account the key\'s id, and nothing a caller send
 		expect(sendTool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
 	})
 
-	it('is refused in read-only mode over HTTP, 403, whatever the key may do', async () => {
+	it('is refused while sending is off, over HTTP, 403, whatever the key may do', async () => {
 		forgetDeploymentAuth()
 		const key = created(await asPages('key.create', { name: 'wide', send: 'any' })).key
 		forgetDeploymentAuth()
 		const res = await api('/v1/accounts/default/messages', { method: 'POST', body, token: key, env: SPLIT_ENV })
 		expect(res.status).toBe(403)
-		expect(await res.json()).toEqual(failure('forbidden', expect.stringContaining('read-only mode')))
+		expect(await res.json()).toEqual(failure('forbidden', expect.stringContaining('sending is turned off')))
 	})
 })

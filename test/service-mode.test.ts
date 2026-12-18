@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import { runInDurableObject } from 'cloudflare:test'
+import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import * as v from 'valibot'
 import { describe, expect, it, vi } from 'vitest'
 import { Account } from '../src/gateway'
@@ -7,18 +7,18 @@ import { CommandError, defineCommand } from '../src/commands/define'
 import type { CommandContext, CommandEffect } from '../src/commands/define'
 import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
-import { readServiceMode, SERVICE_MODES } from '../src/service-mode'
-import type { ServiceMode } from '../src/service-mode'
+import { ModeStore, SERVICE_MODES } from '../src/mode-store'
+import type { ServiceMode } from '../src/mode-store'
+import { ROUTES } from '../src/api/routes'
+import { toolsFor } from '../src/mcp/tools'
 import type { Sql } from '../src/db/sql'
 import type { Downloads } from '../src/media/downloads'
 import type { Throttle } from '../src/throttle'
 import type { Session } from '../src/wa/session'
 import type { SyncPort } from '../src/wa/sync'
 import { ALL_SCOPES, PAGES_CALLER } from '../src/scopes'
-import { api, asPages } from './helpers'
+import { AGENT_CALLER, api, asPages } from './helpers'
 import { readPage, signIn, ui } from './ui-helpers'
-
-const withMode = (mode: unknown): Env => ({ ...env, SERVICE_MODE: mode }) as unknown as Env
 
 const noSession = undefined as unknown as Session // the commands these tests define never touch it
 const noSync = undefined as unknown as SyncPort
@@ -26,7 +26,7 @@ const noSql = undefined as unknown as Sql
 const noThrottle = undefined as unknown as Throttle
 const noDownloads = undefined as unknown as Downloads
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES), keyId: null, send: undefined as never }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES), keyId: null, send: undefined as never, modes: undefined as never }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -35,24 +35,10 @@ const outbound = () => {
 
 const refusal = (code: CommandError['code']) => expect.objectContaining({ constructor: CommandError, code })
 
-describe('readServiceMode', () => {
-	it.each([
-		['read-send', { mode: 'read-send' }],
-		['read-only', { mode: 'read-only' }],
-		[undefined, { mode: 'read-only' }],
-		['', { mode: 'read-only', unrecognized: '' }],
-		['Read-Send', { mode: 'read-only', unrecognized: 'Read-Send' }],
-		[' read-send ', { mode: 'read-only', unrecognized: ' read-send ' }],
-		[1, { mode: 'read-only', unrecognized: '1' }],
-	])('reads %j as %j', (raw, setting) => {
-		expect(readServiceMode(withMode(raw))).toStrictEqual(setting)
-	})
-})
-
 describe('the check inside execute', () => {
 	it('refuses an outbound command in read-only mode before parsing its parameters, and never runs it', async () => {
 		const { command, ran } = outbound()
-		await expect(command.execute(inMode('read-only'), { text: 7 })).rejects.toThrow(/read-only mode.*deploy setting/)
+		await expect(command.execute(inMode('read-only'), { text: 7 })).rejects.toThrow(/sending is turned off.*account page/)
 		await expect(command.execute(inMode('read-only'), 'not even an object')).rejects.toEqual(refusal('forbidden'))
 		expect(ran).not.toHaveBeenCalled()
 	})
@@ -99,6 +85,7 @@ describe('the registry', () => {
 		'key.chat.remove': 'local',
 		'messages.send': 'outbound', // another person sees it, and it cannot be taken back
 		'pages.password': 'local',
+		'mode.set': 'local', // the owner's switch for sending, run only by the pages; it must work while sending is off
 		'pages.access.enable': 'local',
 		'pages.access.disable': 'local',
 		'account.status': 'read',
@@ -134,17 +121,13 @@ describe('the session commands in read-only mode', () => {
 })
 
 describe('the Account object', () => {
-	it('reads the deploy setting, which the tests pin to read-only', async () => {
-		const mode = await runInDurableObject(env.ACCOUNT.getByName('mode-default'), (instance: Account) => instance.mode)
-		expect(mode).toBe('read-only')
-	})
-
-	it('takes read-send from its env, and still runs the session commands', async () => {
-		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-send'), async (_instance, state) => {
-			const account = new Account(state, withMode('read-send'))
-			return { mode: account.mode, status: await account.execute('auth.status', {}, PAGES_CALLER) }
+	it('starts read-only, and still runs the session commands when sending is on, reporting the mode', async () => {
+		const result = await runInDurableObject(env.ACCOUNT.getByName('mode-send'), async (account: Account) => {
+			const before = account.mode
+			await account.execute('mode.set', { mode: 'read-send' }, PAGES_CALLER)
+			return { before, status: await account.execute('auth.status', {}, PAGES_CALLER) }
 		})
-		expect(result).toEqual({ mode: 'read-send', status: { ok: true, value: { state: { kind: 'unpaired' }, sync: expect.any(Object), apiKeys: [], pickableChats: [], pageAuth: { password: null, access: null } } } })
+		expect(result).toEqual({ before: 'read-only', status: { ok: true, value: { state: { kind: 'unpaired' }, serviceMode: 'read-send', sync: expect.any(Object), apiKeys: [], pickableChats: [], pageAuth: { password: null, access: null } } } })
 	})
 
 	it('answers a name that is not its own command as a parameter error, not an internal one', async () => {
@@ -154,59 +137,139 @@ describe('the Account object', () => {
 })
 
 describe('GET /v1/version', () => {
-	const version = async (raw?: unknown) => (await api('/v1/version', raw === undefined ? {} : { env: withMode(raw) })).json()
+	it('reports no mode: the owner\'s switch is per account and lives on the pages', async () => {
+		expect(await (await api('/v1/version')).json()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, pages: { mode: 'password' } })
+	})
+})
 
-	it('shows the pinned mode', async () => {
-		expect(await version()).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', mode: 'read-only', auth: { mode: 'shared' }, pages: { mode: 'password' } })
+describe('the stored mode', () => {
+	const rows = (sql: Sql) => sql.all<{ mode: string; changed_at: number }>('SELECT mode, changed_at FROM service_mode')
+
+	it('starts read-only with no row, whatever the env holds', () =>
+		runInDurableObject(env.ACCOUNT.getByName('mode-start'), (instance: Account) => {
+			expect(instance.mode).toBe('read-only')
+			expect(rows(instance.sql)).toEqual([])
+		}))
+
+	it('is switched by `mode.set`, with one row written, and none when the mode is already in force', () =>
+		runInDurableObject(env.ACCOUNT.getByName('mode-rows'), async (instance: Account) => {
+			const written = () => instance.sql.counts.written
+			let before = written()
+			expect(await instance.execute('mode.set', { mode: 'read-only' }, PAGES_CALLER)).toEqual({ ok: true, value: { mode: 'read-only' } })
+			expect(written() - before).toBe(0)
+			before = written()
+			expect(await instance.execute('mode.set', { mode: 'read-send' }, PAGES_CALLER)).toEqual({ ok: true, value: { mode: 'read-send' } })
+			expect(written() - before).toBe(1)
+			before = written()
+			await instance.execute('mode.set', { mode: 'read-send' }, PAGES_CALLER)
+			expect(written() - before).toBe(0)
+			await instance.execute('mode.set', { mode: 'read-only' }, PAGES_CALLER)
+			expect(rows(instance.sql)).toEqual([{ mode: 'read-only', changed_at: expect.any(Number) }])
+			expect(instance.mode).toBe('read-only')
+		}))
+
+	it('survives a restart of the object', async () => {
+		await asPages('mode-restart', 'mode.set', { mode: 'read-send' })
+		await abortAllDurableObjects()
+		expect(await runInDurableObject(env.ACCOUNT.getByName('mode-restart'), (instance: Account) => instance.mode)).toBe('read-send')
 	})
 
-	it.each([
-		['read-send', { mode: 'read-send' }],
-		['', { mode: 'read-only', unrecognizedMode: '' }],
-		['Read-Send', { mode: 'read-only', unrecognizedMode: 'Read-Send' }],
-	])('shows the setting %j as %j', async (raw, shown) => {
-		expect(await version(raw)).toEqual({ name: 'wacli-claudeflare', baileys: '7.0.0-rc14', auth: { mode: 'shared' }, pages: { mode: 'password' }, ...shown })
+	it('refuses an outbound command, then allows it in the same object with no restart', () =>
+		runInDurableObject(env.ACCOUNT.getByName('mode-live'), async (instance: Account) => {
+			const send = () => instance.execute('messages.send', {}, PAGES_CALLER)
+			expect(await send()).toMatchObject({ ok: false, code: 'forbidden', error: expect.stringContaining('sending is turned off') })
+			await instance.execute('mode.set', { mode: 'read-send' }, PAGES_CALLER)
+			expect(await send()).toMatchObject({ ok: false, code: 'params' }) // past the mode check, into the parameters
+			await instance.execute('mode.set', { mode: 'read-only' }, PAGES_CALLER)
+			expect(await send()).toMatchObject({ ok: false, code: 'forbidden' })
+		}))
+
+	it('keeps the old answer when the write fails', () =>
+		runInDurableObject(env.ACCOUNT.getByName('mode-fail'), (instance: Account) => {
+			const store = new ModeStore(instance.sql)
+			instance.sql.run('DROP TABLE service_mode')
+			expect(() => store.set('read-send', 1)).toThrow(/service_mode/)
+			expect(store.mode).toBe('read-only')
+		}))
+
+	it('refuses a value that is not a mode, and a caller that is not the pages', () =>
+		runInDurableObject(env.ACCOUNT.getByName('mode-bad'), async (instance: Account) => {
+			expect(await instance.execute('mode.set', { mode: 'send' }, PAGES_CALLER)).toEqual({ ok: false, code: 'params', error: 'mode must be one of read-only, read-send' })
+			expect(await instance.execute('mode.set', { mode: 'read-send' }, AGENT_CALLER)).toMatchObject({ ok: false, code: 'forbidden' })
+			expect(instance.mode).toBe('read-only')
+		}))
+
+	it('has no route and no tool, so an agent cannot reach it', () => {
+		expect(ROUTES.filter(({ command }) => command === 'mode.set')).toEqual([])
+		expect(toolsFor(ALL_SCOPES).map((tool) => tool.definition.name)).not.toContain('mode_set') // not even for a caller with every scope
+		expect(commandNamed('mode.set').tool).toBeUndefined()
+	})
+
+	it('is told to an agent by `account.status`', async () => {
+		expect(await (await api('/v1/accounts/mode-status/status')).json()).toMatchObject({ sending: 'off' })
+		await asPages('mode-status', 'mode.set', { mode: 'read-send' })
+		expect(await (await api('/v1/accounts/mode-status/status')).json()).toMatchObject({ sending: 'on' })
 	})
 })
 
 describe('the account page', () => {
-	const page = async (raw: unknown) => (await readPage(await ui('/ui/accounts/mode-page', { cookie: await signIn() }, withMode(raw)))).text
+	const page = async (account: string) => (await readPage(await ui(`/ui/accounts/${account}`, { cookie: await signIn() }))).text
+	const switchTo = async (account: string, form: Record<string, string>) => ui(`/ui/accounts/${account}/mode`, { method: 'POST', form, cookie: await signIn() })
 
-	it('says what read-only does and does not do', async () => {
-		const text = await page('read-only')
-		expect(text).toContain('<strong>Read only.</strong>')
+	it('says sending is off, what that means, and offers the switch behind a box', async () => {
+		const text = await page('mode-page')
+		expect(text).toContain('<strong>Sending is off.</strong>')
 		expect(text).toContain('It sends no messages and changes nothing on WhatsApp.')
 		expect(text).toContain('WhatsApp is told that incoming messages were delivered to this device')
-		expect(text).not.toContain('not recognized')
+		expect(text).toContain('name="mode" value="read-send"')
+		expect(text).not.toContain('SERVICE_MODE')
 	})
 
-	it('says Read and send in read-send mode', async () => {
-		const text = await page('read-send')
-		expect(text).toContain('<strong>Read and send.</strong>')
-		expect(text).not.toContain('Read only')
+	it('turns sending on only with the box ticked, then off with no box', async () => {
+		const refused = await switchTo('mode-flip', { mode: 'read-send' })
+		expect(refused.status).toBe(400)
+		expect(await readPage(refused)).toMatchObject({ error: 'Tick the box to confirm that sending is turned on.' })
+		expect(await page('mode-flip')).toContain('<strong>Sending is off.</strong>')
+
+		const on = await switchTo('mode-flip', { mode: 'read-send', confirm: 'on' })
+		expect([on.status, on.headers.get('Location')]).toEqual([303, '/ui/accounts/mode-flip'])
+		const onText = await page('mode-flip')
+		expect(onText).toContain('<strong>Sending is on.</strong>')
+		expect(onText).toContain('name="mode" value="read-only"')
+
+		const off = await switchTo('mode-flip', { mode: 'read-only' })
+		expect(off.status).toBe(303)
+		expect(await page('mode-flip')).toContain('<strong>Sending is off.</strong>')
 	})
 
-	it('warns, escaped, when the setting is not recognized', async () => {
-		const text = await page('<b>Read-Send</b>')
-		expect(text).toContain('SERVICE_MODE is set to "&lt;b&gt;Read-Send&lt;/b&gt;", which is not recognized, so the service is read-only.')
-		expect(text).toContain('<strong>Read only.</strong>')
+	it('refuses a mode that is not one, and shows the mode after a restart', async () => {
+		expect((await switchTo('mode-odd', { mode: 'send', confirm: 'on' })).status).toBe(400)
+		await switchTo('mode-odd', { mode: 'read-send', confirm: 'on' })
+		await abortAllDurableObjects()
+		expect(await page('mode-odd')).toContain('<strong>Sending is on.</strong>')
 	})
 
 	it('shows the mode again when a bad start re-renders the page', async () => {
-		const res = await ui('/ui/accounts/mode-page/start', { method: 'POST', form: { method: 'sms' }, cookie: await signIn() }, withMode('read-send'))
+		await switchTo('mode-rerender', { mode: 'read-send', confirm: 'on' })
+		const res = await ui('/ui/accounts/mode-rerender/start', { method: 'POST', form: { method: 'sms' }, cookie: await signIn() })
 		expect(res.status).toBe(400)
-		expect(await res.text()).toContain('<strong>Read and send.</strong>')
+		expect(await res.text()).toContain('<strong>Sending is on.</strong>')
 	})
 
-	it('explains a forbidden failure and that the mode is a deploy setting', async () => {
+	it('needs a signed-in session and the same origin, like every form', async () => {
+		expect((await ui('/ui/accounts/mode-auth/mode', { method: 'POST', form: { mode: 'read-only' } })).status).toBe(401)
+		expect((await ui('/ui/accounts/mode-auth/mode', { method: 'POST', form: { mode: 'read-only' }, cookie: await signIn(), site: 'cross-site' })).status).toBe(403)
+	})
+
+	it('explains a forbidden failure and where to turn sending on', async () => {
 		const refusing = {
 			...env,
-			ACCOUNT: { getByName: () => ({ execute: async () => ({ ok: false, code: 'forbidden', error: 'read-only mode' }) }) } as unknown as Env['ACCOUNT'],
+			ACCOUNT: { getByName: () => ({ execute: async () => ({ ok: false, code: 'forbidden', error: 'sending is turned off' }) }) } as unknown as Env['ACCOUNT'],
 		}
 		const res = await ui('/ui/accounts/mode-page/logout', { method: 'POST', form: {}, cookie: await signIn() }, refusing)
 		expect(res.status).toBe(403)
 		const failed = await readPage(res)
-		expect(failed).toMatchObject({ title: 'That did not work', error: 'read-only mode' })
-		expect(failed.text).toContain('deploy setting')
+		expect(failed).toMatchObject({ title: 'That did not work', error: 'sending is turned off' })
+		expect(failed.text).toContain('Sending card on the account page')
 	})
 })
