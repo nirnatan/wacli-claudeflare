@@ -5,7 +5,7 @@ A WhatsApp service you run on your own Cloudflare account. It keeps a copy of yo
 ## What this is, and what it is not
 
 - **It is an unofficial WhatsApp client.** It links to your phone as a "linked device", the way WhatsApp Web does, but it is not made or approved by WhatsApp. Baileys' own README says it is not affiliated with WhatsApp and that its maintainers do not condone use that breaks WhatsApp's Terms of Service. WhatsApp can limit or ban a number it detects using an unofficial client. Use a number you can afford to lose, or accept the risk.
-- **It reads by default.** Sending starts off. The agent's key can read and sync, and it cannot pair or unlink. It can send a text only if it is a generated key you made able to send, and only after you turn sending on from the Sending card on the account page: to the chats you list for that key, or, if you choose, to any chat.
+- **It reads by default.** Sending starts off. The agent's key can read and sync, and it cannot pair or unlink. It can send a text only if it is a generated key you made able to send, and only after you turn sending on from the Sending card on the default account's page: to the chats you list for that key, or, if you choose, to any chat.
 - **It is one account.** One Durable Object holds one WhatsApp account. It is not a multi-user product.
 - **It still tells senders their messages were delivered,** because a connected device acknowledges what it receives. `AGENTS.md` ("Service mode") has the details.
 

@@ -73,8 +73,8 @@ describe('which scope each command needs', () => {
 
 describe('the check inside execute', () => {
 	const noSession = undefined as unknown as CommandContext['session']
-	const withScopes = (scopes: readonly Scope[] | undefined, mode: CommandContext['mode'] = 'read-send') =>
-		({ session: noSession, mode, sync: undefined, sql: undefined, ...(scopes ? { scopes: new Set(scopes) } : {}) }) as unknown as CommandContext
+	const withScopes = (scopes: readonly Scope[] | undefined, mode: CommandContext['modes']['mode'] = 'read-send') =>
+		({ session: noSession, modes: { mode }, sync: undefined, sql: undefined, ...(scopes ? { scopes: new Set(scopes) } : {}) }) as unknown as CommandContext
 	const ran = vi.fn(async () => ({ done: true }))
 	beforeEach(() => ran.mockClear())
 	const command = (effect: CommandEffect, scope?: Scope) => defineCommand({ effect, ...(scope ? { scope } : {}), params: v.object({ text: v.string('text must be a string') }), run: ran })

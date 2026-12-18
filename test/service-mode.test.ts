@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { abortAllDurableObjects, runInDurableObject } from 'cloudflare:test'
 import * as v from 'valibot'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Account } from '../src/gateway'
 import { CommandError, defineCommand } from '../src/commands/define'
 import type { CommandContext, CommandEffect } from '../src/commands/define'
@@ -9,6 +9,7 @@ import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
 import { ModeStore, SERVICE_MODES } from '../src/mode-store'
 import type { ServiceMode } from '../src/mode-store'
+import { DEFAULT_ACCOUNT } from '../src/account-name'
 import { ROUTES } from '../src/api/routes'
 import { toolsFor } from '../src/mcp/tools'
 import type { Sql } from '../src/db/sql'
@@ -26,7 +27,7 @@ const noSql = undefined as unknown as Sql
 const noThrottle = undefined as unknown as Throttle
 const noDownloads = undefined as unknown as Downloads
 
-const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, mode, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES), keyId: null, send: undefined as never, modes: undefined as never }) // every scope, so these tests reach the mode check
+const inMode = (mode: ServiceMode): CommandContext => ({ session: noSession, sync: noSync, sql: noSql, account: 'default', downloads: noDownloads, viaMcp: false, throttle: noThrottle, apiToken: '', scopes: new Set(ALL_SCOPES), keyId: null, send: undefined as never, modes: { mode } as unknown as ModeStore }) // every scope, so these tests reach the mode check
 
 const outbound = () => {
 	const ran = vi.fn(async (_context: CommandContext, { text }: { text: string }) => ({ sent: text }))
@@ -213,52 +214,68 @@ describe('the stored mode', () => {
 })
 
 describe('the account page', () => {
-	const page = async (account: string) => (await readPage(await ui(`/ui/accounts/${account}`, { cookie: await signIn() }))).text
-	const switchTo = async (account: string, form: Record<string, string>) => ui(`/ui/accounts/${account}/mode`, { method: 'POST', form, cookie: await signIn() })
+	const page = async (account = DEFAULT_ACCOUNT) => (await readPage(await ui(`/ui/accounts/${account}`, { cookie: await signIn() }))).text
+	const switchTo = async (form: Record<string, string>) => ui('/ui/mode', { method: 'POST', form, cookie: await signIn() })
+	beforeEach(async () => {
+		await switchTo({ mode: 'read-only' })
+	}) // the switch is the default account's, which every test here shares
 
-	it('says sending is off, what that means, and offers the switch behind a box', async () => {
-		const text = await page('mode-page')
-		expect(text).toContain('<strong>Sending is off.</strong>')
-		expect(text).toContain('It sends no messages and changes nothing on WhatsApp.')
+	it('says once on the default account\'s page that sending is off and what that means, and offers the switch behind a box', async () => {
+		const text = await page()
+		expect(text.match(/Sending is off\./g)).toHaveLength(1)
+		expect(text).toContain('<strong>Sending is off.</strong> This service sends no messages and changes nothing on WhatsApp.')
 		expect(text).toContain('WhatsApp is told that incoming messages were delivered to this device')
 		expect(text).toContain('name="mode" value="read-send"')
 		expect(text).not.toContain('SERVICE_MODE')
 	})
 
-	it('turns sending on only with the box ticked, then off with no box', async () => {
-		const refused = await switchTo('mode-flip', { mode: 'read-send' })
+	it('shows no switch on another account\'s page, and points to the default account\'s', async () => {
+		const text = await page('mode-other')
+		expect(text).not.toContain('name="mode"')
+		expect(text).not.toContain('<h2>Sending</h2>')
+		expect(text).toContain('Only the default account sends, so this account never does. Turn sending on or off on <a href="/ui/accounts/default">the default account\'s page</a>.')
+		expect(text).toContain('WhatsApp is told that incoming messages were delivered to this device') // every account receives
+	})
+
+	it('turns sending on only with the box ticked, then off with no box, on the default account', async () => {
+		const refused = await switchTo({ mode: 'read-send' })
 		expect(refused.status).toBe(400)
 		expect(await readPage(refused)).toMatchObject({ error: 'Tick the box to confirm that sending is turned on.' })
-		expect(await page('mode-flip')).toContain('<strong>Sending is off.</strong>')
+		expect(await page()).toContain('<strong>Sending is off.</strong>')
 
-		const on = await switchTo('mode-flip', { mode: 'read-send', confirm: 'on' })
-		expect([on.status, on.headers.get('Location')]).toEqual([303, '/ui/accounts/mode-flip'])
-		const onText = await page('mode-flip')
+		const on = await switchTo({ mode: 'read-send', confirm: 'on' })
+		expect([on.status, on.headers.get('Location')]).toEqual([303, '/ui/accounts/default'])
+		const onText = await page()
 		expect(onText).toContain('<strong>Sending is on.</strong>')
 		expect(onText).toContain('name="mode" value="read-only"')
+		expect(await (await api(`/v1/accounts/${DEFAULT_ACCOUNT}/status`)).json()).toMatchObject({ sending: 'on' })
 
-		const off = await switchTo('mode-flip', { mode: 'read-only' })
+		const off = await switchTo({ mode: 'read-only' })
 		expect(off.status).toBe(303)
-		expect(await page('mode-flip')).toContain('<strong>Sending is off.</strong>')
+		expect(await page()).toContain('<strong>Sending is off.</strong>')
 	})
 
 	it('refuses a mode that is not one, and shows the mode after a restart', async () => {
-		expect((await switchTo('mode-odd', { mode: 'send', confirm: 'on' })).status).toBe(400)
-		await switchTo('mode-odd', { mode: 'read-send', confirm: 'on' })
+		expect((await switchTo({ mode: 'send', confirm: 'on' })).status).toBe(400)
+		await switchTo({ mode: 'read-send', confirm: 'on' })
 		await abortAllDurableObjects()
-		expect(await page('mode-odd')).toContain('<strong>Sending is on.</strong>')
+		expect(await page()).toContain('<strong>Sending is on.</strong>')
 	})
 
 	it('shows the mode again when a bad start re-renders the page', async () => {
-		await switchTo('mode-rerender', { mode: 'read-send', confirm: 'on' })
-		const res = await ui('/ui/accounts/mode-rerender/start', { method: 'POST', form: { method: 'sms' }, cookie: await signIn() })
+		await switchTo({ mode: 'read-send', confirm: 'on' })
+		const res = await ui(`/ui/accounts/${DEFAULT_ACCOUNT}/start`, { method: 'POST', form: { method: 'sms' }, cookie: await signIn() })
 		expect(res.status).toBe(400)
 		expect(await res.text()).toContain('<strong>Sending is on.</strong>')
 	})
 
+	it('has no switch under an account\'s path', async () => {
+		expect((await ui('/ui/accounts/mode-other/mode', { method: 'POST', form: { mode: 'read-only' }, cookie: await signIn() })).status).toBe(404)
+	})
+
 	it('needs a signed-in session and the same origin, like every form', async () => {
-		expect((await ui('/ui/accounts/mode-auth/mode', { method: 'POST', form: { mode: 'read-only' } })).status).toBe(401)
-		expect((await ui('/ui/accounts/mode-auth/mode', { method: 'POST', form: { mode: 'read-only' }, cookie: await signIn(), site: 'cross-site' })).status).toBe(403)
+		expect((await ui('/ui/mode', { method: 'POST', form: { mode: 'read-only' } })).status).toBe(401)
+		expect((await ui('/ui/mode', { method: 'POST', form: { mode: 'read-only' }, cookie: await signIn(), site: 'cross-site' })).status).toBe(403)
 	})
 
 	it('explains a forbidden failure and where to turn sending on', async () => {
@@ -270,6 +287,6 @@ describe('the account page', () => {
 		expect(res.status).toBe(403)
 		const failed = await readPage(res)
 		expect(failed).toMatchObject({ title: 'That did not work', error: 'sending is turned off' })
-		expect(failed.text).toContain('Sending card on the account page')
+		expect(failed.text).toContain('Sending card on the default account&#39;s page')
 	})
 })

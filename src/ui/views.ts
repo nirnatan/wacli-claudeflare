@@ -18,7 +18,7 @@ import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../aut
 import { html, trusted } from './html'
 import { LOCAL_TIME_SCRIPT } from './local-time'
 import type { Hole, Markup } from './html'
-import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
+import { accessPath, accountPath, keyPath, MODE_PATH, PASSWORD_PATH } from './paths'
 
 /** How the signed-in owner got in, which decides how signing out is offered. */
 export type Via = Exclude<PagesSetting['mode'], 'misconfigured'>
@@ -168,7 +168,7 @@ export const noticePage = ({ title, text, signedIn, back }: { title: string; tex
 
 const FAILURE_HINT: Record<CommandFailureCode, string> = {
 	params: 'Check the value and try again.',
-	forbidden: 'Sending is off. Turn it on from the Sending card on the account page.',
+	forbidden: 'Sending is off. Turn it on from the Sending card on the default account\'s page.',
 	conflict: 'The account is not in the state this page assumed. Open the account page to see where it is.',
 	upstream: 'WhatsApp could not be reached or refused the request. Try again in a minute.',
 	timeout: 'WhatsApp did not answer in time. Try again.',
@@ -384,30 +384,19 @@ const accountHero = (account: string, status: PageStatus, retry?: StartRetry): H
 	}
 }
 
-const MODE_NOTE: Record<ServiceMode, { label: string; meaning: string }> = {
-	'read-only': {
-		label: 'Sending is off',
-		meaning: 'This service receives and stores messages and answers queries. It sends no messages and changes nothing on WhatsApp. While it is connected, WhatsApp is told that incoming messages were delivered to this device, so senders may see them as delivered.',
-	},
-	'read-send': {
-		label: 'Sending is on',
-		meaning: 'This service receives and stores messages, answers queries, and may also send on WhatsApp, for a key you made able to send.',
-	},
-}
+/** Every account receives, so every page says it; only the default account's page holds the switch. */
+const DELIVERED_NOTE = html`<p class="muted">While it is connected, WhatsApp is told that incoming messages were delivered to this device, so senders may see them as delivered.</p>`
 
-const modeNote = (mode: ServiceMode): Markup => html`<p class="muted"><strong>${MODE_NOTE[mode].label}.</strong> ${MODE_NOTE[mode].meaning}</p>`
-
-const modeCard = (account: string, mode: ServiceMode): Markup =>
+const modeCard = (mode: ServiceMode): Markup =>
 	card(html`<div class="row"><h2>Sending</h2>${mode === 'read-send' ? pill('bad', 'On') : pill('ok', 'Off')}</div>
 ${mode === 'read-send'
-		? html`<p class="muted">Keys you made able to send can send text from your WhatsApp.</p>
-<form method="post" action="${accountPath(account, 'mode')}"><input type="hidden" name="mode" value="read-only">${primary('Turn sending off')}</form>`
-		: html`<p class="muted">Every send is refused, whatever a key may do.</p>
-${fold('Turn sending on', html`<form method="post" action="${accountPath(account, 'mode')}"><input type="hidden" name="mode" value="read-send">
+		? html`<p><strong>Sending is on.</strong> Keys you made able to send can send text from your WhatsApp.</p>
+<form method="post" action="${MODE_PATH}"><input type="hidden" name="mode" value="read-only">${primary('Turn sending off')}</form>`
+		: html`<p><strong>Sending is off.</strong> This service sends no messages and changes nothing on WhatsApp. Every send is refused, whatever a key may do.</p>
+${fold('Turn sending on', html`<form method="post" action="${MODE_PATH}"><input type="hidden" name="mode" value="read-send">
 ${confirmBox('I understand that the agent keys I made able to send can then send messages from my WhatsApp, and that a message the agent reads can ask it to send.')}
 ${danger('Turn sending on')}
 </form>`)}`}`)
-
 
 const misconfiguredText = (problem: AuthProblem): string => `${MISCONFIGURED_TEXT[problem]}, so the API accepts no bearer token until it is replaced.`
 
@@ -482,7 +471,8 @@ ${sendSelect('none')}
 ${primary('Make a key')}
 </form>`) : html`<p class="muted">There are ${MAX_API_KEYS} keys, the most there can be. Revoke one to make another.</p>`}`)
 
-const otherAccountNotes = card(html`<h2>API keys and sign-in</h2>
+const otherAccountNotes = card(html`<h2>Sending, API keys and sign-in</h2>
+<p class="muted">Only the default account sends, so this account never does. Turn sending on or off on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">The API keys belong to the deployment, not to this account. Make, rotate or revoke them on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`)
 
@@ -528,10 +518,9 @@ ${via === 'access' ? accessOn(status, view) : html`${passwordForm(status)}${acce
 
 export const accountPage = (account: string, status: PageStatus, mode: ServiceMode, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
 	const hero = accountHero(account, status, retry)
-	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], status.pickableChats, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
-	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${modeNote(mode)}${authNote(auth)}</div>`)}
+	const deployment = account === DEFAULT_ACCOUNT ? html`${modeCard(mode)}${keyCard(Array.isArray(status.apiKeys) ? status.apiKeys : [], status.pickableChats, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
+	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${DELIVERED_NOTE}${authNote(auth)}</div>`)}
 ${hero.after}
-${modeCard(account, mode)}
 ${deployment}
 ${'state' in status && status.state.kind === 'paired' && logoutCard(account)}
 ${switchForm(account)}`

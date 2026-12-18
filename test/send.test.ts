@@ -28,6 +28,7 @@ afterEach(() => {
 
 const ECHO = SEND_ECHO_POLLS * SEND_ECHO_POLL_MS + 100 // what a send may spend waiting for its own message to be emitted
 const caller = (keyId: number | null, scopes = SEND_KEY_SCOPES) => ({ scopes, keyId })
+const SENDING_OFF = 'sending is turned off, so this service cannot do this on WhatsApp; only the owner can turn it on, from the account page'
 const NEWSLETTER = '120363999999999999@newsletter'
 const STATUS = 'status@broadcast'
 const BOT = '13135550002@bot'
@@ -534,6 +535,31 @@ describe('a queued send is checked again when its turn comes', () => {
 			await flush()
 			await settle(ECHO)
 			expect(await second).toEqual({ ok: false, code: 'forbidden', error: 'this key cannot send; the owner can allow it on the account page' })
+			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
+		}))
+
+	it('refuses a send whose owner turned sending off while it waited, and opens nothing for it', () =>
+		withWorld('send-recheck-mode-queued', async (h, w) => {
+			const { first, second, release } = await queued(h, w, w.keys.any, w.chats.ann)
+			h.account.modes.set('read-only', Date.now()) // after the second was accepted, before its turn
+			release()
+			await settle(ECHO)
+			expect(await first).toMatchObject({ ok: true })
+			expect(await second).toEqual({ ok: false, code: 'forbidden', error: SENDING_OFF })
+			expect(h.wa.sockets).toHaveLength(1)
+			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
+		}))
+
+	it('refuses a send whose owner turned sending off while its connection opened, and puts nothing on the wire', () =>
+		withWorld('send-recheck-mode-open', async (h, w) => {
+			const { second, release } = await queued(h, w, w.keys.any, w.chats.ann)
+			release()
+			await settle(100)
+			h.account.modes.set('read-only', Date.now()) // after its turn came, before the connection opened
+			h.wa.last.open()
+			await flush()
+			await settle(ECHO)
+			expect(await second).toEqual({ ok: false, code: 'forbidden', error: SENDING_OFF })
 			expect(h.wa.sockets.flatMap((socket) => socket.sent.map((each) => each.jid))).toEqual([GROUP])
 		}))
 

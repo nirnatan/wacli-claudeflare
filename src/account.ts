@@ -55,7 +55,7 @@ export class Account extends DurableObject<Env> {
 	readonly downloads = new Downloads()
 	readonly sender: Sender
 	readonly modes: ModeStore
-	readonly getMessage: ReturnType<typeof storedMessage> // Baileys answers a recipient's retry request from what this service sent, and only while sending is on, read at each call
+	readonly getMessage: ReturnType<typeof storedMessage> // answers a recipient's retry request, only while sending is on
 	readonly name: string // set by getByName, which every caller uses; test/log.test.ts proves it
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -129,7 +129,7 @@ export class Account extends DurableObject<Env> {
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
 			const { scopes, keyId, viaMcp } = callerOf(caller) // RPC checks no type, so anything but a list of scopes carries nothing
-			const context = { session: this.session, mode: this.modes.mode, modes: this.modes, sync: this.sync, sql: this.sql, account: this.name, downloads: this.downloads, viaMcp, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(scopes), keyId, send: this.sender }
+			const context = { session: this.session, modes: this.modes, sync: this.sync, sql: this.sql, account: this.name, downloads: this.downloads, viaMcp, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(scopes), keyId, send: this.sender }
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {

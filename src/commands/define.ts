@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import type { Session } from '../wa/session'
-import type { ModeStore, ServiceMode } from '../mode-store'
+import type { ModeStore } from '../mode-store'
 import type { SessionErrorCode } from '../wa/errors'
 import type { Sql } from '../db/sql'
 import type { Scope } from '../scopes'
@@ -70,12 +70,16 @@ const MISSING_SCOPE: Record<Scope, string> = {
 	admin: 'this token cannot pair or unlink the account; use the pages',
 }
 
+/** The one mode rule: the command's check, and a queued send's checks again when its turn comes and once its connection opens. */
+export function refuseUnlessSending(modes: Pick<ModeStore, 'mode'>): void {
+	if (modes.mode !== 'read-send') throw new CommandError('forbidden', 'sending is turned off, so this service cannot do this on WhatsApp; only the owner can turn it on, from the account page')
+}
+
 const READ_ONLY_ALLOWS: ReadonlySet<CommandEffect> = new Set(['session', 'fetch', 'local', 'read'])
 
 export interface CommandContext {
 	readonly session: Session
-	readonly mode: ServiceMode
-	readonly modes: ModeStore // the owner's switch; only `mode.set` writes it
+	readonly modes: ModeStore // the owner's switch, read live at each check; only `mode.set` writes it
 	readonly sync: SyncPort
 	readonly sql: Sql // the read commands' only way into the store
 	readonly account: string // the object's name, which a command that writes its own log line names
@@ -126,9 +130,7 @@ export function defineCommand<Schema extends v.GenericSchema, Result extends obj
 		description: spec.description,
 		execute: async (context, rawParams) => {
 			if (!context.scopes?.has(scope)) throw new CommandError('forbidden', MISSING_SCOPE[scope]) // before anything else: who is asking comes before what is asked
-			if (context.mode !== 'read-send' && !READ_ONLY_ALLOWS.has(spec.effect)) {
-				throw new CommandError('forbidden', 'sending is turned off, so this service cannot do this on WhatsApp; only the owner can turn it on, from the account page')
-			}
+			if (!READ_ONLY_ALLOWS.has(spec.effect)) refuseUnlessSending(context.modes)
 			if (typeof rawParams !== 'object' || rawParams === null || Array.isArray(rawParams)) {
 				throw new CommandError('params', 'parameters must be a JSON object') // valibot's object() accepts arrays
 			}

@@ -12,7 +12,8 @@ import { chatKey, messageKey } from '../store/ids'
 import { getMessageByKey } from '../store/messages'
 import { RESERVE_ROWS, secondsToReset } from '../wa/budget'
 import { DEFAULT_ACCOUNT } from '../account-name'
-import { CommandError, defineCommand, paramsOf } from './define'
+import { CommandError, defineCommand, paramsOf, refuseUnlessSending } from './define'
+import type { ModeStore } from '../mode-store'
 import { chatIdOf, idText, notFound } from './params'
 
 export const MAX_SEND_TEXT = 4_096 // characters; WhatsApp takes far more, and an agent has no use for it
@@ -39,8 +40,9 @@ const text = v.pipe(
 	v.description(`The message, up to ${MAX_SEND_TEXT} characters. Only what the owner asked you to send.`),
 )
 
-/** What the key may do with the chat now, read from the account and not from the gateway's cache. Throws the refusal; called when the send arrives and again when its turn comes. */
-function mayNowSend(sql: Sql, keyId: number, chat: Pick<ChatRow, 'jid' | 'altJid'>): void {
+/** Whether sending is on and what the key may do with the chat now, read from the account and not from the gateway's cache. Throws the refusal; called when the send arrives, when its turn comes and once its connection opens. */
+function mayNowSend(modes: ModeStore, sql: Sql, keyId: number, chat: Pick<ChatRow, 'jid' | 'altJid'>): void {
+	refuseUnlessSending(modes)
 	const mode = sendModeOf(sql, keyId) // undefined when the key was revoked
 	if (mode === undefined || mode === 'none') throw new CommandError('forbidden', REFUSAL.cannotSend)
 	if (mode === 'listed' && !isListed(sql, keyId, chat)) throw new CommandError('forbidden', REFUSAL.notListed)
@@ -57,14 +59,14 @@ export const sendCommands = {
 			jid: v.pipe(v.string('jid must be a string'), v.minLength(1, 'jid is required'), v.description('The `jid` of the same chat, as chats_get or chats_list returned it.')),
 			text,
 		}),
-		run: async ({ sql, keyId, send, sync, session, account }, params) => {
+		run: async ({ sql, modes, keyId, send, sync, session, account }, params) => {
 			const arrivedAt = Date.now()
 			if (account !== DEFAULT_ACCOUNT) throw new CommandError('forbidden', REFUSAL.notDefault) // the keys, their lists and the log of sends live in the default account's object
 			if (keyId === null) throw new CommandError('forbidden', REFUSAL.noKey)
 			const chat = getChat(sql, chatIdOf(params.chat)) ?? notFound('chat')
 			if (!isChatJid(chat, params.jid)) throw new CommandError('params', REFUSAL.pairMismatch)
 			if (!canSendTo(chat.jid)) throw new CommandError('params', REFUSAL.notAChat)
-			mayNowSend(sql, keyId, chat)
+			mayNowSend(modes, sql, keyId, chat)
 			if (session.state.kind !== 'paired') throw new SessionError('conflict', 'the account is not paired') // before the count, so a send that cannot be made uses no slot
 			const { budget } = sync.status()
 			if (budget.left < RESERVE_ROWS) throw new CommandError('budget', `${Math.max(0, budget.left)} of today's ${budget.limit} budget rows are left, under the reserve of ${RESERVE_ROWS}, so nothing was sent`, secondsToReset(Date.now()))
@@ -73,8 +75,8 @@ export const sendCommands = {
 			if (!bound.ok) throw new CommandError('budget', `the limit of ${bound.which === 'hour' ? `${SEND_LIMITS.perKeyPerHour} sends an hour for this key` : `${SEND_LIMITS.perDay} sends a day for all keys`} is reached, so nothing was sent`, bound.retryAfterSeconds)
 			await send.send({ jid: chat.jid, text: params.text, messageId }, () => {
 				if (Date.now() - arrivedAt > MAX_QUEUE_WAIT_MS) throw new CommandError('budget', REFUSAL.busy, BUSY_RETRY_SECONDS) // a run or a send ahead took the turn: the key's right may have changed meanwhile, so it is read again below
-				mayNowSend(sql, keyId, chat)
-			}, () => mayNowSend(sql, keyId, chat))
+				mayNowSend(modes, sql, keyId, chat)
+			}, () => mayNowSend(modes, sql, keyId, chat))
 			const stored = getMessageByKey(sql, chat.id, messageId) // the intake stored Baileys' own copy of it before the connection ended
 			return { sent: true as const, chat: chatKey(chat.id), ...(stored ? { message: messageKey(stored.id) } : {}) }
 		},

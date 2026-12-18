@@ -244,7 +244,6 @@ describe('account page: unpaired', () => {
 			'Sign out -> /ui/logout-session',
 			'Show a QR code -> /ui/accounts/ui-fresh/start',
 			'Get a pairing code -> /ui/accounts/ui-fresh/start',
-			'Turn sending on -> /ui/accounts/ui-fresh/mode',
 			'Switch account -> /ui/accounts',
 		])
 		expect(page.text).toContain('name="phone"')

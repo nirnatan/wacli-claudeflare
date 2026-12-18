@@ -11,7 +11,7 @@ import { HTTP_STATUS, tokenMatches } from '../http'
 import { log, unexpectedLine } from '../log'
 import { describeError } from '../wa/errors'
 import type { Markup } from './html'
-import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
+import { accessPath, accountPath, keyPath, MODE_PATH, PASSWORD_PATH } from './paths'
 import type { AccountAction } from './paths'
 import { LOCAL_TIME_HASH } from './local-time'
 import { passedAccess } from './access'
@@ -111,7 +111,7 @@ const revokeKey = onCommand('key.revoke', (form) => ({ id: keyId(form) }), ({ vi
 
 const MODE_CONFIRM_NEEDED = 'Tick the box to confirm that sending is turned on.'
 
-const setMode = onCommand('mode.set', (form) => ({ mode: form.get('mode') }), ({ account }) => redirect(accountPath(account)))
+const setMode = onCommand('mode.set', (form) => ({ mode: form.get('mode') }), () => redirect(accountPath(DEFAULT_ACCOUNT)))
 
 const SEND_CONFIRM_NEEDED = 'Tick the box to confirm the change.'
 
@@ -292,7 +292,7 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
-		pattern: accountPattern('mode'),
+		pattern: new RegExp(`^${MODE_PATH}$`),
 		access: 'session',
 		handle: (context) => (context.form.get('mode') === 'read-send' ? confirmed(MODE_CONFIRM_NEEDED, setMode)(context) : setMode(context)), // turning it off needs no box
 	},

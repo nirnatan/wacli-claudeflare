@@ -26,7 +26,7 @@ const OWNER_ACTION = "Nothing new arrives until the owner links this service to 
 
 /** The command alone, against a session state and a sync status, as `Account.execute` hands them over. */
 const statusOf = (state: SessionState, sync: Partial<SyncStatus> = {}) =>
-	commandNamed('account.status').execute({ session: { state }, sync: { status: () => ({ ...IDLE, ...sync }) }, mode: 'read-only', scopes: new Set(AGENT_SCOPES) } as unknown as CommandContext, {})
+	commandNamed('account.status').execute({ session: { state }, sync: { status: () => ({ ...IDLE, ...sync }) }, modes: { mode: 'read-only' }, scopes: new Set(AGENT_SCOPES) } as unknown as CommandContext, {})
 
 describe('the account status an agent reads', () => {
 	it('says a linked account is linked, when it last synced and ended, and when the next sync is due, every time in ISO', async () => {
