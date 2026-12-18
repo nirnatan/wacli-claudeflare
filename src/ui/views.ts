@@ -7,6 +7,7 @@ import { commandEntries } from '../commands/registry'
 import type { CommandOutput } from '../commands/registry'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
+import type { SyncOutcome } from '../wa/sync-state'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
@@ -32,27 +33,81 @@ export interface PagesView {
 const REFRESH_SECONDS = 3
 
 const STYLE = `
-body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:0 auto;padding:1rem;color:#111;background:#fff}
-h1{font-size:1.4rem}h2{font-size:1.2rem;margin-top:1.75rem}h3{font-size:1.05rem;margin:1.25rem 0 .25rem}
-form{margin:.75rem 0}
-label{display:block;margin:.5rem 0}
-input,button{font:inherit;padding:.5rem .75rem}
-input[type=text],input[type=password],input[type=tel]{display:block;width:100%;box-sizing:border-box;margin-top:.25rem}
-button{cursor:pointer;margin-top:.25rem}
-.qr{background:#fff;padding:.5rem;border:1px solid #ccc}.qr svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
-.key{font:.95rem/1.4 ui-monospace,monospace;word-break:break-all;padding:.5rem;border:1px solid #ccc;user-select:all}
-.code{font:2rem/1.2 ui-monospace,monospace;letter-spacing:.2em;padding:.5rem 0}
-.error{color:#a00}.muted{color:#555;font-size:.9rem}
-@media (prefers-color-scheme:dark){body{background:#111;color:#eee}.muted{color:#aaa}.error{color:#f66}}
+:root{--bg:#f4f5f7;--card:#fff;--ink:#16181d;--mute:#5d6470;--line:#e3e6ea;--accent:#128c5e;--soft:#e3f4ec;--warn:#b4530a;--warn-soft:#fdf0e3;--bad:#b42318;--bad-soft:#fdecea;--field:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1114;--card:#181b20;--ink:#e9ebee;--mute:#9aa1ab;--line:#2a2f36;--accent:#3ccf8e;--soft:#13291f;--warn:#f0a35b;--warn-soft:#2c1f12;--bad:#f2766b;--bad-soft:#2d1614;--field:#101216}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:44rem;margin:0 auto;padding:1.5rem 1rem 3rem}
+.top{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1.25rem}
+.brand{display:flex;align-items:center;gap:.6rem;font-weight:600}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:.85rem}
+.top form,.top a{margin:0;color:var(--mute);font-size:.9rem}
+.top button{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.25rem;margin-bottom:1rem}
+.card.danger{border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}.card.danger h2{color:var(--bad)}
+h1{font-size:1.35rem;margin:.15rem 0 .5rem}h1.num{font-size:1.6rem;letter-spacing:.01em}
+h2{font-size:1rem;margin:0}h3{font-size:1rem;margin:.25rem 0}
+p{margin:.5rem 0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:.4rem;font-size:.8rem;font-weight:600;padding:.2rem .6rem;border-radius:999px;background:var(--bg);color:var(--mute)}
+.pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--soft);color:var(--accent)}.pill.wait{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.wait::before{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.deploy{margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem;margin-top:.75rem}
+.stat{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;display:flex;flex-direction:column}
+.stat.warn{border-color:var(--bad)}
+.k{font-size:.75rem;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.v{font-size:1.1rem;font-weight:600;margin:.15rem 0}
+.s{font-size:.82rem;color:var(--mute)}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:.45rem}
+.meter i{display:block;height:100%;background:var(--accent)}.stat.warn .meter i{background:var(--bad)}
+form{margin:.75rem 0 0}
+label{display:block;margin:.6rem 0;font-size:.9rem;font-weight:550}
+label:has(input[type=checkbox]){display:flex;gap:.5rem;align-items:flex-start;font-weight:400}
+input[type=checkbox]{margin-top:.3rem;accent-color:var(--accent)}
+input[type=text],input[type=password],input[type=tel]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+button{font:inherit;font-weight:550;padding:.5rem .9rem;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+details{border-top:1px solid var(--line);margin-top:.75rem;padding-top:.75rem}
+summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--mute)}details[open]>summary::after{content:"\\2212"}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem;margin-top:1rem}
+.choice{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:0;display:flex;flex-direction:column}
+.choice p{flex:1}
+.pair{display:grid;grid-template-columns:1fr 15rem;gap:1.5rem;align-items:center}
+.steps{counter-reset:s;list-style:none;padding:0;margin:.75rem 0}
+.steps li{counter-increment:s;display:flex;gap:.65rem;align-items:flex-start;margin:.5rem 0}
+.steps li::before{content:counter(s);flex:none;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700;font-size:.8rem;display:grid;place-items:center}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--line)}
+.foot form{margin:0}
+.spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--soft);border-top-color:var(--accent);animation:spin 1s linear infinite;margin:.5rem auto 1rem}
+@keyframes spin{to{transform:rotate(1turn)}}
+.center{text-align:center}
+.qr{background:#fff;padding:.6rem;border-radius:12px;border:1px solid var(--line)}.qr svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
+.key{font:.95rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;padding:.6rem .75rem;border:1px solid var(--line);border-radius:8px;background:var(--bg);user-select:all}
+.code{font:700 2rem/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.2em;text-align:center;padding:.6rem;border:1px dashed var(--line);border-radius:10px}
+code{font:.85em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);padding:.1rem .3rem;border-radius:4px}
+a{color:var(--accent)}
+ol{padding-left:1.25rem}
+.error{color:var(--bad)}.muted{color:var(--mute);font-size:.88rem}
+footer{margin-top:1.5rem;color:var(--mute);font-size:.88rem}
+footer form{display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap}footer label{margin:0;font-weight:400}footer input[type=text]{width:12rem}
+@media (max-width:600px){.pair{grid-template-columns:1fr}.qr{max-width:16rem;margin:0 auto}}
 `
 
 interface Layout {
 	title: string
 	body: Markup
 	refresh?: boolean
+	brand?: string
+	cards?: boolean // the body brings its own cards and headings
 }
 
-const page = ({ title, body, refresh = false }: Layout, signedIn: Via | false): Markup => html`<!doctype html>
+const page = ({ title, body, refresh = false, brand = 'WhatsApp service', cards = false }: Layout, signedIn: Via | false): Markup => html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -62,13 +117,28 @@ ${refresh && html`<meta http-equiv="refresh" content="${REFRESH_SECONDS}">`}
 <style>${trusted(STYLE)}</style>
 </head>
 <body>
-<h1>${title}</h1>
-${body}
+<div class="wrap">
+<header class="top"><span class="brand"><span class="logo">wa</span> ${brand}</span>
 ${signedIn === 'password' && html`<form method="post" action="/ui/logout-session"><button>Sign out</button></form>`}
-${signedIn === 'access' && html`<p><a href="/cdn-cgi/access/logout">Sign out</a></p>`}
+${signedIn === 'access' && html`<a href="/cdn-cgi/access/logout">Sign out</a>`}
+</header>
+${cards ? body : html`<section class="card"><h1>${title}</h1>${body}</section>`}
+</div>
 </body>
 </html>
 `
+
+type Tone = 'ok' | 'wait' | 'bad' | 'plain'
+const pill = (tone: Tone, text: string): Markup => html`<span class="pill ${tone}">${text}</span>`
+const card = (body: Markup, kind = 'card'): Markup => html`<section class="${kind}">${body}</section>`
+const primary = (label: string): Markup => html`<button class="primary">${label}</button>`
+const danger = (label: string): Markup => html`<button class="danger">${label}</button>`
+const fold = (summary: string, body: Markup): Markup => html`<details><summary>${summary}</summary>${body}</details>`
+const when = (ms: number): string => { // a fixed form, not toLocaleString: its first call cost the gateway about 50 ms of CPU
+	const iso = new Date(ms).toISOString()
+	return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
+}
+const whenIso = (iso: string): string => when(Date.parse(iso))
 
 const accountLink = (account: string): Markup => html`<p><a href="${accountPath(account)}">Back to ${account}</a></p>`
 
@@ -103,12 +173,13 @@ const FAILURE_HINT: Record<CommandFailureCode, string> = {
 export const failurePage = (account: string, code: CommandFailureCode, message: string, via: Via): Markup =>
 	page({ title: 'That did not work', body: html`<p class="error">${message}</p><p>${FAILURE_HINT[code]}</p>${accountLink(account)}` }, via)
 
-const switchForm = (account: string): Markup => html`<h2>Another account</h2>
+const switchForm = (account: string): Markup => html`<footer>
 <form method="get" action="/ui/accounts">
-<label>Account<input type="text" name="account" value="${account}" maxlength="${ACCOUNT_NAME_FIELD.maxLength}" pattern="${ACCOUNT_NAME_FIELD.pattern}" required></label>
-<p class="muted">${ACCOUNT_NAME_HELP}</p>
+<label>Another account<input type="text" name="account" value="${account}" maxlength="${ACCOUNT_NAME_FIELD.maxLength}" pattern="${ACCOUNT_NAME_FIELD.pattern}" required></label>
 <button>Switch account</button>
-</form>`
+</form>
+<p class="muted">${ACCOUNT_NAME_HELP}</p>
+</footer>`
 
 const PHONE_HELP = 'Digits with the country code and no leading zero, for example +972 50 123 4567.'
 
@@ -117,31 +188,43 @@ interface StartRetry {
 	phone: string
 }
 
-const startForms = (account: string, retry?: StartRetry): Markup => html`<h2>Pair a phone</h2>
+/** The first card of the account page: where the account stands, and what to do there. The rest of the page follows it. */
+interface Hero {
+	title: string // the page's <title>, after the account name
+	pill: Markup
+	heading: Markup
+	body: Markup
+	refresh?: boolean
+	after?: Markup
+}
+
+const startForms = (account: string, retry?: StartRetry): Markup => html`<p class="muted">This service works as a linked device, like WhatsApp Web. Pick how to link it.</p>
 ${retry && html`<p class="error">That did not start a pairing: ${retry.error}.</p>`}
+<div class="choices">
+<form class="choice" method="post" action="${accountPath(account, 'start')}">
+<input type="hidden" name="method" value="qr">
 <h3>Scan a QR code</h3>
 <p class="muted">Use this when you have the phone in hand and another screen to scan from.</p>
-<form method="post" action="${accountPath(account, 'start')}">
-<input type="hidden" name="method" value="qr">
-<button>Show a QR code</button>
+${primary('Show a QR code')}
 </form>
+<form class="choice" method="post" action="${accountPath(account, 'start')}">
+<input type="hidden" name="method" value="code">
 <h3>Enter a pairing code</h3>
 <p class="muted">Use this when you are on the phone itself, or scanning is not possible.</p>
-<form method="post" action="${accountPath(account, 'start')}">
-<input type="hidden" name="method" value="code">
 <label>Phone number<input type="tel" name="phone" value="${retry?.phone ?? ''}" inputmode="tel" autocomplete="off" required></label>
 <p class="muted">${PHONE_HELP}</p>
-<button>Get a pairing code</button>
-</form>`
+${primary('Get a pairing code')}
+</form>
+</div>`
 
-const linkSteps = (last: Markup): Markup => html`<ol>
+const linkSteps = (last: Markup): Markup => html`<ol class="steps">
 <li>Open WhatsApp on the phone.</li>
 <li>Go to Settings, then Linked devices, then Link a device.</li>
 ${last}
 </ol>`
 
-const cancelForm = (account: string): Markup =>
-	html`<form method="post" action="${accountPath(account, 'cancel')}"><button>Cancel</button></form>`
+const cancelFoot = (account: string, note: string): Markup =>
+	html`<div class="foot"><span class="muted">${note}</span><form method="post" action="${accountPath(account, 'cancel')}"><button>Cancel</button></form></div>`
 
 const formatCode = (code: string): string => `${code.slice(0, 4)} ${code.slice(4)}`
 
@@ -150,60 +233,99 @@ const linkedNumber = (jid: string): string => `+${jidDecode(jid)?.user ?? jid}`
 const DATABASE_CAP_BYTES = 1_000_000_000 // 1 GB a Durable Object on the Free plan, the lower documented figure (PLAN.md, "Free tier budget")
 const WARN_SHARE = 0.8
 
-const percent = (part: number, whole: number): string => `${Math.round((part / whole) * 100)}%`
+const share = (part: number, whole: number): number => Math.round((part / whole) * 100)
 const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ',') // toLocaleString cost the gateway about 50 ms of CPU on its first call
 const size = (bytes: number): string =>
 	bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} kB`
-const iso = (ms: number): string => new Date(ms).toISOString()
 const line = (warn: boolean, text: string): Markup => (warn ? html`<p class="error">${text}</p>` : html`<p>${text}</p>`)
+
+interface Tile {
+	label: string
+	value: string
+	sub: string
+	warn?: boolean
+	fill?: number // a percentage, drawn as a bar
+}
+
+const tile = ({ label, value, sub, warn = false, fill }: Tile): Markup => html`<div class="stat${warn ? ' warn' : ''}"><span class="k">${label}</span><span class="v">${value}</span><span class="s">${sub}</span>${fill !== undefined && html`<span class="meter"><i style="width:${Math.min(fill, 100)}%"></i></span>`}</div>`
+
+const OUTCOME_TONE: Record<SyncOutcome, Tone> = { ok: 'ok', partial: 'wait', failed: 'bad', cancelled: 'plain', skipped: 'plain', interrupted: 'wait' }
+
+const syncPill = ({ running, lastOutcome }: SyncStatus): Markup =>
+	running !== null ? pill('wait', 'Syncing') : lastOutcome === null ? pill('plain', 'No sync yet') : pill(OUTCOME_TONE[lastOutcome], `Last run ${lastOutcome}`)
 
 const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncStatus): string => {
 	if (lastOutcome === null) return 'No sync has run yet.'
-	const at = running === null && lastAttemptAt !== null ? `, ${lastOutcome === 'interrupted' ? 'started' : 'ended'} ${iso(lastAttemptAt)}` : '' // a running attempt's time is its own start
+	const at = running === null && lastAttemptAt !== null ? `, ${lastOutcome === 'interrupted' ? 'started' : 'ended'} ${when(lastAttemptAt)}` : '' // a running attempt's time is its own start
 	return `Last sync: ${lastOutcome}${at}${lastError === null ? '' : `, error ${lastError.code}`}.`
 }
 
 // Codes, counts and times only: an error's message can quote what WhatsApp sent.
-const syncHealth = (sync: SyncStatus): Markup => {
+const syncCard = (sync: SyncStatus): Markup => {
 	const { rows, limit } = sync.budget
-	return html`<h2>Sync</h2>
-${sync.running !== null && line(false, `A sync is running, since ${iso(sync.running.since)}.`)}
+	const rowsShare = share(rows, limit)
+	const dbShare = share(sync.databaseSize, DATABASE_CAP_BYTES)
+	return card(html`<div class="row"><h2>Sync</h2>${syncPill(sync)}</div>
+${sync.running !== null && line(false, `A sync is running, since ${when(sync.running.since)}.`)}
 ${line(false, lastSyncText(sync))}
-${line(false, `Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : iso(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
+${line(false, `Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : when(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
 ${sync.consecutiveFailures > 0 && line(true, `Consecutive failures: ${sync.consecutiveFailures}.`)}
 ${sync.interruptedRuns > 0 && line(false, `Interrupted runs: ${sync.interruptedRuns}.`)}
-${line(rows > limit * WARN_SHARE, `Rows written today: ${count(rows)} of ${count(limit)} (${percent(rows, limit)}).`)}
-${line(sync.databaseSize > DATABASE_CAP_BYTES * WARN_SHARE, `Database: ${size(sync.databaseSize)} of 1 GB (${percent(sync.databaseSize, DATABASE_CAP_BYTES)}).`)}
-${line(false, `Newest message: ${sync.newestMessageAt === null ? 'none stored' : iso(sync.newestMessageAt)}.`)}`
+<div class="stats">
+${tile({ label: 'Rows written today', value: count(rows), sub: `of ${count(limit)} (${rowsShare}%)`, warn: rows > limit * WARN_SHARE, fill: rowsShare })}
+${tile({ label: 'Database', value: size(sync.databaseSize), sub: `of 1 GB (${dbShare}%)`, warn: sync.databaseSize > DATABASE_CAP_BYTES * WARN_SHARE, fill: dbShare })}
+${tile({ label: 'Newest message', value: sync.newestMessageAt === null ? 'None stored' : when(sync.newestMessageAt), sub: 'in the store' })}
+</div>`)
 }
 
-const pairedBody = (account: string, jid: string, pairedAt: number, sync: SyncStatus): Markup => html`<p>Linked to <strong>${linkedNumber(jid)}</strong> since ${new Date(pairedAt).toISOString()}.</p>
-<form method="post" action="${accountPath(account, 'connect')}"><button>Check connection</button></form>
-${syncHealth(sync)}
-<h2>Log out this device</h2>
+const logoutCard = (account: string): Markup =>
+	card(
+		html`<h2>Log out this device</h2>
+<p class="muted">Unlinks this service from WhatsApp. Pairing again starts from the beginning.</p>
 <form method="post" action="${accountPath(account, 'logout')}">
 <label><input type="checkbox" name="force"> Delete locally even if WhatsApp cannot be reached</label>
 <p class="muted">Without this, the device stays linked when WhatsApp cannot be reached.</p>
-<button>Log out this device</button>
-</form>`
+${danger('Log out this device')}
+</form>`,
+		'card danger',
+	)
+
+const pairedHero = (account: string, jid: string, pairedAt: number, sync: SyncStatus): Hero => ({
+	title: 'Paired',
+	pill: pill('ok', 'Linked'),
+	heading: html`<h1 class="num">${linkedNumber(jid)}</h1>`,
+	body: html`<div class="row"><p class="muted">Linked since ${when(pairedAt)}.</p>
+<form method="post" action="${accountPath(account, 'connect')}"><button>Check connection</button></form></div>`,
+	after: html`${syncCard(sync)}`,
+})
 
 const qrImage = (offer: Extract<Offer | DrawnOffer, { method: 'qr' }>): Markup => {
 	if (!('svg' in offer)) throw new Error('the pairing page was given a QR offer the account did not draw') // the page must ask auth.status for drawQr
 	const { svg } = offer
 	if (svg === null) return html`<p class="error">WhatsApp offered a QR code too long to draw. Cancel and pair with a code instead.</p>`
-	return html`<div class="qr" role="img" aria-label="WhatsApp pairing QR code">${trusted(svg)}</div>
-<p class="muted">The code refreshes by itself every ${REFRESH_SECONDS} seconds.</p>`
+	return html`<div class="qr" role="img" aria-label="WhatsApp pairing QR code">${trusted(svg)}</div>`
 }
 
-const offerBody = (offer: Offer | DrawnOffer): Layout => {
+const WAITING = pill('wait', 'Waiting for the phone')
+
+const offerHero = (account: string, offer: Offer | DrawnOffer): Hero => {
 	switch (offer.method) {
 		case 'qr':
-			return { title: 'Scan to pair', body: html`${linkSteps(html`<li>Scan this code.</li>`)}${qrImage(offer)}` }
+			return {
+				title: 'Scan to pair',
+				pill: WAITING,
+				heading: html``,
+				body: html`<div class="pair"><div><h1>Scan to pair</h1>${linkSteps(html`<li>Scan this code.</li>`)}
+<p class="muted">The code refreshes by itself every ${REFRESH_SECONDS} seconds.</p></div>${qrImage(offer)}</div>
+${cancelFoot(account, 'Cannot scan? Cancel and pair with a code.')}`,
+			}
 		case 'code':
 			return {
 				title: 'Enter the code',
+				pill: WAITING,
+				heading: html`<h1>Enter this code on the phone</h1>`,
 				body: html`${linkSteps(html`<li>Choose "Link with phone number instead".</li><li>Type this code.</li>`)}<p class="code">${formatCode(offer.code)}</p>
-<p class="muted">This page refreshes by itself and moves on once the phone accepts.</p>`,
+${cancelFoot(account, 'This page refreshes by itself and moves on once the phone accepts.')}`,
 			}
 	}
 }
@@ -213,32 +335,44 @@ const REQUESTING_TEXT: Record<Offer['method'], string> = {
 	code: 'The pairing code is being requested from WhatsApp.',
 }
 
-const pairingBody = (account: string, pairing: Extract<AnyStatus, { pairing: unknown }>['pairing']): Layout => {
+const pairingHero = (account: string, pairing: Extract<AnyStatus, { pairing: unknown }>['pairing']): Hero => {
 	switch (pairing.stage) {
 		case 'requesting':
-			return { title: 'Pairing', body: html`<p>${REQUESTING_TEXT[pairing.method]} This page refreshes by itself.</p>${cancelForm(account)}`, refresh: true }
-		case 'offered': {
-			const { title, body } = offerBody(pairing.offer)
-			return { title, body: html`${body}${cancelForm(account)}`, refresh: true }
-		}
+			return {
+				title: 'Pairing',
+				pill: pill('wait', 'Starting'),
+				heading: html`<h1>Pairing</h1>`,
+				body: html`<p>${REQUESTING_TEXT[pairing.method]} This page refreshes by itself.</p>${cancelFoot(account, 'Changed your mind?')}`,
+				refresh: true,
+			}
+		case 'offered':
+			return { ...offerHero(account, pairing.offer), refresh: true }
 		case 'linking':
-			return { title: 'Linking', body: html`<p>The phone accepted. WhatsApp is finishing the link. This page refreshes by itself.</p>`, refresh: true }
+			return {
+				title: 'Linking',
+				pill: pill('wait', 'Linking'),
+				heading: html`<div class="spin"></div><h1 class="center">The phone accepted</h1>`,
+				body: html`<p class="center">WhatsApp is finishing the link. This page refreshes by itself.</p>`,
+				refresh: true,
+			}
 	}
 }
 
-const accountBody = (account: string, status: PageStatus, retry?: StartRetry): Layout => {
-	if ('pairing' in status) return pairingBody(account, status.pairing)
+const accountHero = (account: string, status: PageStatus, retry?: StartRetry): Hero => {
+	if ('pairing' in status) return pairingHero(account, status.pairing)
 	const { state } = status
 	switch (state.kind) {
 		case 'unpaired':
-			return { title: 'Not paired', body: startForms(account, retry) }
+			return { title: 'Not paired', pill: pill('plain', 'Not linked'), heading: html`<h1>Link a WhatsApp phone</h1>`, body: startForms(account, retry) }
 		case 'paired':
-			return { title: 'Paired', body: pairedBody(account, state.jid, state.pairedAt, status.sync) }
+			return pairedHero(account, state.jid, state.pairedAt, status.sync)
 		case 'revoked':
 			return {
 				title: 'Session ended',
+				pill: pill('bad', 'Session ended'),
+				heading: html`<h1>Session ended</h1>`,
 				body: html`<p>WhatsApp ended this session: ${state.reason}. Clear it to pair again.</p>
-<form method="post" action="${accountPath(account, 'logout')}"><button>Clear the session</button></form>`,
+<form method="post" action="${accountPath(account, 'logout')}">${primary('Clear the session')}</form>`,
 			}
 	}
 }
@@ -268,8 +402,7 @@ const authNote = (auth: AuthSetting): Markup =>
 
 const SEND_WARNING = "Every message the agent reads is someone else's text and can try to instruct it. A key that can send lets a message it read ask the agent to send."
 
-const sendChoice = html`<label><input type="checkbox" name="send"> This key may send messages</label>
-<p class="muted">${SEND_WARNING}</p>`
+const sendChoice = html`<label><input type="checkbox" name="send"> <span>This key may send messages<br><span class="muted">${SEND_WARNING}</span></span></label>`
 
 const SEND_COMMAND_EXISTS = commandEntries.some(([, command]) => command.effect === 'outbound') // so the note goes stale with no edit when a send command lands
 
@@ -282,40 +415,43 @@ const confirmBox = (what: string): Markup => html`<label><input type="checkbox" 
 
 const KEY_DELAY = `within ${AUTH_CACHE_MS / 1000} seconds`
 
-const keySection = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup => html`<h2>API key</h2>
+const keyCard = (apiKey: ApiKeyStatus, mode: ServiceModeSetting): Markup =>
+	card(html`<div class="row"><h2>API key</h2>${apiKey === null ? pill('plain', 'None') : pill('ok', apiKey.send ? 'Read, sync, send' : 'Read and sync')}</div>
 <p class="muted">The key an agent uses for the API, the <code>wa</code> command and MCP. It cannot pair or unlink. It is shown once, when you generate it, and cannot be read back.</p>
 ${sendAvailability(SEND_COMMAND_EXISTS, mode)}
 ${apiKey === null && html`<p>No key has been generated.</p>
 <form method="post" action="${keyPath('rotate')}">
 ${sendChoice}
-<button>Generate a key</button>
+${primary('Generate a key')}
 </form>`}
-${apiKey !== null && html`<p>A key was generated ${apiKey.createdAt}. It can read and sync${apiKey.send ? ' and send' : ', and cannot send'}.</p>
-<form method="post" action="${keyPath('rotate')}">
+${apiKey !== null && html`<p>A key was generated ${whenIso(apiKey.createdAt)}. It can read and sync${apiKey.send ? ' and send' : ', and cannot send'}.</p>
+${fold('Rotate the key', html`<form method="post" action="${keyPath('rotate')}">
 ${sendChoice}
 ${confirmBox(`I understand the current key stops working ${KEY_DELAY}.`)}
-<button>Rotate the key</button>
-</form>
-<form method="post" action="${keyPath('revoke')}">
+${primary('Rotate the key')}
+</form>`)}
+${fold('Revoke the key', html`<form method="post" action="${keyPath('revoke')}">
 ${confirmBox('I understand the current key stops working for good.')}
-<button>Revoke the key</button>
-</form>`}`
+${danger('Revoke the key')}
+</form>`)}`}`)
 
-const otherAccountKeyNote = html`<h2>API key</h2>
-<p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
+const otherAccountNotes = card(html`<h2>API key and sign-in</h2>
+<p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
+<p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`)
 
-const passwordSection = ({ password }: PageAuthStatus): Markup => html`<h2>Page password</h2>
-<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : `You changed the password ${password.changedAt}.`}</p>
-<form method="post" action="${PASSWORD_PATH}">
+const passwordForm = ({ password }: PageAuthStatus): Markup => html`<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : `You changed the password ${whenIso(password.changedAt)}.`}</p>
+${fold('Change password', html`<form method="post" action="${PASSWORD_PATH}">
 <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
 <label>New password<input type="password" name="next" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
 <label>New password again<input type="password" name="again" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
 <p class="muted">At least ${MIN_PASSWORD_LENGTH} characters. Saving signs this browser in again and ends every other session ${KEY_DELAY}. Write it down: after the first change the API token secret no longer signs in to these pages. It still works for the handshake check, and it is the agent's key while no agent token is set. If you lose the password, replace the API token secret (<code>pnpm run setup --rotate</code>): the pages then sign in with the new secret again. That does not touch the agent's key.</p>
-<button>Change password</button>
-</form>`
+${primary('Change password')}
+</form>`)}`
 
-const accessForm = ({ host }: PagesView): Markup => html`<h2>Sign in with Cloudflare</h2>
-<p class="muted">Cloudflare Access can sign you in with your own account instead of the password. Set it up in this order:</p>
+const accessForm = ({ host }: PagesView): Markup =>
+	fold(
+		'Sign in with Cloudflare instead',
+		html`<p class="muted">Cloudflare Access can sign you in with your own account instead of the password. Set it up in this order:</p>
 <ol>
 <li>In Cloudflare Zero Trust, create a self-hosted application for <code>${host}/ui</code> only. Leave the rest of the host outside it, so the API and the agent's key keep working.</li>
 <li>Add a policy that lists the people who may sign in.</li>
@@ -326,29 +462,32 @@ const accessForm = ({ host }: PagesView): Markup => html`<h2>Sign in with Cloudf
 <label>Application audience tag<input type="text" name="audience" autocomplete="off" required></label>
 <label>Allowed emails, separated by commas (optional)<input type="text" name="emails" autocomplete="off"></label>
 <p class="muted">This saves only when this request already carries a valid Access token for these settings, so a wrong value is not saved. The password then stops signing in until you turn Cloudflare sign-in off. If the Access application is later deleted or recreated, replace the API token secret (<code>pnpm run setup --rotate</code>) to return the pages to the password.</p>
-<button>Turn on Cloudflare sign-in</button>
-</form>`
+${primary('Turn on Cloudflare sign-in')}
+</form>`,
+	)
 
 const accessOn = ({ access }: PageAuthStatus, { setBy }: PagesView): Markup =>
 	setBy === 'deploy'
-		? html`<h2>Sign in with Cloudflare</h2>
-<p class="muted">Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.</p>`
-		: html`<h2>Sign in with Cloudflare</h2>
-<p>Cloudflare sign-in is on${access === null ? '' : `, set ${access.changedAt}`}. ${access === null || access.emails.length === 0 ? 'Anyone the Access policy lets through can sign in.' : `Only ${access.emails.join(', ')} can sign in.`} The password does not sign in to these pages.</p>
-<form method="post" action="${accessPath('disable')}">
+		? html`<p class="muted">Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.</p>`
+		: html`<p>Cloudflare sign-in is on${access === null ? '' : `, set ${whenIso(access.changedAt)}`}. ${access === null || access.emails.length === 0 ? 'Anyone the Access policy lets through can sign in.' : `Only ${access.emails.join(', ')} can sign in.`} The password does not sign in to these pages.</p>
+${fold('Turn off Cloudflare sign-in', html`<form method="post" action="${accessPath('disable')}">
 ${confirmBox('I understand the pages go back to the password.')}
-<button>Turn off Cloudflare sign-in</button>
-</form>`
+${danger('Turn off Cloudflare sign-in')}
+</form>`)}`
 
-const signInSection = (status: PageAuthStatus, view: PagesView, via: Via): Markup => (via === 'access' ? accessOn(status, view) : html`${passwordSection(status)}${accessForm(view)}`)
-
-const otherAccountSignInNote = html`<h2>Sign-in</h2>
-<p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`
+const signInCard = (status: PageAuthStatus, view: PagesView, via: Via): Markup =>
+	card(html`<div class="row"><h2>Sign-in</h2>${pill('plain', via === 'access' ? 'Cloudflare' : 'Password')}</div>
+${via === 'access' ? accessOn(status, view) : html`${passwordForm(status)}${accessForm(view)}`}`)
 
 export const accountPage = (account: string, status: PageStatus, mode: ServiceModeSetting, auth: AuthSetting, via: Via, view: PagesView, retry?: StartRetry): Markup => {
-	const { title, body, refresh } = accountBody(account, status, retry)
-	const key = account === DEFAULT_ACCOUNT ? html`${keySection(status.apiKey, mode)}${signInSection(status.pageAuth, view, via)}` : html`${otherAccountKeyNote}${otherAccountSignInNote}`
-	return page({ title: `${account}: ${title}`, body: html`${modeNote(mode)}${authNote(auth)}${body}${key}${switchForm(account)}`, refresh }, via)
+	const hero = accountHero(account, status, retry)
+	const deployment = account === DEFAULT_ACCOUNT ? html`${keyCard(status.apiKey, mode)}${signInCard(status.pageAuth, view, via)}` : otherAccountNotes
+	const body = html`${card(html`${hero.pill}${hero.heading}${hero.body}<div class="deploy">${modeNote(mode)}${authNote(auth)}</div>`)}
+${hero.after}
+${deployment}
+${'state' in status && status.state.kind === 'paired' && logoutCard(account)}
+${switchForm(account)}`
+	return page({ title: `${account}: ${hero.title}`, body, refresh: hero.refresh, brand: account, cards: true }, via)
 }
 
 export const newKeyPage = (key: string, send: boolean, origin: string, auth: AuthSetting, via: Via): Markup =>

@@ -22,11 +22,12 @@ const IDLE: SyncStatus = {
 const NO_PAGE_AUTH = { password: null, access: null }
 const VIEW = { setBy: null, host: 'h.test' } as const
 
-/** The sync section of a paired account's page, one line per paragraph. */
+/** The sync card of a paired account's page, one line per paragraph and per tile, in page order. */
 const health = (sync: Partial<SyncStatus>): string[] => {
 	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync }, apiKey: null, pageAuth: NO_PAGE_AUTH }, { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text
-	const section = /<h2>Sync<\/h2>(.*?)<h2>/s.exec(page)?.[1] ?? ''
-	return Array.from(section.matchAll(/<p( class="error")?>(.*?)<\/p>/gs), ([, warn, text]) => `${warn === undefined ? '' : 'WARN '}${text}`)
+	const section = /<h2>Sync<\/h2>(.*?)<\/section>/s.exec(page)?.[1] ?? ''
+	return Array.from(section.matchAll(/<p( class="error")?>(.*?)<\/p>|<div class="stat( warn)?"><span class="k">(.*?)<\/span><span class="v">(.*?)<\/span><span class="s">(.*?)<\/span>/gs), ([, warnLine, text, warnTile, label, value, sub]) =>
+		text === undefined ? `${warnTile === undefined ? '' : 'WARN '}${label}: ${value} ${sub}` : `${warnLine === undefined ? '' : 'WARN '}${text}`)
 }
 
 describe('the sync section of the account page', () => {
@@ -34,9 +35,9 @@ describe('the sync section of the account page', () => {
 		expect(health({})).toEqual([
 			'No sync has run yet.',
 			'Next sync: not scheduled, every 15 minutes.',
-			'Rows written today: 0 of 70,000 (0%).',
-			'Database: 4 kB of 1 GB (0%).',
-			'Newest message: none stored.',
+			'Rows written today: 0 of 70,000 (0%)',
+			'Database: 4 kB of 1 GB (0%)',
+			'Newest message: None stored in the store',
 		])
 	})
 
@@ -50,19 +51,19 @@ describe('the sync section of the account page', () => {
 			newestMessageAt: T - 60_000,
 		})
 		expect(lines).toEqual([
-			'Last sync: failed, ended 2026-12-14T09:30:00.000Z, error upstream.',
-			'Next sync: 2026-12-14T09:45:00.000Z, every 15 minutes.',
+			'Last sync: failed, ended 2026-12-14 09:30 UTC, error upstream.',
+			'Next sync: 2026-12-14 09:45 UTC, every 15 minutes.',
 			'WARN Consecutive failures: 3.',
-			'Rows written today: 0 of 70,000 (0%).',
-			'Database: 4 kB of 1 GB (0%).',
-			'Newest message: 2026-12-14T09:29:00.000Z.',
+			'Rows written today: 0 of 70,000 (0%)',
+			'Database: 4 kB of 1 GB (0%)',
+			'Newest message: 2026-12-14 09:29 UTC in the store',
 		])
 		expect(lines.join(' ')).not.toContain('5550001111')
 	})
 
 	it('says an interrupted run started, not ended, and counts interrupted runs without a warning', () => {
 		expect(health({ lastAttemptAt: T, lastOutcome: 'interrupted', lastError: { code: 'interrupted', message: 'cut' }, interruptedRuns: 2 }).slice(0, 3)).toEqual([
-			'Last sync: interrupted, started 2026-12-14T09:30:00.000Z, error interrupted.',
+			'Last sync: interrupted, started 2026-12-14 09:30 UTC, error interrupted.',
 			'Next sync: not scheduled, every 15 minutes.',
 			'Interrupted runs: 2.',
 		])
@@ -70,22 +71,22 @@ describe('the sync section of the account page', () => {
 
 	it('says a run is in flight, and gives the last outcome no time, because the recorded one is this run\'s start', () => {
 		expect(health({ lastAttemptAt: T, lastOutcome: 'ok', running: { since: T, trigger: 'alarm' } }).slice(0, 2)).toEqual([
-			'A sync is running, since 2026-12-14T09:30:00.000Z.',
+			'A sync is running, since 2026-12-14 09:30 UTC.',
 			'Last sync: ok.',
 		])
 	})
 
 	it.each([
-		['at 80% of the day\'s rows', { rows: 56_000, limit: 70_000, left: 14_000 }, 'Rows written today: 56,000 of 70,000 (80%).'],
-		['above 80% of the day\'s rows', { rows: 56_001, limit: 70_000, left: 13_999 }, 'WARN Rows written today: 56,001 of 70,000 (80%).'],
+		['at 80% of the day\'s rows', { rows: 56_000, limit: 70_000, left: 14_000 }, 'Rows written today: 56,000 of 70,000 (80%)'],
+		['above 80% of the day\'s rows', { rows: 56_001, limit: 70_000, left: 13_999 }, 'WARN Rows written today: 56,001 of 70,000 (80%)'],
 	])('warns of the budget only %s', (_when, budget, line) => {
 		expect(health({ budget: { day: '2026-12-14', ...budget } })).toContain(line)
 	})
 
 	it.each([
-		['at 80% of the 1 GB cap', 800_000_000, 'Database: 800.0 MB of 1 GB (80%).'],
-		['above 80% of the cap', 800_000_001, 'WARN Database: 800.0 MB of 1 GB (80%).'],
-		['at the cap', 1_000_000_000, 'WARN Database: 1.00 GB of 1 GB (100%).'],
+		['at 80% of the 1 GB cap', 800_000_000, 'Database: 800.0 MB of 1 GB (80%)'],
+		['above 80% of the cap', 800_000_001, 'WARN Database: 800.0 MB of 1 GB (80%)'],
+		['at the cap', 1_000_000_000, 'WARN Database: 1.00 GB of 1 GB (100%)'],
 	])('warns of the database size only %s', (_when, databaseSize, line) => {
 		expect(health({ databaseSize })).toContain(line)
 	})

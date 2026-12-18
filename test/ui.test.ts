@@ -241,10 +241,10 @@ describe('account page: unpaired', () => {
 		const page = await readPage(res)
 		expect(page).toMatchObject({ title: 'ui-fresh: Not paired', refreshes: false, error: undefined })
 		expect(page.forms).toEqual([
+			'Sign out -> /ui/logout-session',
 			'Show a QR code -> /ui/accounts/ui-fresh/start',
 			'Get a pairing code -> /ui/accounts/ui-fresh/start',
 			'Switch account -> /ui/accounts',
-			'Sign out -> /ui/logout-session',
 		])
 		expect(page.text).toContain('name="phone"')
 		expect(page.text).not.toMatch(/<\/h2>\s*<h2/)
@@ -287,8 +287,8 @@ describe('QR pairing', () => {
 		expect(paired.forms).toContain(`Check connection -> /ui/accounts/${name}/connect`)
 		expect(paired.forms).toContain(`Log out this device -> /ui/accounts/${name}/logout`)
 		expect(paired.text).toContain('+15550001111')
-		const since = Date.parse(/since ([\dT:.Z-]+)\./.exec(paired.text)?.[1] ?? '')
-		expect(since).toBeGreaterThanOrEqual(startedAt)
+		const since = Date.parse(`${/since (\d{4}-\d\d-\d\d \d\d:\d\d) UTC\./.exec(paired.text)?.[1]?.replace(' ', 'T') ?? ''}Z`) // shown to the minute
+		expect(since).toBeGreaterThanOrEqual(startedAt - (startedAt % 60_000))
 		expect(since).toBeLessThanOrEqual(Date.now())
 	})
 
@@ -549,7 +549,7 @@ describe('paired account', () => {
 		const name = `ui-number-${kind}`
 		await seedPaired(name, jid, PAIRED_AT)
 		const page = await readPage(await ui(`/ui/accounts/${name}`, { cookie: await signIn() }))
-		expect(page.text).toContain(`<strong>${shown}</strong>`)
+		expect(page.text).toContain(`<h1 class="num">${shown}</h1>`)
 	})
 
 	it('shows the sync\'s health from what the account stored, and warns of failures and a spent budget', async () => {
@@ -570,12 +570,13 @@ describe('paired account', () => {
 		)
 		const page = (await readPage(await ui('/ui/accounts/ui-health', { cookie: await signIn() }))).text
 		expect(page).toContain('<h2>Sync</h2>')
-		expect(page).toContain(`<p>Last sync: failed, ended ${new Date(PAIRED_AT).toISOString()}, error timeout.</p>`)
-		expect(page).toContain(`<p>Next sync: ${new Date(next).toISOString()}, every 15 minutes.</p>`)
+		const minute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+		expect(page).toContain(`<p>Last sync: failed, ended ${minute(PAIRED_AT)}, error timeout.</p>`)
+		expect(page).toContain(`<p>Next sync: ${minute(next)}, every 15 minutes.</p>`)
 		expect(page).toContain('<p class="error">Consecutive failures: 2.</p>')
-		expect(page).toMatch(/<p class="error">Rows written today: 60,0\d\d of 70,000 \(86%\)\.<\/p>/) // opening the object may charge a few rows
-		expect(page).toMatch(/<p>Database: \d+ kB of 1 GB \(0%\)\.<\/p>/)
-		expect(page).toContain(`<p>Newest message: ${new Date(PAIRED_AT - 60_000).toISOString()}.</p>`)
+		expect(page).toMatch(/<div class="stat warn"><span class="k">Rows written today<\/span><span class="v">60,0\d\d<\/span><span class="s">of 70,000 \(86%\)<\/span>/) // opening the object may charge a few rows
+		expect(page).toMatch(/<div class="stat"><span class="k">Database<\/span><span class="v">\d+ kB<\/span><span class="s">of 1 GB \(0%\)<\/span>/)
+		expect(page).toContain(`<span class="k">Newest message</span><span class="v">${minute(PAIRED_AT - 60_000)}</span>`)
 		expect(page).not.toContain('no answer')
 	})
 

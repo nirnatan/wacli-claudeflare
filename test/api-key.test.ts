@@ -67,7 +67,7 @@ describe('generating, rotating and revoking on the pages', () => {
 		expect(text).toContain('cannot send')
 		const account = await (await ui('/ui/accounts/default', { cookie })).text()
 		expect(account).not.toContain(key)
-		expect(account).toMatch(/A key was generated \d{4}-\d{2}-\d{2}T[\d:.]+Z\. It can read and sync, and cannot send\./)
+		expect(account).toMatch(/A key was generated \d{4}-\d{2}-\d{2} \d\d:\d\d UTC\. It can read and sync, and cannot send\./)
 		const stored = await storedRows()
 		expect(JSON.stringify(stored)).not.toContain(key) // only the hash is kept
 		expect(stored).toEqual([{ id: 1, hash: await sha256Hex(key), created_at: expect.any(Number), send: 0 }])

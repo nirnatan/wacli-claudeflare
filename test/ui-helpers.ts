@@ -65,7 +65,7 @@ export async function readPage(res: Response): Promise<Page> {
 		title: /<title>([^<]*)<\/title>/.exec(text)?.[1],
 		refreshes: text.includes('<meta http-equiv="refresh"'),
 		error: /<p class="error">(.*?)<\/p>/s.exec(text)?.[1],
-		forms: Array.from(text.matchAll(/<form[^>]*action="([^"]*)"[^>]*>.*?<button>([^<]*)<\/button>.*?<\/form>/gs), ([, action, button]) => `${button} -> ${action}`),
+		forms: Array.from(text.matchAll(/<form[^>]*action="([^"]*)"[^>]*>.*?<button[^>]*>([^<]*)<\/button>.*?<\/form>/gs), ([, action, button]) => `${button} -> ${action}`),
 		text,
 	}
 }
