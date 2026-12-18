@@ -25,6 +25,7 @@ describe('which scope each command needs', () => {
 		'account.status': 'read',
 		'auth.cancel': 'admin',
 		'auth.logout': 'admin',
+		'key.create': 'admin',
 		'key.rotate': 'admin',
 		'key.revoke': 'admin',
 		'pages.password': 'admin',
@@ -54,7 +55,7 @@ describe('which scope each command needs', () => {
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(AGENT_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope)
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'pages.password', 'pages.access.enable', 'pages.access.disable'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -312,8 +313,9 @@ describe('the options a command takes, and the scope each needs', () => {
 		'account.status': {},
 		'auth.cancel': {},
 		'auth.logout': { force: 'admin' },
-		'key.rotate': { send: 'admin', replace: 'admin' },
-		'key.revoke': {},
+		'key.create': { name: 'admin', send: 'admin' },
+		'key.rotate': { id: 'admin' },
+		'key.revoke': { id: 'admin' },
 		'pages.password': { current: 'admin', next: 'admin' },
 		'pages.access.enable': { team: 'admin', audience: 'admin', emails: 'admin' },
 		'pages.access.disable': {},
@@ -346,7 +348,7 @@ describe('who reads the secrets', () => {
 	const SAYS_THE_NAME = [ // user-facing text on the account page and in the public llms.txt, which read nothing
 		'../src/llms.ts: - Ask the owner to open ${origin}/ui in a browser, sign in (with Cloudflare if they turned it on, else the page password, at first the secret \\`API_TOKEN\\`), and pair by QR code or pairing code.',
 		'../src/llms.ts: - Ask the owner whether they installed with \\`pnpm run setup\\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \\`.install/agent-token\\` from their checkout, which holds only the key, or its content through your host\'s secret setting (the last point of this step). Use that file\'s full path in place of \\`~/wa-agent-token\\` in the \\`login\\` line below, and never delete or move it. Read nothing else in \\`.install/\\`: \\`.install/secrets.env\\` is the owner\'s and holds \\`API_TOKEN\\`.',
-		'../src/llms.ts: - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account\'s page, and save what it shows once to a file only the owner can read (\\`~/wa-agent-token\\`). Or with the Worker secret \\`AGENT_TOKEN\\` (32 characters or more, not \\`API_TOKEN\\`), as below.',
+		'../src/llms.ts: - Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Make a key" on the default account\'s page, name it for you, and save what it shows once to a file only the owner can read (\\`~/wa-agent-token\\`). Each agent should have its own key, so the owner can rotate or revoke one alone. Or with the Worker secret \\`AGENT_TOKEN\\` (32 characters or more, not \\`API_TOKEN\\`), as below.',
 		'../src/llms.ts: - Until then the secret \\`API_TOKEN\\` also works as a bearer: do not use it, it is the owner\'s secret, not an agent\'s key. Ask for a key. A generated key does not end that; setting \\`AGENT_TOKEN\\` does, and \\`API_TOKEN\\` no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.',
 		'../src/llms.ts: pnpm exec wrangler secret put AGENT_TOKEN < ~/wa-agent-token',
 		'../src/ui/views.ts: ? html`<p class="muted">AGENT_TOKEN is not set, so the API token is also accepted as an agent\'s key. Set AGENT_TOKEN to give an agent a key that cannot pair or unlink.</p>`',

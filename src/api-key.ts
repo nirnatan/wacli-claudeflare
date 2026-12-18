@@ -1,6 +1,6 @@
 import type { Sql } from './db/sql'
 import { deploymentAuth } from './deployment-auth'
-import { digest, tokenMatches } from './http'
+import { digest } from './http'
 import { isoTime } from './read/time'
 import { AGENT_SCOPES, SEND_KEY_SCOPES } from './scopes'
 import type { Scope } from './scopes'
@@ -8,44 +8,81 @@ import type { Scope } from './scopes'
 /** `wa_` and 32 random bytes in base64url without padding. The shape alone decides whether a bearer is worth an object call. */
 export const API_KEY_SHAPE = /^wa_[A-Za-z0-9_-]{43}$/
 
+export const MAX_API_KEYS = 20
+export const MAX_KEY_NAME = 40
+const MIGRATED_KEY_NAME = 'First key'
+const ROLLBACK_KEY_NAME = 'Key from rollback'
+
 export const sha256Hex = async (value: string): Promise<string> => Buffer.from(await digest(value)).toString('hex')
 
 export const newApiKey = (): string => `wa_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}`
 
-export interface StoredKey {
+/** What the gateway holds of a key: its hash and what it may do. */
+export interface KeyGrant {
 	readonly hash: string
-	readonly createdAt: number
-	readonly send: boolean // the owner's choice when the key was made; changing it means rotating
+	readonly send: boolean
 }
 
-/** One row in an account's database, read only on the default account: only the key's SHA-256 is kept, so the key can be shown once and never read back. */
-export function ensureApiKeyTable(sql: Sql): void {
-	sql.run('CREATE TABLE IF NOT EXISTS api_key (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, created_at INTEGER NOT NULL, send INTEGER NOT NULL)')
+export interface ApiKeyStatus {
+	readonly id: number
+	readonly name: string
+	readonly createdAt: string
+	readonly send: boolean
 }
 
-export function storedKey(sql: Sql): StoredKey | null {
-	const row = sql.all<{ hash: string; createdAt: number; send: number }>('SELECT hash, created_at AS createdAt, send FROM api_key WHERE id = 1')[0]
-	return row === undefined ? null : { hash: row.hash, createdAt: row.createdAt, send: row.send === 1 }
+/** Rows in an account's database, read only on the default account: only each key's SHA-256 is kept, so a key is shown once and never read back. */
+export function ensureApiKeysTable(sql: Sql): void {
+	sql.run('CREATE TABLE IF NOT EXISTS api_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, send INTEGER NOT NULL)')
+	sql.transaction(() => { // the previous version's one-row table: moved, then gone, so a revoked key never comes back
+		if (sql.all('SELECT 1 AS found FROM sqlite_master WHERE type = \'table\' AND name = \'api_key\'').length === 0) return
+		for (const row of sql.all<{ hash: string; created_at: number; send: number }>('SELECT hash, created_at, send FROM api_key')) {
+			sql.run('INSERT INTO api_keys (name, hash, created_at, send) VALUES (?, ?, ?, ?)', freeName(sql), row.hash, row.created_at, row.send) // never ignored: a key the old version made during a rollback stays, under its own name
+		}
+		sql.run('DROP TABLE api_key')
+	})
 }
 
-/** What the account page shows of the key: when it was made and whether it may send, never the hash. */
-export function apiKeyStatus(sql: Sql): { createdAt: string; send: boolean } | null {
-	const key = storedKey(sql)
-	return key === null ? null : { createdAt: isoTime(key.createdAt), send: key.send }
+/** The first of `First key`, `Key from rollback` and `Key from rollback 2`, 3, ... that no key holds. */
+function freeName(sql: Sql): string {
+	if (!keyNamed(sql, MIGRATED_KEY_NAME)) return MIGRATED_KEY_NAME
+	for (let n = 1; ; n++) {
+		const name = n === 1 ? ROLLBACK_KEY_NAME : `${ROLLBACK_KEY_NAME} ${n}`
+		if (!keyNamed(sql, name)) return name
+	}
 }
 
-export const saveKey = (sql: Sql, { hash, createdAt, send }: StoredKey): void => {
-	sql.run('INSERT INTO api_key (id, hash, created_at, send) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at, send = excluded.send', hash, createdAt, send ? 1 : 0)
+export const keyGrants = (sql: Sql): KeyGrant[] => sql.all<{ hash: string; send: number }>('SELECT hash, send FROM api_keys').map(({ hash, send }) => ({ hash, send: send === 1 }))
+
+/** What the account page shows of the keys, oldest first: never a hash. */
+export const apiKeyStatuses = (sql: Sql): ApiKeyStatus[] =>
+	sql.all<{ id: number; name: string; createdAt: number; send: number }>('SELECT id, name, created_at AS createdAt, send FROM api_keys ORDER BY id').map((row) => ({ id: row.id, name: row.name, createdAt: isoTime(row.createdAt), send: row.send === 1 }))
+
+export const keyCount = (sql: Sql): number => (sql.all<{ n: number }>('SELECT COUNT(*) AS n FROM api_keys')[0] as { n: number }).n
+
+export const keyNamed = (sql: Sql, name: string): boolean => sql.all('SELECT 1 AS found FROM api_keys WHERE name = ?', name).length > 0
+
+export const insertKey = (sql: Sql, key: { name: string; hash: string; createdAt: number; send: boolean }): number =>
+	(sql.all<{ id: number }>('INSERT INTO api_keys (name, hash, created_at, send) VALUES (?, ?, ?, ?) RETURNING id', key.name, key.hash, key.createdAt, key.send ? 1 : 0)[0] as { id: number }).id
+
+/** Gives the key a new secret and a new time; its name and what it may do stay. Undefined when there is no such key. */
+export const rotateKeySecret = (sql: Sql, id: number, hash: string, createdAt: number): { id: number; name: string; createdAt: number; send: boolean } | undefined => {
+	const row = sql.all<{ id: number; name: string; createdAt: number; send: number }>('UPDATE api_keys SET hash = ?, created_at = ? WHERE id = ? RETURNING id, name, created_at AS createdAt, send', hash, createdAt, id)[0]
+	return row === undefined ? undefined : { ...row, send: row.send === 1 }
 }
 
-export const deleteKey = (sql: Sql): void => {
-	sql.run('DELETE FROM api_key')
-}
+/** False when there is no such key. */
+export const deleteKey = (sql: Sql, id: number): boolean => sql.all('DELETE FROM api_keys WHERE id = ? RETURNING id', id).length > 0
 
-/** The scopes the bearer carries as the generated key, none when it is not that key. A bearer without the key's shape costs no object call. */
+const encoder = new TextEncoder()
+
+/** The scopes the bearer carries as one of the generated keys, none when it is not one. A bearer without the key's shape costs no object call. */
 export async function generatedKeyScopes(env: Env, presented: string): Promise<readonly Scope[]> {
 	if (!API_KEY_SHAPE.test(presented)) return []
-	const { key: grant } = await deploymentAuth(env)
-	if (grant === null || !(await tokenMatches(await sha256Hex(presented), grant.hash))) return []
-	return grant.send ? SEND_KEY_SCOPES : AGENT_SCOPES
+	const answer = await deploymentAuth(env)
+	const keys: readonly KeyGrant[] = Array.isArray(answer.keys) ? answer.keys : [] // an object still on the previous version answers without `keys`: no key matches, as the 401 says
+	const hash = encoder.encode(await sha256Hex(presented))
+	let found: KeyGrant | undefined
+	for (const grant of keys) if (crypto.subtle.timingSafeEqual(hash, encoder.encode(grant.hash)) && found === undefined) found = grant // every key is compared, so the time does not say which one matched
+	if (found === undefined) return []
+	return found.send ? SEND_KEY_SCOPES : AGENT_SCOPES
 }

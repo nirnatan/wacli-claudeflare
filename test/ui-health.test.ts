@@ -24,7 +24,7 @@ const VIEW = { setBy: null, host: 'h.test' } as const
 
 /** The sync card of a paired account's page, one line per paragraph and per tile, in page order. */
 const health = (sync: Partial<SyncStatus>): string[] => {
-	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync }, apiKey: null, pageAuth: NO_PAGE_AUTH }, { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text.replace(/<time[^>]*>(.*?)<\/time>/g, '$1')
+	const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: { ...IDLE, ...sync }, apiKeys: [], pageAuth: NO_PAGE_AUTH }, { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text.replace(/<time[^>]*>(.*?)<\/time>/g, '$1')
 	const section = /<h2>Sync<\/h2>(.*?)<\/section>/s.exec(page)?.[1] ?? ''
 	return Array.from(section.matchAll(/<p( class="error")?>(.*?)<\/p>|<div class="stat( warn)?"><span class="k">(.*?)<\/span><span class="v">(.*?)<\/span><span class="s">(.*?)<\/span>/gs), ([, warnLine, text, warnTile, label, value, sub]) =>
 		text === undefined ? `${warnTile === undefined ? '' : 'WARN '}${label}: ${value} ${sub}` : `${warnLine === undefined ? '' : 'WARN '}${text}`)
@@ -92,7 +92,7 @@ describe('the sync section of the account page', () => {
 	})
 
 	it('is not on the page of an account that is not paired', () => {
-		const page = accountPage('default', { state: { kind: 'unpaired' }, sync: IDLE, apiKey: null, pageAuth: NO_PAGE_AUTH }, { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text.replace(/<time[^>]*>(.*?)<\/time>/g, '$1')
+		const page = accountPage('default', { state: { kind: 'unpaired' }, sync: IDLE, apiKeys: [], pageAuth: NO_PAGE_AUTH }, { mode: 'read-only' }, { mode: 'split' }, 'password', VIEW).text.replace(/<time[^>]*>(.*?)<\/time>/g, '$1')
 		expect(page).not.toContain('<h2>Sync</h2>')
 	})
 })

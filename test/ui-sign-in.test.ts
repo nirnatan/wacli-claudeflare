@@ -447,7 +447,7 @@ describe('the sign-in section of the account page', () => {
 	})
 
 	it('says Access is on even when the status it was handed has no stored setting yet', () => {
-		const status = { state: { kind: 'unpaired' } as const, sync: undefined as never, apiKey: null, pageAuth: { password: null, access: null } }
+		const status = { state: { kind: 'unpaired' } as const, sync: undefined as never, apiKeys: [], pageAuth: { password: null, access: null } }
 		const text = accountPage('default', status, { mode: 'read-only' }, { mode: 'split' }, 'access', { setBy: 'owner', host: 'h.test' }).text
 		expect(text).toContain('Cloudflare sign-in is on. Anyone the Access policy lets through can sign in.')
 	})

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { ensureApiKeyTable, storedKey } from './api-key'
+import { ensureApiKeysTable, keyGrants } from './api-key'
 import type { DeploymentAuth } from './deployment-auth'
 import { checkPassword, ensurePageAuthTable, pagesGrant } from './page-auth'
 import type { PasswordCheck } from './page-auth'
@@ -57,7 +57,7 @@ export class Account extends DurableObject<Env> {
 		const sql = new Sql(ctx.storage)
 		this.sql = sql
 		ensureStoreSchema(sql)
-		ensureApiKeyTable(sql)
+		ensureApiKeysTable(sql)
 		ensurePageAuthTable(sql)
 		const write = sessionLog(this.#account)
 		this.session = new Session(
@@ -95,9 +95,9 @@ export class Account extends DurableObject<Env> {
 		return { ...result, pairingKey, protobufLongString }
 	}
 
-	/** The gateway's question about the generated key and how the pages sign in. Not a command: every key-shaped bearer and every page request asks, and a command writes a log line each time. */
+	/** The gateway's question about the generated keys and how the pages sign in. Not a command: every key-shaped bearer and every page request asks, and a command writes a log line each time. */
 	async deploymentAuth(): Promise<DeploymentAuth> {
-		return { key: storedKey(this.sql), pages: await pagesGrant(this.sql, secretsOf(this.env).api) }
+		return { keys: keyGrants(this.sql), pages: await pagesGrant(this.sql, secretsOf(this.env).api) }
 	}
 
 	/** The pages' password sign-in once a password is stored. Not a command, for the same reason; its throttle lives here. */

@@ -10,13 +10,13 @@ import { AGENT_TEST_TOKEN, callTool, send, SPLIT_ENV } from './helpers'
 const API = 'test-token' // the tests' own API_TOKEN, from vitest.config.ts
 
 /** A deploy whose account only records what it is asked and with which scopes. */
-const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value: {} }), grant: unknown = null) => {
+const recording = (deploy: Env, answer: () => unknown = () => ({ ok: true, value: {} }), grants: unknown[] = []) => {
 	const handed: { name: string; scopes: unknown }[] = []
 	const execute = async (name: string, _params: unknown, scopes: unknown) => {
 		handed.push({ name, scopes })
 		return answer()
 	}
-	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, deploymentAuth: async () => ({ key: grant, pages: { secret: null, access: null } }) }) } as unknown as Env['ACCOUNT'] } }
+	return { handed, deploy: { ...deploy, ACCOUNT: { getByName: () => ({ execute, deploymentAuth: async () => ({ keys: grants, pages: { secret: null, access: null } }) }) } as unknown as Env['ACCOUNT'] } }
 }
 
 describe('the scopes the MCP endpoint hands the account', () => {
@@ -42,7 +42,7 @@ describe('the scopes the MCP endpoint hands the account', () => {
 	] as const)('in a %s deploy, a generated key with send %s hands the account exactly %j, and the same tools', async (mode, maySend, scopes) => {
 		forgetDeploymentAuth()
 		const key = newApiKey()
-		const { handed, deploy } = recording(DEPLOYS[mode], undefined, { hash: await sha256Hex(key), send: maySend })
+		const { handed, deploy } = recording(DEPLOYS[mode], undefined, [{ hash: await sha256Hex(key), send: maySend }])
 		for (const tool of allTools()) expect((await callTool(tool.definition.name, {}, { token: key, env: deploy })).isError, tool.definition.name).toBe(false)
 		expect(handed).toHaveLength(allTools().length)
 		for (const { scopes: given } of handed) expect(given).toEqual(scopes) // literal lists

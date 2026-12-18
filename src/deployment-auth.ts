@@ -1,5 +1,5 @@
 import { DEFAULT_ACCOUNT } from './account-name'
-import type { StoredKey } from './api-key'
+import type { KeyGrant } from './api-key'
 import { log, unexpectedLine } from './log'
 import type { PagesGrant } from './page-auth'
 import { describeError } from './wa/errors'
@@ -7,9 +7,9 @@ import { describeError } from './wa/errors'
 export const AUTH_CACHE_MS = 30_000
 export const FAILED_LOOKUP_MS = 10_000
 
-/** What the gateway asks the default account, in one call: the generated API key and how the pages sign in. */
+/** What the gateway asks the default account, in one call: the generated API keys and how the pages sign in. */
 export interface DeploymentAuth {
-	readonly key: StoredKey | null
+	readonly keys: readonly KeyGrant[]
 	readonly pages: PagesGrant
 }
 
