@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildServer, serveMcp } from '../../src/mcp/serve'
 import type { Sdk } from '../../src/mcp/serve'
 import { allTools } from '../../src/mcp/tools'
-import { AGENT_SCOPES, ALL_SCOPES } from '../../src/scopes'
-import { captureLogs } from '../helpers'
+import { ALL_SCOPES } from '../../src/scopes'
+import { AGENT_CALLER, captureLogs } from '../helpers'
 import { SPLIT_ENV } from './helpers'
 import { ACCEPT, CASES, CLIENT, CLIENT_CASES, META, MODERN } from './corpus'
 import type { Answer, Case } from './corpus'
@@ -37,14 +37,14 @@ afterEach(() => {
 /** What a request gets from the endpoint and from the oracle, with the log lines each wrote, and whether the endpoint handed it to the SDK. */
 async function both(c: Case) {
 	const env = envOf(c.account)
-	const expected = await readAnswer(await sdkServe(requestOf(c), env, 'default', AGENT_SCOPES))
+	const expected = await readAnswer(await sdkServe(requestOf(c), env, 'default', AGENT_CALLER))
 	const expectedLines = lines.splice(0)
 	let reached = false
 	const sdk: Sdk = (...args) => {
 		reached = true
 		return sdkAnswer(...args)
 	}
-	const answer = await readAnswer(await serveMcp(requestOf(c), env, 'default', AGENT_SCOPES, sdk))
+	const answer = await readAnswer(await serveMcp(requestOf(c), env, 'default', AGENT_CALLER, sdk))
 	return { expected: { answer: expected, lines: expectedLines }, actual: { answer, lines: lines.splice(0) }, reached }
 }
 
@@ -135,7 +135,7 @@ describe('the endpoint against the SDK, on requests made at random from a fixed 
 describe('the steps the SDK runs after it classifies a request, which the endpoint skips', () => {
 	it('asks no client capability of a request served here: the client cases declare none and the SDK answers each with a result', async () => {
 		for (const c of CLIENT_CASES.filter((candidate) => candidate.headers['MCP-Protocol-Version'] === MODERN)) {
-			const { body } = await readAnswer(await sdkServe(requestOf(c), envOf(), 'default', AGENT_SCOPES))
+			const { body } = await readAnswer(await sdkServe(requestOf(c), envOf(), 'default', AGENT_CALLER))
 			expect(body.result, c.name).toBeDefined()
 		}
 	})

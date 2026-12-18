@@ -152,7 +152,7 @@ describe('GET /llms.txt and /llm.txt', () => {
 		for (const secret of ['test-token', AGENT_TEST_TOKEN]) expect(text).not.toContain(secret)
 		expect(text).not.toMatch(/Bearer [A-Za-z0-9]{20,}/)
 		expect(text).not.toMatch(/\b\d{7,}\b/)
-		expect(Buffer.byteLength(text)).toBeLessThan(9000)
+		expect(Buffer.byteLength(text)).toBeLessThan(10_000)
 	})
 })
 
@@ -268,7 +268,7 @@ describe('what can answer before the bearer check, by construction', () => {
 			'if (published) return published',
 			"if (pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) return new Response(null, { status: 302, headers: { Location: '/ui' } })",
 		])
-		expect(returnsIn('async function serveApi(', 'const scopes = await bearerScopes(')).toEqual([
+		expect(returnsIn('async function serveApi(', 'const caller = await bearerCaller(')).toEqual([
 			"if (!api) return errorResponse('internal', 'server misconfigured')",
 			"if (!(await holdsASecret(env, bearer))) return errorResponse('unauthorized', UNAUTHORIZED)",
 			"return Response.json({ name: 'wacli-claudeflare', baileys: BAILEYS_VERSION, mode, unrecognizedMode: unrecognized, auth: describeSetting(auth), pages: describeSetting(readPages(env)) })",

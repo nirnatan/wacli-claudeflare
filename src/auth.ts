@@ -1,7 +1,7 @@
-import { generatedKeyScopes } from './api-key'
+import { generatedKey } from './api-key'
 import { tokenMatches } from './http'
 import { AGENT_SCOPES } from './scopes'
-import type { Scope } from './scopes'
+import type { Caller } from './scopes'
 
 export const MIN_AGENT_TOKEN_LENGTH = 32
 
@@ -31,19 +31,20 @@ export function readAuth(env: Env): AuthSetting {
 	return { mode: 'split' }
 }
 
-/** The scopes a bearer carries on an account route; none means it is not a credential for one. */
-export async function bearerScopes(env: Env, presented: string): Promise<readonly Scope[]> {
+/** Who a bearer is on an account route: its scopes (none means it is not a credential for one) and, for a generated key, which key. */
+export async function bearerCaller(env: Env, presented: string): Promise<Caller> {
 	const { api, agent } = secretsOf(env)
 	const { mode } = readAuth(env)
-	if (mode === 'misconfigured') return []
-	return (await tokenMatches(presented, mode === 'shared' ? api : agent)) ? AGENT_SCOPES : generatedKeyScopes(env, presented)
+	if (mode === 'misconfigured') return { scopes: [], keyId: null }
+	if (await tokenMatches(presented, mode === 'shared' ? api : agent)) return { scopes: AGENT_SCOPES, keyId: null }
+	return generatedKey(env, presented)
 }
 
 /** Whether the bearer is either configured secret or the generated key, which is all `GET /v1/version` asks. */
 export async function holdsASecret(env: Env, presented: string): Promise<boolean> {
 	const { api, agent } = secretsOf(env)
 	const [apiMatch, agentMatch] = await Promise.all([tokenMatches(presented, api), agent === '' ? false : tokenMatches(presented, agent)])
-	return apiMatch || agentMatch || (await generatedKeyScopes(env, presented)).length > 0
+	return apiMatch || agentMatch || (await generatedKey(env, presented)).scopes.length > 0
 }
 
 /** What `GET /v1/version` says about a setting: the mode and, when it is unusable, why. Nothing about a token, a team or an audience. */

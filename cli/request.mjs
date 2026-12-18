@@ -6,6 +6,9 @@ import { EXIT, Failure, exitForStatus, usage } from './errors.mjs'
 /** The header the service puts on every authenticated REST answer: the build id of the `wa` it serves at `/wa.mjs`. */
 export const BUILD_HEADER = 'Wa-Cli-Build'
 
+/** The parameters that may also be read from stdin, as `--<name>-stdin`: a text can be long, and a process list shows every argument. */
+export const STDIN_FLAGS = new Set(['text'])
+
 /** A flag's text as the service takes it. A number that does not read as one is sent as it is, and the service refuses it in its own words. */
 function valueOf(param, flag) {
   if (param.type === 'integer' && /^-?[0-9]+$/.test(flag)) return Number(flag)

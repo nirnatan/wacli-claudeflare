@@ -47,6 +47,15 @@ describe('createWaSocket', () => {
 		expect(options).toMatchObject({ version: [2, 3000, 1012345678], auth: given, syncFullHistory: false, markOnlineOnConnect: false })
 		expect(options.shouldSyncHistoryMessage).toBe(shouldSyncHistory)
 		expect(options.makeSignalRepository).toBe(makeSignalRepository) // a LID mapping cache that sets no timer per entry
+		expect('getMessage' in options).toBe(false) // an undefined one would replace Baileys' default
+	})
+
+	it('gives Baileys the store\'s answer to a retry request when it is given one', async () => {
+		serve(SW_JS)
+		makeWASocket.mockReturnValue({ end() {} })
+		const getMessage = async () => undefined
+		await createWaSocket(auth(), live(), { getMessage })
+		expect(makeWASocket.mock.calls[0]?.[0].getMessage).toBe(getMessage)
 	})
 
 	const { HistorySyncType } = proto.Message

@@ -152,7 +152,7 @@ describe('GET /messages/:message/media, a file that streams', () => {
 		const lines = captureLogs()
 		// read inside the object: the stream's error crossing RPC is proved once, by the bad MAC above, and each one prints an uncaught-exception line from workerd
 		const failed = await runInDurableObject(env.ACCOUNT.getByName('media-liar'), async (instance: Account) => {
-			const result = await instance.execute('media.get', { message: keys.V1! }, ['sync'])
+			const result = await instance.execute('media.get', { message: keys.V1! }, { scopes: ['sync'], keyId: null })
 			return result.ok ? new Response((result.value as MediaAnswer).body).arrayBuffer().then(() => undefined, (error: MediaError) => error.code) : 'refused'
 		})
 		expect(failed).toBe('too_large')
@@ -290,7 +290,7 @@ describe('what the command costs', () => {
 		runInDurableObject(env.ACCOUNT.getByName(account), async (instance: Account) => {
 			await instance.ready
 			const before = { ...instance.sql.counts }
-			const result = await instance.execute('media.get', { message: key }, scopes as never)
+			const result = await instance.execute('media.get', { message: key }, { scopes, keyId: null } as never)
 			if (result.ok) await new Response((result.value as MediaAnswer).body).arrayBuffer()
 			return { result, read: instance.sql.counts.read - before.read, written: instance.sql.counts.written - before.written }
 		})
@@ -419,7 +419,7 @@ describe('how many downloads one object holds open', () => {
 	const open = (account: string, body: (execute: (key: string) => ReturnType<Account['execute']>) => Promise<void>) =>
 		runInDurableObject(env.ACCOUNT.getByName(account), async (instance: Account) => {
 			await instance.ready
-			await body((key) => instance.execute('media.get', { message: key }, ['sync']))
+			await body((key) => instance.execute('media.get', { message: key }, { scopes: ['sync'], keyId: null }))
 		})
 
 	it('refuses a fifth with `budget` and a time to wait, and takes one again once a download ended', async () => {

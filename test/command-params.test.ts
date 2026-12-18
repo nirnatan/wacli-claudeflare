@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import type * as v from 'valibot'
-import type { Account } from '../src/account'
+import { Account } from '../src/account'
 import { commandNamed } from '../src/commands/registry'
 import type { CommandName } from '../src/commands/registry'
 import { captureLogs } from './helpers'
-import { ALL_SCOPES } from '../src/scopes'
+import { PAGES_CALLER } from '../src/scopes'
 
 // Every registered command, so a new one is walked too: the compiler refuses this record until it names it.
 const EVERY: Record<CommandName, true> = {
@@ -17,6 +17,10 @@ const EVERY: Record<CommandName, true> = {
 	'key.create': true,
 	'key.rotate': true,
 	'key.revoke': true,
+	'key.send': true,
+	'key.chat.add': true,
+	'key.chat.remove': true,
+	'messages.send': true,
 	'pages.password': true,
 	'pages.access.enable': true,
 	'pages.access.disable': true,
@@ -80,16 +84,17 @@ describe('what a refused parameter says, for every command', () => {
 
 	it('names what a command takes when it is sent a key it does not take', async () => {
 		const run = (name: CommandName, params: Record<string, unknown>) =>
-			runInDurableObject(env.ACCOUNT.getByName('command-params'), (instance: Account) => instance.execute(name, params, ALL_SCOPES))
+			runInDurableObject(env.ACCOUNT.getByName('command-params'), (instance: Account) => instance.execute(name, params, PAGES_CALLER))
 		expect(await run('chats.list', { limit: 2, bogus: 1 })).toEqual({ ok: false, code: 'params', error: 'this call takes only the parameters kind, unread, cursor, limit' })
 		expect(await run('messages.since', { from: '2026-12-14T09:30:00Z' })).toMatchObject({ ok: false, code: 'params', error: 'this call takes only the parameters since, after, incoming, cursor, limit' })
 		expect(await run('sync', { force: true })).toEqual({ ok: false, code: 'params', error: 'this call takes no parameters' })
 	})
 
 	it.each(CALLS)('%s with %s is refused in the service\'s own words, quoting nothing sent, in the answer and the log line', (name, _what, params) =>
-		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (instance: Account) => {
+		runInDurableObject(env.ACCOUNT.getByName('command-params'), async (existing: Account, state) => {
+			const instance = name === 'messages.send' ? new Account(state, { ...env, SERVICE_MODE: 'read-send' } as unknown as Env) : existing // an outbound command is refused before its parameters are read in read-only mode
 			const lines = captureLogs()
-			const result = await instance.execute(name, params, ALL_SCOPES)
+			const result = await instance.execute(name, params, PAGES_CALLER)
 			expect(result).toMatchObject({ ok: false, code: expect.stringMatching(/^(params|not_found)$/) }) // a string where an id goes is an id nothing has
 			expect(JSON.stringify(result)).not.toMatch(TRACES)
 			expect(lines.length).toBe(1)

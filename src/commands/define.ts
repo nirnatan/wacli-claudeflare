@@ -6,6 +6,7 @@ import type { Sql } from '../db/sql'
 import type { Scope } from '../scopes'
 import type { SyncPort } from '../wa/sync'
 import type { Downloads } from '../media/downloads'
+import type { SendPort } from '../wa/sender'
 import type { Throttle } from '../throttle'
 
 export class CommandError extends Error {
@@ -82,6 +83,8 @@ export interface CommandContext {
 	readonly apiToken: string // the page password until the owner stores one, and what a stored password or Access setting is bound to
 	readonly throttle: Throttle // the object's password attempts, shared by the page sign-in and the password change
 	readonly scopes: ReadonlySet<Scope> // what the caller's credential carries; the account builds one for each call
+	readonly keyId: number | null // which generated key the caller is, from the gateway's match of its bearer; null for every other caller. Its list of chats is the key's own
+	readonly send: SendPort
 }
 
 export type CommandFailureCode = CommandError['code'] | SessionErrorCode | 'internal'

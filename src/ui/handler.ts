@@ -6,7 +6,7 @@ import type { CommandName, CommandOutput } from '../commands/registry'
 import { runCommand } from '../commands/run'
 import { choosePages, PAGES_PROBLEM_TEXT, parsePages, readAuth, readPages, secretsOf } from '../auth'
 import type { AuthSetting, PagesChoice } from '../auth'
-import { ALL_SCOPES } from '../scopes'
+import { PAGES_CALLER } from '../scopes'
 import { readServiceMode } from '../service-mode'
 import type { ServiceModeSetting } from '../service-mode'
 import { HTTP_STATUS, tokenMatches } from '../http'
@@ -75,7 +75,7 @@ function onCommand<N extends CommandName>(
 	failed: (context: Context, failure: CommandFailure) => Response | Promise<Response> = commandFailed,
 ): Route['handle'] {
 	return async (context) => {
-		const result = await runCommand(context.env, context.account, name, params(context.form), ALL_SCOPES) // the pages are the owner's, and carry every scope
+		const result = await runCommand(context.env, context.account, name, params(context.form), PAGES_CALLER) // the pages are the owner's, and carry every scope
 		return result.ok ? render(context, result.value) : failed(context, result)
 	}
 }
@@ -90,7 +90,7 @@ const ACCOUNT_PAGE_STATUS = { drawQr: true } // the account draws the QR, so the
 
 async function startFailed(context: Context, failure: CommandFailure): Promise<Response> {
 	if (failure.code !== 'params') return commandFailed(context, failure)
-	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS, ALL_SCOPES)
+	const status = await runCommand(context.env, context.account, 'auth.status', ACCOUNT_PAGE_STATUS, PAGES_CALLER)
 	if (!status.ok) return commandFailed(context, status)
 	return reply(400, accountPage(context.account, status.value, context.mode, context.auth, context.via, pagesView(context), { error: failure.error, phone: context.form.get('phone') ?? '' }))
 }
@@ -111,6 +111,22 @@ const revokeKey = onCommand('key.revoke', (form) => ({ id: keyId(form) }), ({ vi
 	forgetDeploymentAuth()
 	return reply(200, noticePage({ title: 'Key revoked', text: `The key stops working within ${AUTH_CACHE_MS / 1000} seconds.`, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
 })
+
+const SEND_CONFIRM_NEEDED = 'Tick the box to confirm the change.'
+
+const keyChanged = (title: string, text: string, toolList = false) => ({ via }: Context): Response => {
+	if (toolList) forgetDeploymentAuth() // the account reads the key's own setting and list at every send, but the gateway's cache decides which tools a caller is offered, and only a change of setting changes that
+	return reply(200, noticePage({ title, text, signedIn: via, back: accountPath(DEFAULT_ACCOUNT) }))
+}
+
+const setKeySend = onCommand('key.send', (form) => ({ id: keyId(form), send: form.get('send') }), keyChanged('Key changed', `What the key may send is changed. A tool list an agent already holds can be out of date for up to ${AUTH_CACHE_MS / 1000} seconds; the service checks every send itself.`, true))
+const chatAndJid = (form: URLSearchParams) => {
+	const [chat, jid] = (form.get('chat') ?? '').split(' ') // the picker's option carries the chat's id and its JID, which neither holds a space
+	return { id: keyId(form), chat, jid }
+}
+
+const addKeyChat = onCommand('key.chat.add', chatAndJid, keyChanged('Chat added', 'The key may now send to that chat.'))
+const removeKeyChat = onCommand('key.chat.remove', (form) => ({ id: keyId(form), row: Number(form.get('row')) }), keyChanged('Chat removed', 'The key may no longer send to that chat.'))
 
 const rotateKey = onCommand('key.rotate', (form) => ({ id: keyId(form) }), keyIssued('rotated'))
 
@@ -238,7 +254,7 @@ export const UI_ROUTES: readonly Route[] = [
 		method: 'POST',
 		pattern: new RegExp(`^${keyPath('create')}$`),
 		access: 'session',
-		handle: onCommand('key.create', (form) => ({ name: form.get('name'), send: form.has('send') }), keyIssued('created')),
+		handle: onCommand('key.create', (form) => ({ name: form.get('name'), send: form.get('send') ?? 'none' }), keyIssued('created')),
 	},
 	{
 		method: 'POST',
@@ -246,6 +262,9 @@ export const UI_ROUTES: readonly Route[] = [
 		access: 'session',
 		handle: confirmed(CONFIRM_NEEDED, rotateKey),
 	},
+	{ method: 'POST', pattern: new RegExp(`^${keyPath('send')}$`), access: 'session', handle: confirmed(SEND_CONFIRM_NEEDED, setKeySend) },
+	{ method: 'POST', pattern: new RegExp(`^${keyPath('chat-add')}$`), access: 'session', handle: addKeyChat },
+	{ method: 'POST', pattern: new RegExp(`^${keyPath('chat-remove')}$`), access: 'session', handle: removeKeyChat },
 	{
 		method: 'POST',
 		pattern: new RegExp(`^${keyPath('revoke')}$`),

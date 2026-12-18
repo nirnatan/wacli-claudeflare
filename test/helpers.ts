@@ -9,7 +9,10 @@ import { Sql } from '../src/db/sql'
 import { runCommand } from '../src/commands/run'
 import type { CommandName } from '../src/commands/registry'
 import { errorResponse } from '../src/http'
-import { ALL_SCOPES } from '../src/scopes'
+import { generatedKey } from '../src/api-key'
+import { bearerCaller } from '../src/auth'
+import { AGENT_SCOPES, PAGES_CALLER } from '../src/scopes'
+import type { Caller } from '../src/scopes'
 import { realConsole } from '../src/log'
 import { AuthStore } from '../src/wa/auth-store'
 import { GroupFetchStore } from '../src/wa/group-fetch'
@@ -62,9 +65,16 @@ export const asAgent = (path: string, init: Omit<ApiInit, 'token' | 'env'> = {})
 
 /** A command as the pages run it, with every scope, answered the way the API would. For pairing, cancelling and logging out, which no REST route reaches. */
 export async function asPages(account: string, name: CommandName, params: unknown = {}): Promise<Response> {
-	const result = await runCommand(env, account, name, params, ALL_SCOPES)
+	const result = await runCommand(env, account, name, params, PAGES_CALLER)
 	return result.ok ? Response.json(result.value) : errorResponse(result.code, result.error, result.retryAfterSeconds)
 }
+
+/** The agent's own credential, as the gateway hands it to an account. */
+export const AGENT_CALLER: Caller = { scopes: AGENT_SCOPES, keyId: null }
+
+/** What the gateway would grant a bearer, for the tests that pin the grant. */
+export const scopesOf = async (deploy: Env, bearer: string) => (await bearerCaller(deploy, bearer)).scopes
+export const keyScopes = async (deploy: Env, bearer: string) => (await generatedKey(deploy, bearer)).scopes
 
 /** The one error shape of every API response. */
 export const failure = (code: string, message: unknown = expect.any(String)) => ({ error: { code, message } })
