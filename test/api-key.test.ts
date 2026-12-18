@@ -12,7 +12,7 @@ import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
 import { AGENT_TEST_TOKEN, API, api, captureLogs, SAME, SHARED, SPLIT_ENV, TOO_SHORT, withEnv } from './helpers'
 import type { LoggedLine } from './helpers'
-import { readPage, signIn, ui } from './ui-helpers'
+import { plain as pagePlain, readPage, signIn, ui } from './ui-helpers'
 import { accountPage, newKeyPage, sendAvailability } from '../src/ui/views'
 
 const KEY_IN_PAGE = /wa_[A-Za-z0-9_-]{43}/
@@ -65,7 +65,7 @@ describe('generating, rotating and revoking on the pages', () => {
 		expect(text).toContain('--token-file')
 		expect(text).toContain('/v1/accounts/default/mcp')
 		expect(text).toContain('cannot send')
-		const account = await (await ui('/ui/accounts/default', { cookie })).text()
+		const account = pagePlain(await (await ui('/ui/accounts/default', { cookie })).text())
 		expect(account).not.toContain(key)
 		expect(account).toMatch(/A key was generated \d{4}-\d{2}-\d{2} \d\d:\d\d UTC\. It can read and sync, and cannot send\./)
 		const stored = await storedRows()

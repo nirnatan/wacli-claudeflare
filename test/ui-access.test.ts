@@ -3,7 +3,7 @@ import { UI_ROUTES } from '../src/ui/handler'
 import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
 import { api, captureLogs, withEnv } from './helpers'
-import { readPage, signIn, ui } from './ui-helpers'
+import { plain, readPage, signIn, ui } from './ui-helpers'
 
 const ISSUER = 'https://pages.cloudflareaccess.com' // the key cache lives for the module and is keyed by issuer, so each file names a team of its own
 const AUD = 'd'.repeat(64)
@@ -164,7 +164,7 @@ describe('pages with a half-set or malformed Access setting', () => {
 			for (const [method, path] of [['GET', '/ui'], ['GET', '/ui/accounts/default'], ['POST', '/ui/login'], ['POST', '/ui/accounts/default/cancel']] as const) {
 				const res = await ui(path, { method, form: method === 'POST' ? { token: 'test-token' } : undefined, ...init }, broken)
 				expect([method, path, res.status]).toEqual([method, path, 500])
-				const text = await res.text()
+				const text = plain(await res.text())
 				expect(text).toContain('misconfigured')
 				expect(text).not.toMatch(/pages\.example|short|ACCESS_/)
 			}
