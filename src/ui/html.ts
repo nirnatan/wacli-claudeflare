@@ -15,7 +15,7 @@ export type { Markup }
 /** The only way to put unescaped text on a page; use it for markup this code generated, never for input. */
 export const trusted = (text: string): Markup => new Markup(text)
 
-type Hole = string | number | Markup | false | null | undefined | Hole[] // false, null and undefined render nothing, so `cond && html`...`` works
+export type Hole = string | number | Markup | false | null | undefined | Hole[] // false, null and undefined render nothing, so `cond && html`...`` works
 
 const render = (hole: Hole): string => {
 	if (hole instanceof Markup) return hole.text

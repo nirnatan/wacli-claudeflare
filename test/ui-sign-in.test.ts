@@ -13,7 +13,7 @@ import { ALL_SCOPES } from '../src/scopes'
 import { claims, jwks, makeSigner, sign, stubCerts } from './access-helpers'
 import type { Signer } from './access-helpers'
 import { api, captureLogs, SHARED, withEnv } from './helpers'
-import { cookiePair, readPage, signIn, ui } from './ui-helpers'
+import { cookiePair, plain, readPage, signIn, ui } from './ui-helpers'
 
 const ISSUER = 'https://pages.cloudflareaccess.com'
 const AUD = 'd'.repeat(64)
@@ -429,7 +429,7 @@ describe('the sign-in section of the account page', () => {
 	it('says when the password was changed, and never shows the hash, the secret or the audience', async () => {
 		await changed()
 		const cookie = cookiePair(await ui('/ui/login', { method: 'POST', form: { token: NEW } }))
-		const text = await (await ui('/ui/accounts/default', { cookie })).text()
+		const text = plain(await (await ui('/ui/accounts/default', { cookie })).text())
 		expect(text).toMatch(/You changed the password \d{4}-\d\d-\d\d \d\d:\d\d UTC\./)
 		const [row] = (await stored()) as { pw_hash: string; pw_secret: string; pw_salt: string }[]
 		for (const secret of [row?.pw_hash, row?.pw_secret, row?.pw_salt, NEW]) expect(text).not.toContain(secret)

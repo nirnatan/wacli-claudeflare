@@ -13,7 +13,8 @@ import type { ServiceMode, ServiceModeSetting } from '../service-mode'
 import { MISCONFIGURED_TEXT } from '../auth'
 import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../auth'
 import { html, trusted } from './html'
-import type { Markup } from './html'
+import { LOCAL_TIME_SCRIPT } from './local-time'
+import type { Hole, Markup } from './html'
 import { accessPath, accountPath, keyPath, PASSWORD_PATH } from './paths'
 
 /** How the signed-in owner got in, which decides how signing out is offered. */
@@ -124,6 +125,7 @@ ${signedIn === 'access' && html`<a href="/cdn-cgi/access/logout">Sign out</a>`}
 </header>
 ${cards ? body : html`<section class="card"><h1>${title}</h1>${body}</section>`}
 </div>
+<script>${trusted(LOCAL_TIME_SCRIPT)}</script>
 </body>
 </html>
 `
@@ -134,11 +136,11 @@ const card = (body: Markup, kind = 'card'): Markup => html`<section class="${kin
 const primary = (label: string): Markup => html`<button class="primary">${label}</button>`
 const danger = (label: string): Markup => html`<button class="danger">${label}</button>`
 const fold = (summary: string, body: Markup): Markup => html`<details><summary>${summary}</summary>${body}</details>`
-const when = (ms: number): string => { // a fixed form, not toLocaleString: its first call cost the gateway about 50 ms of CPU
+const when = (ms: number): Markup => { // the server writes UTC in a fixed form (toLocaleString's first call cost the gateway about 50 ms of CPU); LOCAL_TIME_SCRIPT shows the viewer's own time
 	const iso = new Date(ms).toISOString()
-	return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
+	return html`<time datetime="${iso}">${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC</time>`
 }
-const whenIso = (iso: string): string => when(Date.parse(iso))
+const whenIso = (iso: string): Markup => when(Date.parse(iso))
 
 const accountLink = (account: string): Markup => html`<p><a href="${accountPath(account)}">Back to ${account}</a></p>`
 
@@ -237,11 +239,11 @@ const share = (part: number, whole: number): number => Math.round((part / whole)
 const count = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ',') // toLocaleString cost the gateway about 50 ms of CPU on its first call
 const size = (bytes: number): string =>
 	bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} kB`
-const line = (warn: boolean, text: string): Markup => (warn ? html`<p class="error">${text}</p>` : html`<p>${text}</p>`)
+const line = (warn: boolean, text: Hole): Markup => (warn ? html`<p class="error">${text}</p>` : html`<p>${text}</p>`)
 
 interface Tile {
 	label: string
-	value: string
+	value: Hole
 	sub: string
 	warn?: boolean
 	fill?: number // a percentage, drawn as a bar
@@ -254,10 +256,10 @@ const OUTCOME_TONE: Record<SyncOutcome, Tone> = { ok: 'ok', partial: 'wait', fai
 const syncPill = ({ running, lastOutcome }: SyncStatus): Markup =>
 	running !== null ? pill('wait', 'Syncing') : lastOutcome === null ? pill('plain', 'No sync yet') : pill(OUTCOME_TONE[lastOutcome], `Last run ${lastOutcome}`)
 
-const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncStatus): string => {
-	if (lastOutcome === null) return 'No sync has run yet.'
-	const at = running === null && lastAttemptAt !== null ? `, ${lastOutcome === 'interrupted' ? 'started' : 'ended'} ${when(lastAttemptAt)}` : '' // a running attempt's time is its own start
-	return `Last sync: ${lastOutcome}${at}${lastError === null ? '' : `, error ${lastError.code}`}.`
+const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncStatus): Markup => {
+	if (lastOutcome === null) return html`No sync has run yet.`
+	const at = running === null && lastAttemptAt !== null ? html`, ${lastOutcome === 'interrupted' ? 'started' : 'ended'} ${when(lastAttemptAt)}` : '' // a running attempt's time is its own start
+	return html`Last sync: ${lastOutcome}${at}${lastError === null ? '' : `, error ${lastError.code}`}.`
 }
 
 // Codes, counts and times only: an error's message can quote what WhatsApp sent.
@@ -266,9 +268,9 @@ const syncCard = (sync: SyncStatus): Markup => {
 	const rowsShare = share(rows, limit)
 	const dbShare = share(sync.databaseSize, DATABASE_CAP_BYTES)
 	return card(html`<div class="row"><h2>Sync</h2>${syncPill(sync)}</div>
-${sync.running !== null && line(false, `A sync is running, since ${when(sync.running.since)}.`)}
+${sync.running !== null && line(false, html`A sync is running, since ${when(sync.running.since)}.`)}
 ${line(false, lastSyncText(sync))}
-${line(false, `Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : when(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
+${line(false, html`Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : when(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
 ${sync.consecutiveFailures > 0 && line(true, `Consecutive failures: ${sync.consecutiveFailures}.`)}
 ${sync.interruptedRuns > 0 && line(false, `Interrupted runs: ${sync.interruptedRuns}.`)}
 <div class="stats">
@@ -439,7 +441,7 @@ const otherAccountNotes = card(html`<h2>API key and sign-in</h2>
 <p class="muted">The API key belongs to the deployment, not to this account. Make, rotate or revoke it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>
 <p class="muted">How the pages sign in belongs to the deployment, not to this account. Change it on <a href="${accountPath(DEFAULT_ACCOUNT)}">the default account's page</a>.</p>`)
 
-const passwordForm = ({ password }: PageAuthStatus): Markup => html`<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : `You changed the password ${whenIso(password.changedAt)}.`}</p>
+const passwordForm = ({ password }: PageAuthStatus): Markup => html`<p>${password === null ? 'You sign in with the password the installer made, which is the API token secret.' : html`You changed the password ${whenIso(password.changedAt)}.`}</p>
 ${fold('Change password', html`<form method="post" action="${PASSWORD_PATH}">
 <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
 <label>New password<input type="password" name="next" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}" required></label>
@@ -469,7 +471,7 @@ ${primary('Turn on Cloudflare sign-in')}
 const accessOn = ({ access }: PageAuthStatus, { setBy }: PagesView): Markup =>
 	setBy === 'deploy'
 		? html`<p class="muted">Cloudflare sign-in is set by the Worker settings (ACCESS_TEAM_DOMAIN and ACCESS_AUD). Change it there.</p>`
-		: html`<p>Cloudflare sign-in is on${access === null ? '' : `, set ${whenIso(access.changedAt)}`}. ${access === null || access.emails.length === 0 ? 'Anyone the Access policy lets through can sign in.' : `Only ${access.emails.join(', ')} can sign in.`} The password does not sign in to these pages.</p>
+		: html`<p>Cloudflare sign-in is on${access === null ? '' : html`, set ${whenIso(access.changedAt)}`}. ${access === null || access.emails.length === 0 ? 'Anyone the Access policy lets through can sign in.' : `Only ${access.emails.join(', ')} can sign in.`} The password does not sign in to these pages.</p>
 ${fold('Turn off Cloudflare sign-in', html`<form method="post" action="${accessPath('disable')}">
 ${confirmBox('I understand the pages go back to the password.')}
 ${danger('Turn off Cloudflare sign-in')}

@@ -4,12 +4,12 @@ import type { CommandName, CommandResult } from '../src/commands/registry'
 import { realConsole } from '../src/log'
 import { fail, FakeWhatsApp } from './fake-whatsapp'
 import { api, captureLogs, JID, later, seedAccount, seedPaired, useFake } from './helpers'
-import { decodeQr, inObject, ORIGIN, post, readPage, signIn, ui } from './ui-helpers'
+import { decodeQr, inObject, ORIGIN, plain, post, readPage, signIn, ui } from './ui-helpers'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 
 const PHONE = '15550001111'
 const PAIRED_AT = Date.UTC(2026, 11, 13, 10, 30)
-const text = async (res: Response) => res.text()
+const text = async (res: Response) => plain(await res.text())
 
 // the shape of a real WhatsApp QR: a ref, then three base64 keys, about 280 characters
 const REAL_QR = `2@${'r'.repeat(140)},${'n'.repeat(43)}=,${'i'.repeat(43)}=,${'a'.repeat(43)}=`
