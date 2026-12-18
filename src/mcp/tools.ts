@@ -8,6 +8,7 @@ import type { Scope } from '../scopes'
 export interface McpTool {
 	readonly command: CommandName
 	readonly scope: Scope
+	readonly answer?: 'bytes' // the command answers a file, which this tool returns as an image
 	readonly definition: Tool
 }
 
@@ -51,7 +52,7 @@ export const toolsOf = (entries: readonly (readonly [CommandName, Command])[]): 
 			inputSchema: inputSchemaOf(name, command.params),
 			annotations: HINTS[command.effect],
 		}
-		return [{ command: name, scope: command.scope, definition }]
+		return [{ command: name, scope: command.scope, answer: command.answer, definition }]
 	})
 
 let tools: readonly McpTool[] | undefined

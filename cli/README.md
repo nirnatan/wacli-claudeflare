@@ -45,6 +45,7 @@ One subcommand for each MCP tool: the tool name with its first underscore a spac
 | `wa chats list`, `get`, `lookup`, `find` | `GET /chats`, `GET /chats/:chat`, `POST /chats/lookup`, `POST /chats/find` |
 | `wa messages list`, `search`, `since`, `get` | `GET /chats/:chat/messages`, `POST /messages/search`, `GET /messages`, `GET /messages/:message` |
 | `wa contacts list` | `GET /contacts` |
+| `wa media get` | `GET /messages/:message/media` |
 
 Flags are the command's parameters, named as the tool names them (`--chat`, `--since`, `--limit`, `--cursor`, `--unread` and `--no-unread`), each at most once. A value that starts with `-` is written `--query=-x`. An id in a path (`--chat`, `--message`) must be one segment: `.`, `..` and an empty value are refused before any request. `wa <command> --help` prints the tool's own description, each parameter's description and the route. `--timeout <seconds>` (default 90) is the only flag the CLI adds. Nothing pages for you: `nextCursor` is in the output, and a loop is the caller's.
 
@@ -54,7 +55,7 @@ Flags are the command's parameters, named as the tool names them (`--chat`, `--s
 
 - stdout: the service's response body as it came, plus a newline. One JSON document. Nothing else, no colour, no progress. One change: characters a terminal obeys or a reader cannot see are written as `\u` escapes: DEL and the C1 controls (U+007F to U+009F), the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the line and paragraph separators (U+2028, U+2029), the zero-width characters (U+200B to U+200D, U+2060, U+FEFF) and the Unicode tag characters (U+E0000 to U+E007F, each written as its surrogate pair, `\udb40\udc00` to `\udb40\udc7f`). JSON leaves them raw; a terminal obeys some, and the others are text a person cannot see and a model still reads. Escaped, the document parses to the same data.
 - stderr: on any failure, one error object in the service's shape, `{"error":{"code","message"}}`, and stdout stays empty. A pipeline `wa ... | jq` then never feeds an error to `jq` as data, and the agent's shell shows stderr and the exit code. A budget refusal also carries `retryAfterSeconds`, taken from `Retry-After`.
-- The CLI's own codes start with `cli_` (`cli_usage`, `cli_config`, `cli_network`, `cli_timeout`, `cli_bad_response`), so they never collide with the service's. A Cloudflare error page is never printed, only its status.
+- The CLI's own codes start with `cli_` (`cli_usage`, `cli_config`, `cli_network`, `cli_timeout`, `cli_bad_response`, `cli_integrity`), so they never collide with the service's. A Cloudflare error page is never printed, only its status.
 
 | Exit | Meaning |
 |---|---|
@@ -102,6 +103,12 @@ Sync, then read; a held sync exits 0, so the read runs on what is stored:
 
 ```bash
 wa sync >/dev/null && wa messages since --since 2026-12-15T00:00:00Z --incoming | jq '.items | length'
+```
+
+A message's file (a photo, video, voice note, document or sticker, where `messages get` shows `media`) is the one thing that is not JSON. `wa media get --message <id> --out <file>` saves it: the file is written whole or not at all, never to the terminal (`--out -` is refused), an existing file is not replaced without `--overwrite` (and nothing is downloaded for a name that is taken), and stdout is one line, `{"saved":true,"file":...,"bytes":...,"mime":...}`. WhatsApp keeps a file for a limited time and the service keeps none, so an old message answers `not_found` (exit 4); the service refuses a file over 25 MiB (exit 5), and a download that is more than four at once in the service is `budget` (exit 6, `retryAfterSeconds`). When the sender stated the file's SHA-256 the CLI checks the saved bytes against it and, if they differ, saves nothing and exits 7 with `cli_integrity`. What a file shows or says is other people's words too.
+
+```bash
+wa messages get --message "$id" | jq -e '.item.media' >/dev/null && wa media get --message "$id" --out ./photo.jpg
 ```
 
 ## Cautions

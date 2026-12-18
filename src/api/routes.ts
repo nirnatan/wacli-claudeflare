@@ -66,5 +66,6 @@ export const ROUTES: readonly Route[] = [
 	route({ method: 'POST', path: '/messages/search', command: 'messages.search', params: { query: 'body', chat: 'body', cursor: 'body', limit: 'body' } }),
 	route({ method: 'GET', path: '/messages', command: 'messages.since', params: { since: 'query', after: 'query', incoming: 'query', cursor: 'query', limit: 'query' } }),
 	route({ method: 'GET', path: '/messages/:message', command: 'messages.get', params: {} }),
+	route({ method: 'GET', path: '/messages/:message/media', command: 'media.get', params: {} }),
 	route({ method: 'GET', path: '/contacts', command: 'contacts.list', params: { cursor: 'query', limit: 'query' } }),
 ]

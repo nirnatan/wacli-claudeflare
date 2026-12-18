@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { ensureApiKeysTable, keyGrants } from './api-key'
 import type { DeploymentAuth } from './deployment-auth'
+import { Downloads } from './media/downloads'
 import { checkPassword, ensurePageAuthTable, pagesGrant } from './page-auth'
 import type { PasswordCheck } from './page-auth'
 import { Throttle } from './throttle'
@@ -46,6 +47,7 @@ export class Account extends DurableObject<Env> {
 	readonly throttle = new Throttle() // password attempts, in memory
 	readonly ready: Promise<void> // the object has recorded a run its last instance did not finish, and set its alarm
 	createSocket: CreateSocket = createWaSocket // tests swap in a fake
+	readonly downloads = new Downloads()
 	readonly mode: ServiceMode
 	readonly #account: string // set by getByName, which every caller uses; test/log.test.ts proves it
 
@@ -105,13 +107,13 @@ export class Account extends DurableObject<Env> {
 		return checkPassword(this.sql, this.throttle, typeof password === 'string' ? password : '', Date.now(), secretsOf(this.env).api) // RPC checks no type
 	}
 
-	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[]): Promise<CommandResult<N>> {
+	async execute<N extends CommandName>(name: N, params: unknown, scopes: readonly Scope[], viaMcp?: true): Promise<CommandResult<N>> {
 		const startedAt = Date.now()
 		await this.sync.ensureScheduled() // every request checks the alarm, so one that could not be set is set by the next wake
 		let result: CommandResult<N>
 		let cause: string | undefined // the real message of an unexpected throw, which the caller never sees
 		try {
-			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
+			const context = { session: this.session, mode: this.mode, sync: this.sync, sql: this.sql, account: this.#account, downloads: this.downloads, viaMcp: viaMcp === true, throttle: this.throttle, apiToken: secretsOf(this.env).api, scopes: new Set(Array.isArray(scopes) ? scopes : []) } // RPC checks no type, so anything but a list carries nothing
 			const value: CommandOutput<N> = await commandNamed(name).execute(context, params)
 			result = { ok: true, value }
 		} catch (err) {

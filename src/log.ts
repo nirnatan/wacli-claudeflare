@@ -10,6 +10,9 @@ import type { DrainReport, SyncCounters } from './wa/intake'
 import type { RunStop } from './wa/sync-run'
 import type { SyncErrorCode, SyncOutcome, SyncTrigger } from './wa/sync-state'
 
+/** Why a download of a message's file did not give the caller its bytes, as the `media` line says it. `media_mac` is a file whose integrity check failed. */
+export type MediaFailure = 'media_mac' | 'not_found' | 'upstream' | 'timeout' | 'too_large' | 'aborted'
+
 /** The failure codes each kind can carry. A new kind or code fails to compile until `LEVEL` classifies it. */
 interface FailureCodes {
 	command: CommandFailureCode
@@ -18,6 +21,7 @@ interface FailureCodes {
 	pairingKey: 'failed'
 	protobuf: 'failed'
 	sync: SyncErrorCode | 'deadline' | 'ingest'
+	media: MediaFailure
 	alarm: 'internal'
 	unexpected: 'internal'
 	dependency: 'console' | 'logger'
@@ -34,6 +38,7 @@ const LEVEL = {
 	pairingKey: { failed: 'error' },
 	protobuf: { failed: 'error' },
 	sync: { conflict: 'warn', budget: 'warn', deadline: 'warn', interrupted: 'warn', upstream: 'error', timeout: 'error', revoked: 'error', internal: 'error', ingest: 'error' }, // every merge cuts a run; a stored failure of ingest is a programming error or malformed input
+	media: { media_mac: 'error', not_found: 'warn', upstream: 'error', timeout: 'error', too_large: 'warn', aborted: 'warn' }, // a file WhatsApp dropped, one that is too big and a client that went away are not outages
 	alarm: { internal: 'error' },
 	unexpected: { internal: 'error' },
 	dependency: { console: 'warn', logger: 'warn' }, // the service cannot tell a dependency's noise from its failure, so it never counts as an outage
@@ -46,6 +51,7 @@ interface Fields {
 	pairingKey: { account: string; capped?: boolean; durationMs?: number }
 	protobuf: { account: string }
 	sync: { trigger: SyncTrigger; account: string; run: SyncOutcome; durationMs: number; ended?: RunStop; lateMs?: number; counters: SyncCounters; drain?: DrainReport; groupFetch?: GroupFetchReport; appState?: AppStateReport; consecutiveFailures: number; budgetRows: number; budgetLimit: number; budgetFallback?: true; intervalFallback?: true }
+	media: { account: string; mediaKind: string; bytes: number; durationMs: number }
 	alarm: { account: string; durationMs: number }
 	unexpected: { surface: Surface }
 	dependency: { method: Level }
@@ -116,6 +122,9 @@ export const protobufLine = (account: string, check: ProtobufCheck): LogLine => 
 	account,
 	...outcome(check.ok ? undefined : { code: 'failed', message: check.error }),
 })
+
+/** One download of a message's file: what kind it was and how many bytes went out, never its name, its address, a key or who sent it. */
+export const mediaLine = (account: string, mediaKind: string, bytes: number, durationMs: number, failure?: Failure<MediaFailure>): LogLine => ({ kind: 'media', account, mediaKind, bytes, durationMs, ...outcome(failure) })
 
 /** What a run reports to its log line: its state after it, and what it counted. */
 export interface SyncLogged {
@@ -229,6 +238,8 @@ function levelOf(line: LogLine): 'log' | Level {
 			return LEVEL.protobuf[line.error.code]
 		case 'sync':
 			return LEVEL.sync[line.error.code]
+		case 'media':
+			return LEVEL.media[line.error.code]
 		case 'alarm':
 			return LEVEL.alarm[line.error.code]
 		case 'unexpected':
