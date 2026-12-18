@@ -118,11 +118,13 @@ describe('GET /llms.txt and /llm.txt', () => {
 		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
 		for (const [what, pattern] of [
 			['the agent asks before it skips, and an owner who used the installer gives it the one key file, used in place and never deleted', /Ask the owner whether they installed with `pnpm run setup`\. If they did, the key is already set: skip the rest of this step\. The owner gives you the one file `\.install\/agent-token` from their checkout, which holds only the key, or its content through your host's secret setting \(the last point of this step\)\. Use that file's full path in place of `~\/wa-agent-token` in the `login` line below, and never delete or move it\./],
-			['the page password\'s file is the owner\'s and never read', /Read nothing else in `\.install\/`: `\.install\/secrets\.env` is the owner's and holds the page password\./],
+			['the secrets file is the owner\'s and never read', /Read nothing else in `\.install\/`: `\.install\/secrets\.env` is the owner's and holds `API_TOKEN`\./],
 			['only a key file the owner made by hand is deleted', /Once it succeeds, delete `~\/wa-agent-token` if the owner made it by hand as in step 2 \(`rm ~\/wa-agent-token`\)\. Never delete `\.install\/agent-token`\./],
 			['a refused secret put stops the walk', /refused because the latest version is not deployed, stop and tell the owner/],
 			['never deploy the latest version first, never versions secret put, and why', /Never take wrangler's offer to deploy the latest version first, and never use `wrangler versions secret put`: both start from the newest uploaded version/],
-			['the page password stops working as a key', /page password no longer works as an API key, so any client that uses it .* must switch to the new key/],
+			['API_TOKEN stops working as a key', /setting `AGENT_TOKEN` does, and `API_TOKEN` no longer works as an API key, so any client that uses it .* must switch to the new key/],
+			['the pages sign in with Cloudflare or the page password', /sign in \(with Cloudflare if they turned it on, else the page password, at first the secret `API_TOKEN`\)/],
+			['MCP takes the key wa uses, a generated one included', /`Authorization: Bearer <your key>`, the key `wa` uses\./],
 			['login reads a key file and deletes nothing, so a key file used in its place survives', /^node wa\.mjs login --url https:\/\/x\.test --token-file ~\/wa-agent-token$/m],
 			['a sandboxed agent gets the key from its host, never the chat', /through your host's own secret or environment setting, as `WA_TOKEN`, with `WA_URL` set to `https:\/\/x\.test`\. Never ask for it in the conversation\. If your host has no such setting, tell the owner and stop\./],
 		] as const) expect(text, what).toMatch(pattern)
@@ -146,11 +148,11 @@ describe('GET /llms.txt and /llm.txt', () => {
 	})
 
 	it('holds no secret, nothing about this deployment, and stays short enough to read in one go', () => {
-		const text = llmsText('https://x.test', CLI_BUILD, CLI_SHA256)
+		const text = llmsText('https://wacli-claudeflare.abcdefghijklmnop.workers.dev', CLI_BUILD, CLI_SHA256) // the origin repeats, so measure a real-length one
 		for (const secret of ['test-token', AGENT_TEST_TOKEN]) expect(text).not.toContain(secret)
 		expect(text).not.toMatch(/Bearer [A-Za-z0-9]{20,}/)
 		expect(text).not.toMatch(/\b\d{7,}\b/)
-		expect(Buffer.byteLength(text)).toBeLessThan(8000)
+		expect(Buffer.byteLength(text)).toBeLessThan(9000)
 	})
 })
 

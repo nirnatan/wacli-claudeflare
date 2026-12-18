@@ -26,16 +26,16 @@ You work beside its owner. Do the steps in order. Where it says "ask the owner",
 
 ## 1. Connect the WhatsApp account (the owner does this)
 
-- Ask the owner to open ${origin}/ui in a browser, sign in with the page password (at first the secret \`API_TOKEN\`), and pair by QR code or pairing code.
+- Ask the owner to open ${origin}/ui in a browser, sign in (with Cloudflare if they turned it on, else the page password, at first the secret \`API_TOKEN\`), and pair by QR code or pairing code.
 - Never ask for that password in the chat, and never type it anywhere. If the owner offers it, decline and send them to the page.
 - Pairing, cancelling and unlinking exist only on those pages.
 - The owner can pair while you do steps 2 and 3. Once you hold the key, run \`node wa.mjs account status\`. \`whatsapp\` reads \`linked\` when it worked. If it does not, \`ownerAction\` says what to tell the owner.
 
 ## 2. Get your key (the owner does this once)
 
-- Ask the owner whether they installed with \`pnpm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds the page password.
-- Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account's page, and save what it shows once to a file only the owner can read (\`~/wa-agent-token\`). Or with the Worker secret \`AGENT_TOKEN\` (32 characters or more, not the page password), as below.
-- Until then the page password also works as a bearer and protects nothing: do not use it, ask for a key. A generated key does not end that; setting \`AGENT_TOKEN\` does, and the page password no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
+- Ask the owner whether they installed with \`pnpm run setup\`. If they did, the key is already set: skip the rest of this step. The owner gives you the one file \`.install/agent-token\` from their checkout, which holds only the key, or its content through your host's secret setting (the last point of this step). Use that file's full path in place of \`~/wa-agent-token\` in the \`login\` line below, and never delete or move it. Read nothing else in \`.install/\`: \`.install/secrets.env\` is the owner's and holds \`API_TOKEN\`.
+- Otherwise the owner makes a key. On the pages: sign in at ${origin}/ui, press "Generate a key" on the default account's page, and save what it shows once to a file only the owner can read (\`~/wa-agent-token\`). Or with the Worker secret \`AGENT_TOKEN\` (32 characters or more, not \`API_TOKEN\`), as below.
+- Until then the secret \`API_TOKEN\` also works as a bearer: do not use it, it is the owner's secret, not an agent's key. Ask for a key. A generated key does not end that; setting \`AGENT_TOKEN\` does, and \`API_TOKEN\` no longer works as an API key, so any client that uses it (a script, another agent, an MCP connector) must switch to the new key.
 - Set the secret from the deployment's folder. The value goes to a file and to Cloudflare, never the chat or shell history:
 \`\`\`
 openssl rand -hex 32 > ~/wa-agent-token && chmod 600 ~/wa-agent-token
@@ -79,14 +79,14 @@ node wa.mjs sync > /dev/null && node wa.mjs messages since --since "$(date -u +%
 
 ## MCP, as an alternative
 
-Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \`Authorization: Bearer <AGENT_TOKEN>\`. The tools are the commands above with underscores (\`chats_list\`).
+Endpoint: ${origin}/v1/accounts/default/mcp (streamable HTTP). Send the header \`Authorization: Bearer <your key>\`, the key \`wa\` uses. The tools are the commands above with underscores (\`chats_list\`).
 
 ## Rules
 
 - ${spec.instructions}
-- A result is as fresh as its \`syncedAt\`. \`sync\` brings in what arrived since; it also tells senders their messages were delivered, so do not run it in a loop.
+- \`sync\` also tells senders their messages were delivered, so do not run it in a loop.
 - Ids and cursors are opaque, and an id can be reused after a deletion. Take them from a result you just read.
-- You cannot send. If asked to, tell the owner it is not possible with this key.
+- You cannot send. If asked to, tell the owner this service cannot send.
 
 ## Optional
 
