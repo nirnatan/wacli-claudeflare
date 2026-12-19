@@ -16,7 +16,7 @@ import type { SendMode } from '../scopes'
 import { MISCONFIGURED_TEXT } from '../auth'
 import type { AuthProblem, AuthSetting, PagesChoice, PagesSetting } from '../auth'
 import { html, trusted } from './html'
-import { LOCAL_TIME_SCRIPT } from './local-time'
+import { PAGE_SCRIPT } from './page-script'
 import type { Hole, Markup } from './html'
 import { accessPath, accountPath, keyPath, MODE_PATH, PASSWORD_PATH } from './paths'
 
@@ -94,6 +94,11 @@ summary::after{content:"+";color:var(--mute)}details[open]>summary::after{conten
 @keyframes spin{to{transform:rotate(1turn)}}
 .center{text-align:center}
 .qr{background:#fff;padding:.6rem;border-radius:12px;border:1px solid var(--line)}.qr svg{display:block;width:100%;height:auto;shape-rendering:crispEdges}
+[hidden]{display:none!important}
+.keybox{border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden}
+.keybox .key{border:0;border-radius:0;background:none}
+.keybar{display:flex;justify-content:space-between;align-items:center;padding:.3rem .5rem .3rem .75rem;border-bottom:1px solid var(--line);color:var(--mute);font-size:.88rem}
+button.pill{padding:.15rem .75rem;border-radius:999px;font-size:.85rem}
 .key{font:.95rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;padding:.6rem .75rem;border:1px solid var(--line);border-radius:8px;background:var(--bg);user-select:all}
 .code{font:700 2rem/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.2em;text-align:center;padding:.6rem;border:1px dashed var(--line);border-radius:10px}
 code{font:.85em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);padding:.1rem .3rem;border-radius:4px}
@@ -130,7 +135,7 @@ ${signedIn === 'access' && html`<a href="/cdn-cgi/access/logout">Sign out</a>`}
 </header>
 ${cards ? body : html`<section class="card"><h1>${title}</h1>${body}</section>`}
 </div>
-<script>${trusted(LOCAL_TIME_SCRIPT)}</script>
+<script>${trusted(PAGE_SCRIPT)}</script>
 </body>
 </html>
 `
@@ -141,7 +146,7 @@ const card = (body: Markup, kind = 'card'): Markup => html`<section class="${kin
 const primary = (label: string): Markup => html`<button class="primary">${label}</button>`
 const danger = (label: string): Markup => html`<button class="danger">${label}</button>`
 const fold = (summary: string, body: Markup): Markup => html`<details><summary>${summary}</summary>${body}</details>`
-const when = (ms: number): Markup => { // the server writes UTC in a fixed form (toLocaleString's first call cost the gateway about 50 ms of CPU); LOCAL_TIME_SCRIPT shows the viewer's own time
+const when = (ms: number): Markup => { // the server writes UTC in a fixed form (toLocaleString's first call cost the gateway about 50 ms of CPU); PAGE_SCRIPT shows the viewer's own time
 	const iso = new Date(ms).toISOString()
 	return html`<time datetime="${iso}">${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC</time>`
 }
@@ -532,7 +537,7 @@ export const newKeyPage = (what: 'created' | 'rotated', name: string, key: strin
 		{
 			title: 'Your API key',
 			body: html`<p>This is the key <strong>${name}</strong>, ${what === 'created' ? 'just made' : 'rotated'}. <strong>Copy it now. It is shown once and cannot be read back.</strong> Leaving this page loses it, and the only fix is to rotate the key.</p>
-<p class="key">${key}</p>
+<div class="keybox"><div class="keybar"><span>API key</span><button type="button" class="pill" data-copy="api-key" hidden>Copy</button></div><p class="key" id="api-key">${key}</p></div>
 <p>${SEND_VIEW[send].sentence}${what === 'rotated' && html` Its earlier secret stops working ${KEY_DELAY}.`} Your other keys are not changed.</p>
 ${auth.mode === 'misconfigured' && html`<p class="error">${misconfiguredText(auth.problem)} This key will not work until that is fixed.</p>`}
 <h2>Use it</h2>

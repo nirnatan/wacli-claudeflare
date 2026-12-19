@@ -13,14 +13,14 @@ import { describeError } from '../wa/errors'
 import type { Markup } from './html'
 import { accessPath, accountPath, keyPath, MODE_PATH, PASSWORD_PATH } from './paths'
 import type { AccountAction } from './paths'
-import { LOCAL_TIME_HASH } from './local-time'
+import { PAGE_SCRIPT_HASH } from './page-script'
 import { passedAccess } from './access'
 import { clearedSession, hasSession, issueSession } from './session-cookie'
 import { accessRequiredPage, accountPage, connectPage, failurePage, invalidAccountPage, logoutPage, newKeyPage, noticePage, signInPage } from './views'
 import type { PagesView, Via } from './views'
 
 const SECURITY_HEADERS = {
-	'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${LOCAL_TIME_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+	'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${PAGE_SCRIPT_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
 	'Cache-Control': 'no-store',
 	'Referrer-Policy': 'same-origin',
 	'X-Content-Type-Options': 'nosniff',
