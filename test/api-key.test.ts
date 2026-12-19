@@ -327,7 +327,7 @@ describe('whether a key may send', () => {
 		const open = accountPage('default', pageStatus('listed'), { mode: 'read-send' }, { mode: 'split' }, 'password', VIEW).text
 		expect(open).toContain('send text to the chats listed below')
 		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('send text to the chats listed below')
-		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('<p class="key" id="api-key">wa_x</p>\n<p><button type="button" class="primary" data-copy="api-key" hidden>Copy key</button></p>')
+		expect(newKeyPage('rotated', 'n', 'wa_x', 'listed', 'https://h.test', { mode: 'split' }, 'access').text).toContain('<div class="keybox"><div class="keybar"><span>API key</span><button type="button" class="pill" data-copy="api-key" hidden>Copy</button></div><p class="key" id="api-key">wa_x</p></div>')
 	})
 })
 
