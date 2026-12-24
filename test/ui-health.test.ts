@@ -45,6 +45,13 @@ describe('the sync section of the account page', () => {
 		])
 	})
 
+	it('renders what an object still on the previous version sends during a deploy', () => {
+		const old = { ...IDLE, chosenIntervalMinutes: undefined, defaultIntervalMinutes: undefined, quietHours: undefined, asleep: undefined } as unknown as SyncStatus
+		const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: old, apiKeys: [], pickableChats: [], pageAuth: NO_PAGE_AUTH }, 'read-only', { mode: 'split' }, 'password', VIEW).text.replace(/<script>.*<\/script>/s, '')
+		expect(page).toContain('Leave it empty for the default, 15 minutes.')
+		expect(page).not.toMatch(/undefined|Sleeps,|Asleep now/)
+	})
+
 	it('names the last outcome, when it ended and its error code, never its message, and warns of failures in a row', () => {
 		const lines = health({
 			lastAttemptAt: T,

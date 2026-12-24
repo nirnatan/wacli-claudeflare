@@ -3,8 +3,6 @@ import type { Sql } from '../db/sql'
 export const DEFAULT_INTERVAL_MINUTES = 15
 export const MAX_INTERVAL_MINUTES = 1_440 // a day
 
-const isMinutes = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_INTERVAL_MINUTES
-
 export interface SyncInterval {
 	readonly ms: number
 	readonly fallback: boolean // the variable was set and is not a whole number from 1 to 1440, so the default applies; the sync line says so
@@ -14,7 +12,7 @@ export interface SyncInterval {
 export function syncInterval(env: Env): SyncInterval {
 	const raw: unknown = env.SYNC_INTERVAL_MINUTES
 	const minutes = typeof raw === 'string' && /^[0-9]{1,4}$/.test(raw) ? Number(raw) : NaN
-	if (isMinutes(minutes)) return { ms: minutes * 60_000, fallback: false }
+	if (minutes >= 1 && minutes <= MAX_INTERVAL_MINUTES) return { ms: minutes * 60_000, fallback: false }
 	return { ms: DEFAULT_INTERVAL_MINUTES * 60_000, fallback: raw !== undefined }
 }
 
@@ -28,8 +26,7 @@ export class SyncIntervalStore implements SyncInterval {
 		this.#sql = sql
 		this.#deploy = deploy
 		sql.run(`CREATE TABLE IF NOT EXISTS sync_settings (id INTEGER PRIMARY KEY CHECK (id = 1), interval_minutes INTEGER NOT NULL CHECK (interval_minutes BETWEEN 1 AND ${MAX_INTERVAL_MINUTES}), changed_at INTEGER NOT NULL)`)
-		const stored = sql.all<{ interval_minutes: number }>('SELECT interval_minutes FROM sync_settings WHERE id = 1')[0]?.interval_minutes
-		this.#chosen = isMinutes(stored) ? stored : null // a damaged value cannot stop the schedule
+		this.#chosen = sql.all<{ interval_minutes: number }>('SELECT interval_minutes FROM sync_settings WHERE id = 1')[0]?.interval_minutes ?? null
 	}
 
 	get chosenMinutes(): number | null {

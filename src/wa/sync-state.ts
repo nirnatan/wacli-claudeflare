@@ -114,6 +114,17 @@ export function alarmAt(state: SyncState, now: number, intervalMs: number, quiet
 	return awakeAt(quiet, due > now ? due : now + backoffMs(intervalMs, state.consecutiveFailures))
 }
 
+/**
+ * The next sync after the owner changed a setting. A new interval counts from now. New quiet hours keep a sync that is due sooner than that, and
+ * pull one that an old window held back. A wait for the day's budget stays at its reset.
+ */
+export function retimeAt(state: SyncState & { nextSyncAt: number }, now: number, intervalMs: number, quiet: QuietHours | null, changed: 'interval' | 'quiet'): number {
+	const fromNow = now + backoffMs(intervalMs, state.consecutiveFailures)
+	const waited = changed === 'interval' ? fromNow : Math.min(state.nextSyncAt, fromNow)
+	const nextSyncAt = state.lastError?.code === 'budget' ? nextAttemptAfterBudget(state.lastAttemptAt ?? now) : waited
+	return alarmAt({ ...state, nextSyncAt }, now, intervalMs, quiet)
+}
+
 /** A run has started: nothing else about the state changes until it ends. */
 export const startRun = (prev: SyncState, trigger: SyncTrigger, now: number): SyncState => ({ ...prev, lastAttemptAt: now, running: { since: now, trigger } })
 

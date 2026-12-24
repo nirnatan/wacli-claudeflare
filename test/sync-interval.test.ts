@@ -1,6 +1,7 @@
 import { abortAllDurableObjects } from 'cloudflare:test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PAGES_CALLER } from '../src/scopes'
+import type { Sql } from '../src/db/sql'
 import { nextAttemptAfterBudget } from '../src/wa/budget'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import type { SyncState } from '../src/wa/sync-state'
@@ -18,15 +19,14 @@ afterEach(() => {
 })
 
 const choose = (h: Harness, minutes: unknown) => h.account.execute('sync.interval', { minutes }, PAGES_CALLER)
-const stored = (h: Harness) => h.sql.all<{ interval_minutes: number }>('SELECT interval_minutes FROM sync_settings').map((row) => row.interval_minutes)
+const chosen = (h: Harness) => h.account.sync.status().chosenIntervalMinutes
 const written = (h: Harness) => h.account.sql.counts.written
-const seeded = (state: Partial<SyncState>) => ({ seed: (sql: Parameters<NonNullable<NonNullable<Parameters<typeof inAccount>[2]>['seed']>>[0]) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, ...state }) })
+const seeded = (state: Partial<SyncState>) => ({ seed: (sql: Sql) => new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, ...state }) })
 
 describe('the interval the owner chooses', () => {
 	it('is the deploy setting until one is chosen', () =>
 		inAccount('interval-default', async (h) => {
 			expect(h.account.sync.status()).toMatchObject({ intervalMinutes: 15, chosenIntervalMinutes: null, defaultIntervalMinutes: 15 })
-			expect(stored(h)).toEqual([])
 		}))
 
 	it('wins over the deploy setting, and survives a restart of the object', async () => {
@@ -46,7 +46,6 @@ describe('the interval the owner chooses', () => {
 		inAccount('interval-clear', async (h) => {
 			await choose(h, 60)
 			await choose(h, null)
-			expect(stored(h)).toEqual([])
 			expect(h.account.sync.status()).toMatchObject({ intervalMinutes: 15, chosenIntervalMinutes: null })
 			expect(h.state().nextSyncAt).toBe(Date.now() + DEFAULT)
 		}))
@@ -115,19 +114,11 @@ describe('the interval the owner chooses', () => {
 			expect(written(h) - start).toBe(changed)
 		}))
 
-	it('falls back to the deploy setting for a stored value that is not a whole number', () =>
-		inAccount('interval-damaged', async (h) => expect(h.account.sync.status()).toMatchObject({ intervalMinutes: 15, chosenIntervalMinutes: null }), {
-			seed: (sql) => {
-				sql.run('CREATE TABLE IF NOT EXISTS sync_settings (id INTEGER PRIMARY KEY, interval_minutes INTEGER NOT NULL, changed_at INTEGER NOT NULL)')
-				sql.run('INSERT OR REPLACE INTO sync_settings VALUES (1, 1.5, 1)')
-			},
-		}))
-
 	it.each([0, 1441, 1.5, '30', Number.NaN, undefined])('refuses %s and stores nothing', (minutes) =>
 		inAccount('interval-refused', async (h) => {
 			const due = h.state().nextSyncAt
 			expect(await choose(h, minutes)).toMatchObject({ ok: false, code: 'params' })
-			expect(stored(h)).toEqual([])
+			expect(chosen(h)).toBeNull()
 			expect(h.state().nextSyncAt).toBe(due)
 		}))
 

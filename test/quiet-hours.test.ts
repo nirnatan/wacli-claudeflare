@@ -113,13 +113,12 @@ const around = (from: number, to: number) => ({ sleep: clock(Date.now() + from *
 const wakeAt = (to: number): number => wholeMinute(Date.now() + to * MIN)
 const choose = (h: Harness, params: unknown) => h.account.execute('sync.quiet', params, PAGES_CALLER)
 const clear = { sleep: null, wake: null, zone: 'UTC' }
-const rows = (h: Harness) => h.sql.all('SELECT sleep_minute, wake_minute, zone FROM quiet_hours')
+const inForce = (h: Harness) => h.account.sync.status().quietHours
 const seeded = (state: Partial<SyncState>, row?: [number, number, string]) => ({
 	seed: (sql: Sql) => {
 		new SyncStateStore(sql).save({ ...INITIAL_SYNC_STATE, ...state })
 		if (row) {
-			sql.run('DROP TABLE IF EXISTS quiet_hours') // a damaged row is one the table's own CHECKs refuse
-			sql.run('CREATE TABLE quiet_hours (id INTEGER PRIMARY KEY, sleep_minute INTEGER, wake_minute INTEGER, zone TEXT, changed_at INTEGER)')
+			sql.run('CREATE TABLE IF NOT EXISTS quiet_hours (id INTEGER PRIMARY KEY, sleep_minute INTEGER, wake_minute INTEGER, zone TEXT, changed_at INTEGER)')
 			sql.run('INSERT OR REPLACE INTO quiet_hours VALUES (1, ?, ?, ?, 1)', ...row)
 		}
 	},
@@ -191,10 +190,49 @@ describe('an account with quiet hours', () => {
 			await choose(h, around(-60, 30))
 			expect(h.state().nextSyncAt).toBe(wakeAt(30))
 			await choose(h, clear)
-			expect(rows(h)).toEqual([])
+			expect(inForce(h)).toBeNull()
 			expect(h.state().nextSyncAt).toBe(Date.now() + 15 * MIN)
 			expect(await h.storage.getAlarm()).toBe(h.state().nextSyncAt)
 		}))
+
+	it.each([
+		['keeps an imminent sync when the hours change far from now', 0, 2 * MIN, around(600, 660), 2 * MIN],
+		['keeps an imminent sync when the hours are cleared', 0, 2 * MIN, clear, 2 * MIN],
+		['pulls a sync held for an old wake time to one interval from now', 0, 600 * MIN, around(600, 660), 15 * MIN],
+		['keeps the backoff as the most a failed account waits', 3, 600 * MIN, around(600, 660), 60 * MIN],
+	] as const)('%s', (what, consecutiveFailures, due, params, expected) => {
+		const now = Date.now()
+		return inAccount(`quiet-keep-${what.replaceAll(/[^a-z]+/g, '-')}`, async (h) => {
+			vi.setSystemTime(now)
+			await choose(h, around(1_200, 1_260)) // some other hours, so that clearing is a change
+			await choose(h, params)
+			expect(h.state().nextSyncAt).toBe(now + expected)
+			expect(await h.storage.getAlarm()).toBe(now + expected)
+		}, seeded({ nextSyncAt: now + due, consecutiveFailures }))
+	})
+
+	it('counts no lateness for a budget wait that hours held back and the owner then cleared', () => {
+		const skippedAt = at('2030-01-10T15:00:00Z')
+		return inAccount('quiet-budget-cleared', async (h) => {
+			const lines = captureLogs()
+			vi.setSystemTime(skippedAt)
+			await choose(h, { sleep: '23:00', wake: '07:00', zone: 'UTC' })
+			expect(h.state().nextSyncAt).toBe(at('2030-01-11T07:00:00Z'))
+			vi.setSystemTime(at('2030-01-11T03:00:00Z'))
+			await choose(h, clear)
+			const due = at('2030-01-11T03:15:00Z')
+			expect(h.state().nextSyncAt).toBe(due)
+			vi.setSystemTime(due + 1_000)
+			await h.storage.deleteAlarm()
+			const alarm = h.account.alarm()
+			await settle(0)
+			await openQueue(h)
+			h.wa.last.queueSent()
+			await settle(20_000) // by 2030 the daily group query is due again, and holds the run
+			await alarm
+			expect(lines.find((line) => line.kind === 'sync' && line.run === 'ok')).toMatchObject({ lateMs: 1_000 })
+		}, seeded({ lastAttemptAt: skippedAt, lastOutcome: 'skipped', lastError: { code: 'budget', message: 'spent' }, nextSyncAt: at('2030-01-11T07:00:00Z') }))
+	})
 
 	it('keeps a wait for the day\'s budget: at the wake time while the reset falls in the window, at the reset once it does not', () => {
 		const spentAt = Date.now()
@@ -239,13 +277,8 @@ describe('an account with quiet hours', () => {
 		await inAccount('quiet-restart', async (h) => expect(h.account.sync.status().quietHours).toEqual({ sleepMinute: 1_380, wakeMinute: 450, zone: 'Asia/Jerusalem' }), { paired: false })
 	})
 
-	it.each([
-		['a zone that is gone', [60, 120, 'Mars/Olympus']],
-		['equal times', [60, 60, 'UTC']],
-		['a minute past the day', [60, 1_440, 'UTC']],
-		['a minute before it', [-1, 60, 'UTC']],
-	] as const)('ignores a stored row with %s, so the schedule goes on', (what, row) =>
-		inAccount(`quiet-damaged-${what.replaceAll(' ', '-')}`, async (h) => expect(h.account.sync.status().quietHours).toBeNull(), seeded({}, [...row])))
+	it('ignores a stored zone the runtime does not know, so the schedule goes on', () =>
+		inAccount('quiet-damaged-zone', async (h) => expect(inForce(h)).toBeNull(), seeded({}, [60, 120, 'Mars/Olympus'])))
 
 	it.each([
 		['sleep alone', { sleep: '23:00', wake: null, zone: 'UTC' }],
@@ -262,7 +295,7 @@ describe('an account with quiet hours', () => {
 		inAccount(`quiet-bad-${what.replaceAll(' ', '-')}`, async (h) => {
 			const due = h.state().nextSyncAt
 			expect(await choose(h, params)).toMatchObject({ ok: false, code: 'params' })
-			expect(rows(h)).toEqual([])
+			expect(inForce(h)).toBeNull()
 			expect(h.state().nextSyncAt).toBe(due)
 		}))
 })
@@ -291,13 +324,13 @@ describe('the sleeping hours form', () => {
 		expect(await card(cookie)).toContain('name="sleep" value=""')
 	})
 
-	it('says when it is asleep and that the next sync waits for the wake time', async () => {
+	it('says when it is asleep', async () => {
 		await seedPaired('quiet-page')
 		const cookie = await signIn()
 		const window = around(-60, 60)
 		await post(`${account}/quiet`, cookie, window)
 		const page = await card(cookie)
-		expect(page).toContain(`Asleep now, ${window.sleep} to ${window.wake} (UTC). The next sync is at wake time.`)
+		expect(page).toContain(`Asleep now, ${window.sleep} to ${window.wake} (UTC).</p>`)
 		await post(`${account}/quiet`, cookie, { sleep: '', wake: '', zone: 'UTC' })
 	})
 

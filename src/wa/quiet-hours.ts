@@ -58,8 +58,6 @@ export function awakeAt(quiet: QuietHours | null, at: number): number {
 	}
 }
 
-const isMinuteOfDay = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < DAY_MINUTES
-
 const sameHours = (a: QuietHours | null, b: QuietHours | null): boolean => a?.sleepMinute === b?.sleepMinute && a?.wakeMinute === b?.wakeMinute && a?.zone === b?.zone
 
 /** The owner's quiet hours, one row in the account's database, set from the account page. No row means none. Memory holds the answer, so the schedule reads no row. */
@@ -72,7 +70,7 @@ export class QuietHoursStore {
 		sql.run(`CREATE TABLE IF NOT EXISTS quiet_hours (id INTEGER PRIMARY KEY CHECK (id = 1), sleep_minute INTEGER NOT NULL CHECK (sleep_minute BETWEEN 0 AND ${DAY_MINUTES - 1}), wake_minute INTEGER NOT NULL CHECK (wake_minute BETWEEN 0 AND ${DAY_MINUTES - 1} AND wake_minute <> sleep_minute), zone TEXT NOT NULL, changed_at INTEGER NOT NULL)`)
 		const row = sql.all<{ sleep_minute: number; wake_minute: number; zone: string }>('SELECT sleep_minute, wake_minute, zone FROM quiet_hours WHERE id = 1')[0]
 		const zone = row && zoneOf(row.zone)
-		this.#value = row && zone && isMinuteOfDay(row.sleep_minute) && isMinuteOfDay(row.wake_minute) && row.sleep_minute !== row.wake_minute ? { sleepMinute: row.sleep_minute, wakeMinute: row.wake_minute, zone } : null // a damaged row cannot stop the schedule
+		this.#value = row && zone ? { sleepMinute: row.sleep_minute, wakeMinute: row.wake_minute, zone } : null // a zone this runtime does not know cannot stop the schedule
 	}
 
 	get value(): QuietHours | null {

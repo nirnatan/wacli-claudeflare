@@ -3,7 +3,7 @@ import { isoTime } from '../read/time'
 import type { IsoTime } from '../read/types'
 import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
-import { BudgetMeter, limitOf, nextAttemptAfterBudget, pairingLimit, RESERVE_ROWS, secondsToReset } from './budget'
+import { BudgetMeter, limitOf, pairingLimit, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
 import { APP_STATE } from './app-state'
 import type { AppStateReport } from './app-state'
@@ -18,9 +18,9 @@ import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
 import type { Hold, OpenPhase, RunStop, SyncTiming } from './sync-run'
 import type { SyncIntervalStore } from './sync-interval'
-import { awakeAt, isQuiet } from './quiet-hours'
+import { isQuiet } from './quiet-hours'
 import type { QuietHours, QuietHoursStore } from './quiet-hours'
-import { alarmAt, applyRun, backoffMs, startRun } from './sync-state'
+import { alarmAt, applyRun, retimeAt, startRun } from './sync-state'
 import type { RecordedEnd, RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
 
 /** What a run returns to its caller, an agent first: what arrived, and when the next run is. */
@@ -323,25 +323,20 @@ export class SyncRunner implements SyncPort {
 		const { interval } = this.#deps
 		const before = interval.ms
 		interval.set(minutes, Date.now())
-		if (interval.ms !== before) await this.ensureScheduled(() => this.#retime())
+		if (interval.ms !== before) await this.ensureScheduled(() => this.#retime('interval'))
 	}
 
 	/** Stores the owner's quiet hours and, when they changed, retimes the next sync. */
 	async chooseQuietHours(hours: QuietHours | null): Promise<void> {
-		if (this.#deps.quiet.set(hours, Date.now())) await this.ensureScheduled(() => this.#retime())
+		if (this.#deps.quiet.set(hours, Date.now())) await this.ensureScheduled(() => this.#retime('quiet'))
 	}
 
-	/**
-	 * Sets the next sync again under the settings in force: the wait counted from now, or, for a wait for the day's budget, the same reset. A run in
-	 * flight reads the settings when it ends.
-	 */
-	#retime(): void {
-		const { nextSyncAt, lastAttemptAt, lastError, consecutiveFailures } = this.#state
+	/** Moves the next sync to what the settings in force say (`retimeAt`). A run in flight reads the settings when it ends. */
+	#retime(changed: 'interval' | 'quiet'): void {
+		const { nextSyncAt } = this.#state
 		if (this.#active || nextSyncAt === null) return
-		const now = Date.now()
-		const at = lastError?.code === 'budget' ? nextAttemptAfterBudget(lastAttemptAt ?? now) : now + backoffMs(this.#deps.interval.ms, consecutiveFailures)
 		this.#overdueFrom = null
-		this.#keep({ ...this.#state, nextSyncAt: awakeAt(this.#deps.quiet.value, at) })
+		this.#keep({ ...this.#state, nextSyncAt: retimeAt({ ...this.#state, nextSyncAt }, Date.now(), this.#deps.interval.ms, this.#deps.quiet.value, changed) })
 	}
 
 	/** Makes the alarm match the state: at `next_sync_at` for a paired account, none for any other. `first` changes the state in the same turn and must not throw. Never throws: a failure is an `alarm` line and `false`. */

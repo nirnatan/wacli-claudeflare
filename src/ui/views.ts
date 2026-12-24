@@ -275,16 +275,16 @@ const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncSt
 
 const intervalForm = (account: string, sync: SyncStatus): Markup =>
 	html`<form method="post" action="${accountPath(account, 'interval')}">
-<label>Minutes between syncs<input type="number" name="minutes" min="1" max="${String(MAX_INTERVAL_MINUTES)}" value="${String(sync.chosenIntervalMinutes ?? '')}" placeholder="${String(sync.defaultIntervalMinutes)}"></label>
-<p class="muted">Leave it empty for the default, ${String(sync.defaultIntervalMinutes)} minutes.</p>
+<label>Minutes between syncs<input type="number" name="minutes" min="1" max="${String(MAX_INTERVAL_MINUTES)}" value="${String(sync.chosenIntervalMinutes ?? '')}" placeholder="${String(sync.defaultIntervalMinutes ?? sync.intervalMinutes)}"></label>
+<p class="muted">Leave it empty for the default, ${String(sync.defaultIntervalMinutes ?? sync.intervalMinutes)} minutes.</p>
 <button>Save interval</button>
 </form>`
 
 const clockText = (minute: number): string => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
 
-/** The times are wall-clock times of the zone the label and the hidden field name: the stored one, or UTC, until PAGE_SCRIPT puts the browser's in both. */
+/** The times are wall-clock times of the zone the label and the hidden field name: the stored one, or UTC, until PAGE_SCRIPT puts the browser's in both and converts the times to it. */
 const quietForm = (account: string, { quietHours }: SyncStatus): Markup => {
-	const zone = quietHours?.zone ?? 'UTC'
+	const zone = quietHours?.zone ?? 'UTC' // an object still on the previous version sends no `quietHours` during a deploy
 	const field = (name: 'sleep' | 'wake', label: string, minute: number | undefined): Markup =>
 		html`<label>${label} (<span data-zone-label>${zone}</span>)<input type="time" name="${name}" value="${minute === undefined ? '' : clockText(minute)}"></label>`
 	return html`<form method="post" action="${accountPath(account, 'quiet')}">
@@ -296,9 +296,9 @@ ${field('wake', 'Wake at', quietHours?.wakeMinute)}
 </form>`
 }
 
-const quietLine = ({ quietHours, asleep, nextSyncAt }: SyncStatus): Markup | false =>
-	quietHours !== null &&
-	html`<p>${asleep ? 'Asleep now' : 'Sleeps'}, ${clockText(quietHours.sleepMinute)} to ${clockText(quietHours.wakeMinute)} (${quietHours.zone}).${asleep && nextSyncAt !== null && html` The next sync is at wake time.`}</p>`
+const quietLine = ({ quietHours, asleep }: SyncStatus): Markup | false =>
+	quietHours != null &&
+	html`<p>${asleep ? 'Asleep now' : 'Sleeps'}, ${clockText(quietHours.sleepMinute)} to ${clockText(quietHours.wakeMinute)} (${quietHours.zone}).</p>`
 
 // Codes, counts and times only: an error's message can quote what WhatsApp sent.
 const syncCard = (account: string, sync: SyncStatus): Markup => {

@@ -39,7 +39,7 @@ const BAD_ZONE = 'zone must be a time zone name like Europe/Paris'
 const timeZone = v.pipe(v.string(BAD_ZONE), v.maxLength(64, BAD_ZONE), v.transform(zoneOf), v.string(BAD_ZONE))
 
 export const syncCommands = {
-	// The owner's, from the account page: no route, tool or CLI subcommand, so an agent cannot change how often the service syncs.
+	// `sync.interval` and `sync.quiet` are the owner's, from the account page: no route, tool or CLI subcommand, so an agent cannot change when the service syncs.
 	'sync.interval': defineCommand({
 		effect: 'local',
 		params: paramsOf({ minutes: v.nullable(v.pipe(v.number(BAD_MINUTES), v.integer(BAD_MINUTES), v.minValue(1, BAD_MINUTES), v.maxValue(MAX_INTERVAL_MINUTES, BAD_MINUTES))) }),
@@ -48,7 +48,6 @@ export const syncCommands = {
 			return { minutes }
 		},
 	}),
-	// The pages' alone, like `sync.interval`.
 	'sync.quiet': defineCommand({
 		effect: 'local',
 		params: paramsOf({ sleep: clockTime, wake: clockTime, zone: timeZone }),
