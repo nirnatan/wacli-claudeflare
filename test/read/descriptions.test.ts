@@ -21,7 +21,7 @@ describe('the descriptions an agent chooses a read command by', () => {
 	})
 
 	it('tells an agent how to ask for what is new without losing or repeating a message, and never to pick one of several people', () => {
-		expect(commandNamed('messages.since').description).toMatch(/earlier than that call by more than the sync interval and drop the ids you have seen/)
+		expect(commandNamed('messages.since').description).toMatch(/earlier than that call by more than the longest gap between syncs \(a day covers a night\) and drop the ids you have seen/)
 		expect(commandNamed('messages.since').description).toMatch(/empty page with a `nextCursor` means keep going/)
 		expect(commandNamed('chats.find').description).toMatch(/never pick/)
 	})

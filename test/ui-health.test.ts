@@ -17,6 +17,8 @@ const IDLE: SyncStatus = {
 	intervalMinutes: 15,
 	chosenIntervalMinutes: null,
 	defaultIntervalMinutes: 15,
+	quietHours: null,
+	asleep: false,
 	budget: { day: '2026-12-14', rows: 0, limit: 70_000, left: 70_000 },
 	databaseSize: 4_096,
 }

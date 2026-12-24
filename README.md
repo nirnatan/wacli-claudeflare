@@ -35,7 +35,7 @@ Options go right after the script name, with no `--` (pnpm would pass it on), fo
 | Option | Meaning |
 |---|---|
 | `--name` | The Worker's name. It becomes part of the address. |
-| `--interval` | Minutes between syncs, 1 to 1440 (default 15). An interval saved on the account page overrides it for that account. |
+| `--interval` | Minutes between syncs, 1 to 1440 (default 15). An interval saved on the account page overrides it for that account. The page also sets sleeping hours, when no scheduled sync runs. |
 | `--budget` | Rows a day the sync may write, 2001 to 100000 (default 70000; Cloudflare allows 100,000 for the whole account). |
 | `--update` | Deploy the current code to the Worker this checkout owns, keeping its secrets. |
 | `--rotate` | Make two new secrets and set them. For an adopted Worker it asks you to type the name in your own terminal, each time until one rotate completes. |

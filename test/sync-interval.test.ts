@@ -1,6 +1,7 @@
 import { abortAllDurableObjects } from 'cloudflare:test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PAGES_CALLER } from '../src/scopes'
+import { nextAttemptAfterBudget } from '../src/wa/budget'
 import { INITIAL_SYNC_STATE, SyncStateStore } from '../src/wa/sync-state'
 import type { SyncState } from '../src/wa/sync-state'
 import { captureLogs, seedPaired } from './helpers'
@@ -68,12 +69,13 @@ describe('the interval the owner chooses', () => {
 		}, seeded({ consecutiveFailures: 3, lastOutcome: 'failed', lastError: { code: 'upstream', message: 'x' }, nextSyncAt: Date.now() + 60 * MIN })))
 
 	it('leaves a wait for the day\'s budget where it is', () => {
-		const due = Date.now() + 9 * 60 * MIN
+		const spentAt = Date.now()
+		const due = nextAttemptAfterBudget(spentAt)
 		return inAccount('interval-budget', async (h) => {
 			await choose(h, 1)
 			expect(h.state().nextSyncAt).toBe(due)
 			expect(await h.storage.getAlarm()).toBe(due)
-		}, seeded({ lastOutcome: 'skipped', lastError: { code: 'budget', message: 'spent' }, nextSyncAt: due }))
+		}, seeded({ lastAttemptAt: spentAt, lastOutcome: 'skipped', lastError: { code: 'budget', message: 'spent' }, nextSyncAt: due }))
 	})
 
 	it('is read by a run in flight when that run ends', () =>

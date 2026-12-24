@@ -37,6 +37,7 @@ import { SyncRunner } from './wa/sync'
 import { GroupFetchStore } from './wa/group-fetch'
 import { syncInterval, SyncIntervalStore } from './wa/sync-interval'
 import { SyncStateStore } from './wa/sync-state'
+import { QuietHoursStore } from './wa/quiet-hours'
 import { rowsBudget } from './wa/budget'
 import type { CreateSocket } from './wa/socket-options'
 
@@ -81,7 +82,7 @@ export class Account extends DurableObject<Env> {
 			},
 			(socket, context) => this.sync.attach(socket, context), // every socket stores what it receives, whoever opened it
 		)
-		this.sync = new SyncRunner({ account: this.name, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: new SyncIntervalStore(sql, syncInterval(env)), budget: rowsBudget(env) })
+		this.sync = new SyncRunner({ account: this.name, sql, state: new SyncStateStore(sql), groups: new GroupFetchStore(sql), session: this.session, interval: new SyncIntervalStore(sql, syncInterval(env)), quiet: new QuietHoursStore(sql), budget: rowsBudget(env) })
 		this.sender = new Sender({ session: this.session, sync: this.sync, frames: () => frames.written })
 		this.session.watch(() => void this.sync.ensureScheduled()) // paired, logged out or revoked: the alarm follows
 		this.session.onLinked(() => void this.sync.run('pairing')) // the connection pairing opened receives the history, as the first sync

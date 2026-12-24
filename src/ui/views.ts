@@ -73,7 +73,7 @@ form{margin:.75rem 0 0}
 label{display:block;margin:.6rem 0;font-size:.9rem;font-weight:550}
 label:has(input[type=checkbox]){display:flex;gap:.5rem;align-items:flex-start;font-weight:400}
 input[type=checkbox]{margin-top:.3rem;accent-color:var(--accent)}
-input[type=text],input[type=password],input[type=tel],input[type=number]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+input[type=text],input[type=password],input[type=tel],input[type=number],input[type=time]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
 button{font:inherit;font-weight:550;padding:.5rem .9rem;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 form.inline{display:inline;margin-left:.5rem}
@@ -280,6 +280,26 @@ const intervalForm = (account: string, sync: SyncStatus): Markup =>
 <button>Save interval</button>
 </form>`
 
+const clockText = (minute: number): string => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+
+/** The times are wall-clock times of the zone the label and the hidden field name: the stored one, or UTC, until PAGE_SCRIPT puts the browser's in both. */
+const quietForm = (account: string, { quietHours }: SyncStatus): Markup => {
+	const zone = quietHours?.zone ?? 'UTC'
+	const field = (name: 'sleep' | 'wake', label: string, minute: number | undefined): Markup =>
+		html`<label>${label} (<span data-zone-label>${zone}</span>)<input type="time" name="${name}" value="${minute === undefined ? '' : clockText(minute)}"></label>`
+	return html`<form method="post" action="${accountPath(account, 'quiet')}">
+<input type="hidden" name="zone" value="${zone}" data-zone>
+${field('sleep', 'Sleep at', quietHours?.sleepMinute)}
+${field('wake', 'Wake at', quietHours?.wakeMinute)}
+<p class="muted">No scheduled sync runs from sleep to wake. A sync you or an agent asks for still does. Leave both empty to sync all day.</p>
+<button>Save sleeping hours</button>
+</form>`
+}
+
+const quietLine = ({ quietHours, asleep, nextSyncAt }: SyncStatus): Markup | false =>
+	quietHours !== null &&
+	html`<p>${asleep ? 'Asleep now' : 'Sleeps'}, ${clockText(quietHours.sleepMinute)} to ${clockText(quietHours.wakeMinute)} (${quietHours.zone}).${asleep && nextSyncAt !== null && html` The next sync is at wake time.`}</p>`
+
 // Codes, counts and times only: an error's message can quote what WhatsApp sent.
 const syncCard = (account: string, sync: SyncStatus): Markup => {
 	const { rows, limit } = sync.budget
@@ -289,6 +309,7 @@ const syncCard = (account: string, sync: SyncStatus): Markup => {
 ${sync.running !== null && line(false, html`A sync is running, since ${when(sync.running.since)}.`)}
 ${line(false, lastSyncText(sync))}
 ${line(false, html`Next sync: ${sync.nextSyncAt === null ? 'not scheduled' : when(sync.nextSyncAt)}, every ${sync.intervalMinutes} minutes.`)}
+${quietLine(sync)}
 ${sync.consecutiveFailures > 0 && line(true, `Consecutive failures: ${sync.consecutiveFailures}.`)}
 ${sync.interruptedRuns > 0 && line(false, `Interrupted runs: ${sync.interruptedRuns}.`)}
 <div class="stats">
@@ -296,7 +317,8 @@ ${tile({ label: 'Rows written today', value: count(rows), sub: `of ${count(limit
 ${tile({ label: 'Database', value: size(sync.databaseSize), sub: `of 1 GB (${dbShare}%)`, warn: sync.databaseSize > DATABASE_CAP_BYTES * WARN_SHARE, fill: dbShare })}
 ${tile({ label: 'Newest message', value: sync.newestMessageAt === null ? 'None stored' : when(sync.newestMessageAt), sub: 'in the store' })}
 </div>
-${intervalForm(account, sync)}`)
+${intervalForm(account, sync)}
+${quietForm(account, sync)}`)
 }
 
 const logoutCard = (account: string): Markup =>

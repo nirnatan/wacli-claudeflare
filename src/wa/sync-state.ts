@@ -2,6 +2,8 @@ import * as v from 'valibot'
 import type { Sql } from '../db/sql'
 import { nextAttemptAfterBudget } from './budget'
 import type { RunStop } from './sync-run'
+import { awakeAt } from './quiet-hours'
+import type { QuietHours } from './quiet-hours'
 
 /** What starts a run. `pairing` is the first sync: it takes over the connection a pairing opened, to receive the history. */
 export type SyncTrigger = 'alarm' | 'command' | 'pairing'
@@ -53,6 +55,7 @@ export type RecordedEnd = RunEnd | { kind: 'interrupted' }
 export interface RunFacts {
 	now: number
 	intervalMs: number
+	quiet: QuietHours | null // no next sync falls inside them
 	newestMessageAt: number | null // among the messages the run stored
 	budget: { day: string; rows: number }
 }
@@ -63,7 +66,9 @@ const SIX_HOURS_MS = 6 * 3_600_000
 export const backoffMs = (intervalMs: number, failures: number): number => Math.min(intervalMs * 2 ** Math.max(0, failures - 1), Math.max(SIX_HOURS_MS, intervalMs))
 
 /** The state after a run, and so the next alarm: the table in PLAN.md, "State". */
-export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, newestMessageAt, budget }: RunFacts): SyncState & { lastOutcome: SyncOutcome } {
+export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, quiet, newestMessageAt, budget }: RunFacts): SyncState & { lastOutcome: SyncOutcome } {
+	const later = (ms: number): number => awakeAt(quiet, now + ms)
+	const afterReset = (): number => awakeAt(quiet, nextAttemptAfterBudget(now))
 	const base: SyncState = {
 		...prev,
 		lastAttemptAt: end.kind === 'interrupted' ? prev.lastAttemptAt : now,
@@ -77,15 +82,15 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 		lastOutcome: outcome,
 		lastError: { code, message },
 		consecutiveFailures: failures,
-		nextSyncAt: now + backoffMs(intervalMs, failures),
+		nextSyncAt: later(backoffMs(intervalMs, failures)),
 	})
 	switch (end.kind) {
 		case 'stopped': {
 			const lost = end.historyLost ? { code: 'upstream' as const, message: `${end.historyLost} history chunk(s) WhatsApp sent never arrived, and that history is lost` } : null // a code the previous version reads
-			if (end.stop === 'drained' || end.stop === 'quiet') return { ...base, lastOutcome: lost ? 'partial' : 'ok', lastError: lost, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: now + intervalMs } // the queue drained, so no backoff
-			if (end.stop === 'deadline') return { ...base, lastOutcome: 'partial', lastError: lost, nextSyncAt: now + intervalMs }
-			if (end.stop === 'reads') return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: `the run read more rows than a run may and stopped itself, to keep the day's read allowance${lost ? `; ${lost.message}` : ''}` }, nextSyncAt: nextAttemptAfterBudget(now) } // after the reset, as the write budget: a run that reads past its bound again would spend the day; `budget` is a code the previous version reads
-			return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: 'the day\'s write budget was spent during the run' }, nextSyncAt: nextAttemptAfterBudget(now) } // the budget's code decides the next attempt; the line still has `drain.history`
+			if (end.stop === 'drained' || end.stop === 'quiet') return { ...base, lastOutcome: lost ? 'partial' : 'ok', lastError: lost, lastSuccessAt: now, consecutiveFailures: 0, nextSyncAt: later(intervalMs) } // the queue drained, so no backoff
+			if (end.stop === 'deadline') return { ...base, lastOutcome: 'partial', lastError: lost, nextSyncAt: later(intervalMs) }
+			if (end.stop === 'reads') return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: `the run read more rows than a run may and stopped itself, to keep the day's read allowance${lost ? `; ${lost.message}` : ''}` }, nextSyncAt: afterReset() } // after the reset, as the write budget: a run that reads past its bound again would spend the day; `budget` is a code the previous version reads
+			return { ...base, lastOutcome: 'partial', lastError: { code: 'budget', message: 'the day\'s write budget was spent during the run' }, nextSyncAt: afterReset() } // the budget's code decides the next attempt; the line still has `drain.history`
 		}
 		case 'failed':
 			return failedWith('failed', end.code, end.message, prev.consecutiveFailures + 1)
@@ -96,17 +101,17 @@ export function applyRun(prev: SyncState, end: RecordedEnd, { now, intervalMs, n
 		case 'cancelled':
 			return { ...base, lastOutcome: 'cancelled', lastError: { code: 'conflict', message: end.message }, nextSyncAt: null }
 		case 'skipped': {
-			const nextSyncAt = nextAttemptAfterBudget(now)
+			const nextSyncAt = afterReset()
 			if (prev.lastOutcome === 'skipped' && prev.nextSyncAt === nextSyncAt) return { ...prev, lastOutcome: 'skipped' } // the same refusal again records nothing
 			return { ...base, lastOutcome: 'skipped', lastError: { code: 'budget', message: end.message }, nextSyncAt }
 		}
 	}
 }
 
-/** When the alarm of a paired account goes off: at `next_sync_at`, but never at or before now, or a fire that cannot record itself would fire again at once. */
-export function alarmAt(state: SyncState, now: number, intervalMs: number): number {
+/** When the alarm of a paired account goes off: at `next_sync_at`, but never at or before now, or a fire that cannot record itself would fire again at once, and never in the quiet hours. */
+export function alarmAt(state: SyncState, now: number, intervalMs: number, quiet: QuietHours | null): number {
 	const due = state.nextSyncAt ?? now + intervalMs
-	return due > now ? due : now + backoffMs(intervalMs, state.consecutiveFailures)
+	return awakeAt(quiet, due > now ? due : now + backoffMs(intervalMs, state.consecutiveFailures))
 }
 
 /** A run has started: nothing else about the state changes until it ends. */

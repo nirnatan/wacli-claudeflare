@@ -88,6 +88,7 @@ describe('the registry', () => {
 		'pages.password': 'local',
 		'mode.set': 'local', // the owner's switch for sending, run only by the pages; it must work while sending is off
 		'sync.interval': 'local', // the owner's schedule, run only by the pages
+		'sync.quiet': 'local',
 		'pages.access.enable': 'local',
 		'pages.access.disable': 'local',
 		'account.status': 'read',

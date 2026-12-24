@@ -435,6 +435,8 @@ A thrown alarm is retried up to 6 times (**documented**). The handler throws onl
 
 **The interval** (**proposal**): `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc` `vars` and `previews.vars`, default `"15"`, parsed only by `syncIntervalMs(env)` in `src/wa/sync-interval.ts` (an integer from 1 to 1440; otherwise 15, and the sync line carries `intervalFallback: true`). The account page stores an account's own interval, which wins over the variable; saving one that changes the wait sets the next sync to now plus it (with the backoff), except while the run waits for the day's budget.
 
+**Sleeping hours**: the account page also stores a sleep and a wake time with the browser's time zone (`quiet_hours`, the command `sync.quiet`, the pages only). No scheduled run starts from sleep to wake: a next sync that would fall there moves to the wake time (`awakeAt`, `src/wa/quiet-hours.ts`), and an alarm that still fires there does not connect. A sync a command asks for, and a pairing's first sync, still run. The times are wall-clock times of the stored zone, so they hold across daylight saving.
+
 ### When a sync is done
 
 What Baileys does (**read from source**):

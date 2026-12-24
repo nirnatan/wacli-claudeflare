@@ -3,7 +3,7 @@ import { isoTime } from '../read/time'
 import type { IsoTime } from '../read/types'
 import { alarmLine, log, redact, syncLine } from '../log'
 import type { SyncLogged } from '../log'
-import { BudgetMeter, limitOf, pairingLimit, RESERVE_ROWS, secondsToReset } from './budget'
+import { BudgetMeter, limitOf, nextAttemptAfterBudget, pairingLimit, RESERVE_ROWS, secondsToReset } from './budget'
 import type { RowsBudget } from './budget'
 import { APP_STATE } from './app-state'
 import type { AppStateReport } from './app-state'
@@ -18,6 +18,8 @@ import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
 import type { Hold, OpenPhase, RunStop, SyncTiming } from './sync-run'
 import type { SyncIntervalStore } from './sync-interval'
+import { awakeAt, isQuiet } from './quiet-hours'
+import type { QuietHours, QuietHoursStore } from './quiet-hours'
 import { alarmAt, applyRun, backoffMs, startRun } from './sync-state'
 import type { RecordedEnd, RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
 
@@ -67,6 +69,8 @@ export interface SyncStatus {
 	intervalMinutes: number // the one in force
 	chosenIntervalMinutes: number | null // the owner's, from the account page
 	defaultIntervalMinutes: number // the deploy setting
+	quietHours: QuietHours | null
+	asleep: boolean // the quiet hours hold now, so no scheduled run starts
 	budget: { day: string; rows: number; limit: number; left: number }
 	databaseSize: number
 }
@@ -76,6 +80,7 @@ export interface SyncPort {
 	run(trigger: SyncTrigger): Promise<SyncReport>
 	status(): SyncStatus
 	chooseInterval(minutes: number | null): Promise<void>
+	chooseQuietHours(hours: QuietHours | null): Promise<void>
 }
 
 export interface SyncDeps {
@@ -85,6 +90,7 @@ export interface SyncDeps {
 	groups: GroupFetchStore
 	session: Pick<Session<Intake>, 'state' | 'openForRun' | 'concludeRun'>
 	interval: SyncIntervalStore
+	quiet: QuietHoursStore
 	budget: RowsBudget
 }
 
@@ -256,6 +262,7 @@ export class SyncRunner implements SyncPort {
 		const { kind } = this.#deps.session.state
 		if (kind !== 'paired') return Promise.resolve(this.#refuse(trigger, NOT_PAIRED[kind]))
 		const now = Date.now()
+		if (trigger === 'alarm' && isQuiet(this.#deps.quiet.value, now)) return Promise.resolve(this.#refuse(trigger, 'the alarm fired in the quiet hours, so nothing ran')) // delivered late: `ensureScheduled` moves the next one to the wake time
 		const okAt = this.#commandOkAt
 		if (trigger === 'command' && okAt !== undefined && now - okAt < this.timing.commandCooldownMs) return Promise.resolve({ ok: true, result: { outcome: 'held', lastRunEndedAt: isoTime(okAt), retryAfterMs: okAt + this.timing.commandCooldownMs - now } })
 		const due = this.#overdueFrom ?? this.#state.nextSyncAt
@@ -294,6 +301,8 @@ export class SyncRunner implements SyncPort {
 			intervalMinutes: this.#deps.interval.ms / 60_000,
 			chosenIntervalMinutes: this.#deps.interval.chosenMinutes,
 			defaultIntervalMinutes: this.#deps.interval.defaultMinutes,
+			quietHours: this.#deps.quiet.value,
+			asleep: isQuiet(this.#deps.quiet.value, Date.now()),
 			budget: { day, rows, limit, left: Math.max(0, limit - rows) },
 			databaseSize: this.#deps.sql.databaseSize,
 		}
@@ -317,12 +326,22 @@ export class SyncRunner implements SyncPort {
 		if (interval.ms !== before) await this.ensureScheduled(() => this.#retime())
 	}
 
-	/** Counts the wait from now at the interval in force. A run in flight reads it when it ends, and a wait for the day's budget stands. */
+	/** Stores the owner's quiet hours and, when they changed, retimes the next sync. */
+	async chooseQuietHours(hours: QuietHours | null): Promise<void> {
+		if (this.#deps.quiet.set(hours, Date.now())) await this.ensureScheduled(() => this.#retime())
+	}
+
+	/**
+	 * Sets the next sync again under the settings in force: the wait counted from now, or, for a wait for the day's budget, the same reset. A run in
+	 * flight reads the settings when it ends.
+	 */
 	#retime(): void {
-		const { nextSyncAt, lastError, consecutiveFailures } = this.#state
-		if (this.#active || nextSyncAt === null || lastError?.code === 'budget') return
+		const { nextSyncAt, lastAttemptAt, lastError, consecutiveFailures } = this.#state
+		if (this.#active || nextSyncAt === null) return
+		const now = Date.now()
+		const at = lastError?.code === 'budget' ? nextAttemptAfterBudget(lastAttemptAt ?? now) : now + backoffMs(this.#deps.interval.ms, consecutiveFailures)
 		this.#overdueFrom = null
-		this.#keep({ ...this.#state, nextSyncAt: Date.now() + backoffMs(this.#deps.interval.ms, consecutiveFailures) })
+		this.#keep({ ...this.#state, nextSyncAt: awakeAt(this.#deps.quiet.value, at) })
 	}
 
 	/** Makes the alarm match the state: at `next_sync_at` for a paired account, none for any other. `first` changes the state in the same turn and must not throw. Never throws: a failure is an `alarm` line and `false`. */
@@ -339,7 +358,7 @@ export class SyncRunner implements SyncPort {
 		if (this.#active) return true
 		const startedAt = Date.now()
 		try {
-			const { sql, session, interval } = this.#deps
+			const { sql, session, interval, quiet } = this.#deps
 			const alarm = await sql.getAlarm()
 			const state = this.#state // read after the await, so a run that started meanwhile keeps its record
 			if (session.state.kind !== 'paired') {
@@ -351,10 +370,10 @@ export class SyncRunner implements SyncPort {
 			}
 			const now = Date.now()
 			if (alarm !== null && alarm <= now && alarm === state.nextSyncAt) return true // due and not yet delivered: Cloudflare fires it. Inside `alarm()` `getAlarm()` reads null
-			const due = alarmAt(state, now, interval.ms)
+			const due = alarmAt(state, now, interval.ms, quiet.value)
 			if (alarm !== due) await sql.setAlarm(due)
 			if (due !== state.nextSyncAt) {
-				this.#overdueFrom = state.nextSyncAt // past, or null for a first schedule
+				this.#overdueFrom = state.nextSyncAt !== null && state.nextSyncAt <= now && !isQuiet(quiet.value, now) ? state.nextSyncAt : null // the quiet hours are not lateness
 				this.#keep({ ...state, nextSyncAt: due })
 			}
 			return true
@@ -378,7 +397,7 @@ export class SyncRunner implements SyncPort {
 	}
 
 	#next(end: RecordedEnd, now: number, newestMessageAt: number | null, prev = this.#state): SyncState & { lastOutcome: SyncOutcome } {
-		return applyRun(prev, end, { now, intervalMs: this.#deps.interval.ms, newestMessageAt, budget: this.#meter.charge(now) })
+		return applyRun(prev, end, { now, intervalMs: this.#deps.interval.ms, quiet: this.#deps.quiet.value, newestMessageAt, budget: this.#meter.charge(now) })
 	}
 
 	#line({ trigger, run, durationMs, state, counters = EMPTY_COUNTERS, ended, lateMs, drain, groupFetch, appState }: { trigger: SyncTrigger; run: SyncOutcome; durationMs: number; state: SyncState; counters?: SyncCounters; ended?: RunStop; lateMs?: number; drain?: DrainReport; groupFetch?: GroupFetchReport; appState?: AppStateReport }): SyncLogged {
