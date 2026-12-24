@@ -27,6 +27,7 @@ const EVERY: Record<CommandName, true> = {
 	'pages.access.disable': true,
 	'account.status': true,
 	sync: true,
+	'sync.interval': true,
 	'chats.list': true,
 	'chats.get': true,
 	'chats.lookup': true,

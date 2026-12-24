@@ -97,7 +97,7 @@ Open. Each row has the default an agent builds if you do not answer.
 |---|---|---|
 | 1 | The endpoint list | The table in [Routes](#routes). |
 | 2 | Service mode as a deploy setting, or a toggle on the page | A toggle on the account page (decision 23, 2026-12-18; first built as a deploy setting). A caller holding only the API token cannot switch sending on. |
-| 3 | The sync interval, and where it is set | `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, 15 minutes, shared by every account. **Built in PR 7a.** |
+| 3 | The sync interval, and where it is set | `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc`, 15 minutes, shared by every account. **Built in PR 7a.** An account's page can override it for that account (`sync_settings`, the command `sync.interval`, the pages only). |
 | 4 | What `sync` returns | The `SyncResult` summary. A second call joins a running sync. Every read carries `syncedAt`. |
 | 5 | History depth on first pairing | Newest first, up to 2,500 messages, and all history writes stop at half the day's budget. The rest only through backfill, later. |
 | 6 | Keep the raw Baileys payload (`raw`) for every message, or only for media, polls and the messages this account sends | For every message, until you decide; ingest has no switch for it. The three uses of `raw` are media download, poll decryption and Baileys' retries of our own sent messages (`getMessage`), so the narrower choice keeps all three. **Measured** (2026-12-14, `test/store/storage.test.ts`, 1,000 messages of the shapes a chat holds, 40% sent by us, no polls): 683 bytes a message with `raw` for all, 569 for media, polls and our own, 287 with none. The narrower choice saves 17%, and only in storage: rows written are the same. A media-only rule (an earlier option, 501 bytes) would break poll decryption and retries, so it is not offered. |
@@ -433,7 +433,7 @@ A thrown alarm is retried up to 6 times (**documented**). The handler throws onl
 
 **Known limit: a failing `alarm()`.** Each of Cloudflare's retries runs `alarm()` again, so each runs a full sync (a connection, up to 60 s, and its rows) before it tries to set the alarm again. After the last retry the account has no alarm until a request reaches the object, and an unattended account may never get one: it stops syncing with no line after the last `alarm` line. The fallback worth planning is one Cron Trigger (Free allows 5) whose `scheduled` handler wakes each paired account with a call that runs `ensureScheduled` and nothing else, so a lost alarm is back within one cron period. It is decided with PR 7a's first Live check, which already names a Cron Trigger as the fallback if alarms do not fire on Free; if alarms do fire, it is decided before a second account is added.
 
-**The interval** (**proposal**): `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc` `vars` and `previews.vars`, default `"15"`, parsed only by `syncIntervalMs(env)` in `src/wa/sync-interval.ts` (an integer from 1 to 1440; otherwise 15, and the sync line carries `intervalFallback: true`).
+**The interval** (**proposal**): `SYNC_INTERVAL_MINUTES` in `wrangler.jsonc` `vars` and `previews.vars`, default `"15"`, parsed only by `syncIntervalMs(env)` in `src/wa/sync-interval.ts` (an integer from 1 to 1440; otherwise 15, and the sync line carries `intervalFallback: true`). The account page stores an account's own interval, which wins over the variable; saving one that changes the wait sets the next sync to now plus it (with the backoff), except while the run waits for the day's budget.
 
 ### When a sync is done
 

@@ -17,8 +17,8 @@ import type { Session } from './session'
 import type { WaSocket } from './socket-options'
 import { judge, SYNC_TIMING } from './sync-run'
 import type { Hold, OpenPhase, RunStop, SyncTiming } from './sync-run'
-import type { SyncInterval } from './sync-interval'
-import { alarmAt, applyRun, startRun } from './sync-state'
+import type { SyncIntervalStore } from './sync-interval'
+import { alarmAt, applyRun, backoffMs, startRun } from './sync-state'
 import type { RecordedEnd, RunEnd, SyncErrorCode, SyncOutcome, SyncState, SyncStateStore, SyncTrigger } from './sync-state'
 
 /** What a run returns to its caller, an agent first: what arrived, and when the next run is. */
@@ -64,7 +64,9 @@ export interface SyncStatus {
 	running: { since: number; trigger: SyncTrigger } | null
 	nextSyncAt: number | null
 	newestMessageAt: number | null
-	intervalMinutes: number
+	intervalMinutes: number // the one in force
+	chosenIntervalMinutes: number | null // the owner's, from the account page
+	defaultIntervalMinutes: number // the deploy setting
 	budget: { day: string; rows: number; limit: number; left: number }
 	databaseSize: number
 }
@@ -73,6 +75,7 @@ export interface SyncStatus {
 export interface SyncPort {
 	run(trigger: SyncTrigger): Promise<SyncReport>
 	status(): SyncStatus
+	chooseInterval(minutes: number | null): Promise<void>
 }
 
 export interface SyncDeps {
@@ -81,7 +84,7 @@ export interface SyncDeps {
 	state: SyncStateStore
 	groups: GroupFetchStore
 	session: Pick<Session<Intake>, 'state' | 'openForRun' | 'concludeRun'>
-	interval: SyncInterval
+	interval: SyncIntervalStore
 	budget: RowsBudget
 }
 
@@ -289,6 +292,8 @@ export class SyncRunner implements SyncPort {
 			nextSyncAt: state.nextSyncAt,
 			newestMessageAt: state.newestMessageAt,
 			intervalMinutes: this.#deps.interval.ms / 60_000,
+			chosenIntervalMinutes: this.#deps.interval.chosenMinutes,
+			defaultIntervalMinutes: this.#deps.interval.defaultMinutes,
 			budget: { day, rows, limit, left: Math.max(0, limit - rows) },
 			databaseSize: this.#deps.sql.databaseSize,
 		}
@@ -304,9 +309,28 @@ export class SyncRunner implements SyncPort {
 		log(syncLine(this.#deps.account, this.#line({ trigger: running.trigger, run: 'interrupted', durationMs: now - running.since, state: next })))
 	}
 
-	/** Makes the alarm match the state: at `next_sync_at` for a paired account, none for any other. Never throws: a failure is an `alarm` line and `false`. */
-	ensureScheduled(): Promise<boolean> {
-		const turn = this.#scheduling.then(() => this.#schedule()) // one at a time: two that interleave around their awaits can leave the alarm and the state apart
+	/** Stores the owner's interval and, when the one in force changed, retimes the next sync. */
+	async chooseInterval(minutes: number | null): Promise<void> {
+		const { interval } = this.#deps
+		const before = interval.ms
+		interval.set(minutes, Date.now())
+		if (interval.ms !== before) await this.ensureScheduled(() => this.#retime())
+	}
+
+	/** Counts the wait from now at the interval in force. A run in flight reads it when it ends, and a wait for the day's budget stands. */
+	#retime(): void {
+		const { nextSyncAt, lastError, consecutiveFailures } = this.#state
+		if (this.#active || nextSyncAt === null || lastError?.code === 'budget') return
+		this.#overdueFrom = null
+		this.#keep({ ...this.#state, nextSyncAt: Date.now() + backoffMs(this.#deps.interval.ms, consecutiveFailures) })
+	}
+
+	/** Makes the alarm match the state: at `next_sync_at` for a paired account, none for any other. `first` changes the state in the same turn and must not throw. Never throws: a failure is an `alarm` line and `false`. */
+	ensureScheduled(first?: () => void): Promise<boolean> {
+		const turn = this.#scheduling.then(() => {
+			first?.()
+			return this.#schedule()
+		}) // one at a time: two that interleave around their awaits can leave the alarm and the state apart
 		this.#scheduling = turn
 		return turn
 	}

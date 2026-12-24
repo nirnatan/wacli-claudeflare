@@ -7,6 +7,7 @@ import type { CommandOutput } from '../commands/registry'
 import type { Offer, StatusResult, Unlink } from '../wa/session'
 import type { SyncStatus } from '../wa/sync'
 import type { SyncOutcome } from '../wa/sync-state'
+import { MAX_INTERVAL_MINUTES } from '../wa/sync-interval'
 import type { DrawnOffer, DrawnStatus } from './qr'
 import type { ServiceMode } from '../mode-store'
 import { MAX_API_KEYS, MAX_KEY_NAME } from '../api-key'
@@ -72,7 +73,7 @@ form{margin:.75rem 0 0}
 label{display:block;margin:.6rem 0;font-size:.9rem;font-weight:550}
 label:has(input[type=checkbox]){display:flex;gap:.5rem;align-items:flex-start;font-weight:400}
 input[type=checkbox]{margin-top:.3rem;accent-color:var(--accent)}
-input[type=text],input[type=password],input[type=tel]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+input[type=text],input[type=password],input[type=tel],input[type=number]{display:block;width:100%;margin-top:.3rem;font:inherit;font-weight:400;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
 button{font:inherit;font-weight:550;padding:.5rem .9rem;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 form.inline{display:inline;margin-left:.5rem}
@@ -272,8 +273,15 @@ const lastSyncText = ({ lastOutcome, lastAttemptAt, lastError, running }: SyncSt
 	return html`Last sync: ${lastOutcome}${at}${lastError === null ? '' : `, error ${lastError.code}`}.`
 }
 
+const intervalForm = (account: string, sync: SyncStatus): Markup =>
+	html`<form method="post" action="${accountPath(account, 'interval')}">
+<label>Minutes between syncs<input type="number" name="minutes" min="1" max="${String(MAX_INTERVAL_MINUTES)}" value="${String(sync.chosenIntervalMinutes ?? '')}" placeholder="${String(sync.defaultIntervalMinutes)}"></label>
+<p class="muted">Leave it empty for the default, ${String(sync.defaultIntervalMinutes)} minutes.</p>
+<button>Save interval</button>
+</form>`
+
 // Codes, counts and times only: an error's message can quote what WhatsApp sent.
-const syncCard = (sync: SyncStatus): Markup => {
+const syncCard = (account: string, sync: SyncStatus): Markup => {
 	const { rows, limit } = sync.budget
 	const rowsShare = share(rows, limit)
 	const dbShare = share(sync.databaseSize, DATABASE_CAP_BYTES)
@@ -287,7 +295,8 @@ ${sync.interruptedRuns > 0 && line(false, `Interrupted runs: ${sync.interruptedR
 ${tile({ label: 'Rows written today', value: count(rows), sub: `of ${count(limit)} (${rowsShare}%)`, warn: rows > limit * WARN_SHARE, fill: rowsShare })}
 ${tile({ label: 'Database', value: size(sync.databaseSize), sub: `of 1 GB (${dbShare}%)`, warn: sync.databaseSize > DATABASE_CAP_BYTES * WARN_SHARE, fill: dbShare })}
 ${tile({ label: 'Newest message', value: sync.newestMessageAt === null ? 'None stored' : when(sync.newestMessageAt), sub: 'in the store' })}
-</div>`)
+</div>
+${intervalForm(account, sync)}`)
 }
 
 const logoutCard = (account: string): Markup =>
@@ -308,7 +317,7 @@ const pairedHero = (account: string, jid: string, pairedAt: number, sync: SyncSt
 	heading: html`<h1 class="num">${linkedNumber(jid)}</h1>`,
 	body: html`<div class="row"><p class="muted">Linked since ${when(pairedAt)}.</p>
 <form method="post" action="${accountPath(account, 'connect')}"><button>Check connection</button></form></div>`,
-	after: html`${syncCard(sync)}`,
+	after: html`${syncCard(account, sync)}`,
 })
 
 const qrImage = (offer: Extract<Offer | DrawnOffer, { method: 'qr' }>): Markup => {

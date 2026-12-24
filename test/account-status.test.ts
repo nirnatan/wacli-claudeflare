@@ -19,6 +19,8 @@ const IDLE: SyncStatus = {
 	nextSyncAt: null,
 	newestMessageAt: null,
 	intervalMinutes: 15,
+	chosenIntervalMinutes: null,
+	defaultIntervalMinutes: 15,
 	budget: { day: '2026-12-14', rows: 12, limit: 70_000, left: 69_988 },
 	databaseSize: 4_096,
 }

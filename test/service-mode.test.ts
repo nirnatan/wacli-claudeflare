@@ -87,6 +87,7 @@ describe('the registry', () => {
 		'messages.send': 'outbound', // another person sees it, and it cannot be taken back
 		'pages.password': 'local',
 		'mode.set': 'local', // the owner's switch for sending, run only by the pages; it must work while sending is off
+		'sync.interval': 'local', // the owner's schedule, run only by the pages
 		'pages.access.enable': 'local',
 		'pages.access.disable': 'local',
 		'account.status': 'read',
