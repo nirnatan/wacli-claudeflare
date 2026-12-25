@@ -298,6 +298,29 @@ export const UI_ROUTES: readonly Route[] = [
 	},
 	{
 		method: 'POST',
+		pattern: accountPattern('interval'),
+		access: 'session',
+		handle: onCommand(
+			'sync.interval',
+			(form) => ({ minutes: form.get('minutes') === '' ? null : Number(form.get('minutes')) }), // a missing field is 0, which is refused
+			({ account }) => redirect(accountPath(account)),
+		),
+	},
+	{
+		method: 'POST',
+		pattern: accountPattern('quiet'),
+		access: 'session',
+		handle: onCommand(
+			'sync.quiet',
+			(form) => {
+				const time = (name: string): string | null => (form.get(name) === '' ? null : (form.get(name) ?? '')) // a missing field is refused, not read as cleared
+				return { sleep: time('sleep'), wake: time('wake'), zone: form.get('zone') }
+			},
+			({ account }) => redirect(accountPath(account)),
+		),
+	},
+	{
+		method: 'POST',
 		pattern: accountPattern('connect'),
 		access: 'session',
 		handle: onCommand('auth.status', () => ({ connect: true }), ({ account, via }, status) => reply(200, connectPage(account, status, via))),

@@ -15,6 +15,10 @@ const IDLE: SyncStatus = {
 	nextSyncAt: null,
 	newestMessageAt: null,
 	intervalMinutes: 15,
+	chosenIntervalMinutes: null,
+	defaultIntervalMinutes: 15,
+	quietHours: null,
+	asleep: false,
 	budget: { day: '2026-12-14', rows: 0, limit: 70_000, left: 70_000 },
 	databaseSize: 4_096,
 }
@@ -39,6 +43,13 @@ describe('the sync section of the account page', () => {
 			'Database: 4 kB of 1 GB (0%)',
 			'Newest message: None stored in the store',
 		])
+	})
+
+	it('renders what an object still on the previous version sends during a deploy', () => {
+		const old = { ...IDLE, chosenIntervalMinutes: undefined, defaultIntervalMinutes: undefined, quietHours: undefined, asleep: undefined } as unknown as SyncStatus
+		const page = accountPage('default', { state: { kind: 'paired', jid: JID, pairedAt: 1 }, sync: old, apiKeys: [], pickableChats: [], pageAuth: NO_PAGE_AUTH }, 'read-only', { mode: 'split' }, 'password', VIEW).text.replace(/<script>.*<\/script>/s, '')
+		expect(page).toContain('Leave it empty for the default, 15 minutes.')
+		expect(page).not.toMatch(/undefined|Sleeps,|Asleep now/)
 	})
 
 	it('names the last outcome, when it ended and its error code, never its message, and warns of failures in a row', () => {

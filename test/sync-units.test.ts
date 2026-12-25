@@ -11,7 +11,7 @@ import { withStore } from './helpers'
 const withVars = (vars: Record<string, unknown>): Env => ({ ...env, ...vars })
 const MIN = 60_000
 const NOW = Date.UTC(2026, 11, 14, 10, 0, 0)
-const facts = { now: NOW, intervalMs: 15 * MIN, newestMessageAt: null as number | null, budget: { day: '2026-12-14', rows: 123 } }
+const facts = { now: NOW, intervalMs: 15 * MIN, quiet: null, newestMessageAt: null as number | null, budget: { day: '2026-12-14', rows: 123 } }
 const apply = (end: RecordedEnd, prev: SyncState = INITIAL_SYNC_STATE, over: Partial<typeof facts> = {}) => applyRun(prev, end, { ...facts, ...over })
 
 describe('the settings', () => {
@@ -184,10 +184,10 @@ describe('the outcome of a run, and the alarm after it (PLAN.md, "State")', () =
 
 describe('the alarm time', () => {
 	it('is next_sync_at while that is ahead, one interval for a state with none, and never at or before now', () => {
-		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW + 1 }, NOW, 15 * MIN)).toBe(NOW + 1)
-		expect(alarmAt(INITIAL_SYNC_STATE, NOW, 15 * MIN)).toBe(NOW + 15 * MIN)
-		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW }, NOW, 15 * MIN)).toBe(NOW + 15 * MIN)
-		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW - 5, consecutiveFailures: 3 }, NOW, 15 * MIN)).toBe(NOW + 60 * MIN) // backs off as a failed run would
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW + 1 }, NOW, 15 * MIN, null)).toBe(NOW + 1)
+		expect(alarmAt(INITIAL_SYNC_STATE, NOW, 15 * MIN, null)).toBe(NOW + 15 * MIN)
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW }, NOW, 15 * MIN, null)).toBe(NOW + 15 * MIN)
+		expect(alarmAt({ ...INITIAL_SYNC_STATE, nextSyncAt: NOW - 5, consecutiveFailures: 3 }, NOW, 15 * MIN, null)).toBe(NOW + 60 * MIN) // backs off as a failed run would
 	})
 })
 

@@ -33,6 +33,8 @@ describe('which scope each command needs', () => {
 		'key.chat.remove': 'admin',
 		'pages.password': 'admin',
 		'mode.set': 'admin',
+		'sync.interval': 'admin',
+		'sync.quiet': 'admin',
 		'pages.access.enable': 'admin',
 		'pages.access.disable': 'admin',
 		'chats.list': 'read',
@@ -61,7 +63,7 @@ describe('which scope each command needs', () => {
 
 	it('puts no route in the table that a bearer token cannot reach: pairing, cancelling and logging out are the pages\' alone', () => {
 		for (const { method, path, command } of ROUTES) expect(SEND_KEY_SCOPES, `${method} ${path}`).toContain(commandNamed(command).scope) // a key the owner made able to send is the only bearer that reaches the one send route
-		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'key.send', 'key.chat.add', 'key.chat.remove', 'pages.password', 'pages.access.enable', 'pages.access.disable', 'mode.set'].includes(command))).toEqual([])
+		expect(ROUTES.filter(({ command }) => ['auth.start', 'auth.cancel', 'auth.logout', 'key.create', 'key.rotate', 'key.revoke', 'key.send', 'key.chat.add', 'key.chat.remove', 'pages.password', 'pages.access.enable', 'pages.access.disable', 'mode.set', 'sync.interval', 'sync.quiet'].includes(command))).toEqual([])
 	})
 
 	it('has scopes for the agent that leave out send and admin', () => {
@@ -330,6 +332,8 @@ describe('the options a command takes, and the scope each needs', () => {
 		'key.revoke': { id: 'admin' },
 		'key.send': { id: 'admin', send: 'admin' },
 		'mode.set': { mode: 'admin' },
+		'sync.interval': { minutes: 'admin' },
+		'sync.quiet': { sleep: 'admin', wake: 'admin', zone: 'admin' },
 		'key.chat.add': { id: 'admin', chat: 'admin', jid: 'admin' },
 		'key.chat.remove': { id: 'admin', row: 'admin' },
 		'messages.send': { chat: 'send', jid: 'send', text: 'send' },
